@@ -235,7 +235,10 @@ describe("the Claude connector's tools (#221)", () => {
     const first = await prisma().profile.findUniqueOrThrow({ where: { id: TEST_PROFILE_ID } });
     await prisma().profile.update({ where: { id: backend }, data: { headline: "Backend engineer" } });
 
-    expect((await tool("get_profile")).json).toMatchObject({ profile: first.name, profiles: [first.name, "Backend"], link: `https://dossier.example/profile?profile=${TEST_PROFILE_ID}` });
+    await prisma().profileLink.create({ data: { label: "GitHub", url: "https://github.com/secret-handle", sort: 9 } });
+    const defaultProfile = await tool("get_profile");
+    expect(defaultProfile.json).toMatchObject({ profile: first.name, profiles: [first.name, "Backend"], link: `https://dossier.example/profile?profile=${TEST_PROFILE_ID}` });
+    expect(defaultProfile.text).not.toContain("https://github.com/secret-handle");
     expect((await tool("get_profile", { profile: "backend" })).json).toMatchObject({ profile: "Backend", headline: "Backend engineer", link: `https://dossier.example/profile?profile=${backend}` });
     expect((await tool("get_profile", { profile: backend })).json).toMatchObject({ profile: "Backend" });
     expect(await tool("get_profile", { profile: "Frontend" })).toMatchObject({ isError: true, text: `There's no profile called "Frontend". The profiles are: "${first.name}", "Backend".` });
