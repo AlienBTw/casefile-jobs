@@ -80,6 +80,7 @@ export async function createApplicationFromDocuments({ reading, documents, match
     documents.letter,
     newFrame({
       basics: profile.basics,
+      links: profile.links,
       company: details.company,
       location: details.location,
       date: calendarDay(),

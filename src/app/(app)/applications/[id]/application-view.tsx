@@ -1018,6 +1018,8 @@ export function ApplicationView({
   // Every part of the letter, those it doesn't store yet as they've always been drawn (E8-11).
   const letterFrame = defaultFrame({
     basics: profile.basics,
+    links: profile.links,
+    linkStyle: (letter?.theme ?? resume?.theme)?.linkStyle,
     company: application.company,
     location: application.location,
     date: letterDate,

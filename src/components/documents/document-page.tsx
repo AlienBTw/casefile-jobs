@@ -3,8 +3,8 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import type { PaperSize } from "@/generated/prisma/enums";
 import { cn } from "@/lib/cn";
 import { hasRightToLeft, type TextDirection } from "@/lib/document-language";
-import { CONTACT_SEPARATOR } from "@/lib/resume-content";
-import { contactHref } from "@/lib/web-link";
+import { CONTACT_SEPARATOR, type ContactItem } from "@/lib/resume-content";
+import { contactHref, webHref } from "@/lib/web-link";
 import { PAPER_SIZES, SIDEBAR, type ResolvedTheme } from "@/lib/themes";
 
 import styles from "./document.module.css";
@@ -126,20 +126,29 @@ export function Contact({ children }: { children: string }) {
   return <bdi dir={hasRightToLeft(children) ? undefined : "ltr"}>{children}</bdi>;
 }
 
-/** A contact detail, as a link when it's an email or web address (#369): the address stays the text, for parsers. */
-export function ContactDetail({ children }: { children: string }) {
-  const href = contactHref(children);
+export type ContactPart = string | ContactItem;
+
+function safeContactHref(href: string | null): string | null {
+  if (!href) return null;
+  if (href.startsWith("mailto:")) return contactHref(href.slice("mailto:".length)) === href ? href : null;
+  return webHref(href);
+}
+
+/** A contact detail, as a link when it's an email or web address (#87, #369). */
+export function ContactDetail({ children }: { children: ContactPart }) {
+  const text = typeof children === "string" ? children : children.text;
+  const href = typeof children === "string" ? contactHref(children) : safeContactHref(children.href);
   return href ? (
     <a href={href} target="_blank" rel="noreferrer" className={styles.contactLink}>
-      <Contact>{children}</Contact>
+      <Contact>{text}</Contact>
     </a>
   ) : (
-    <Contact>{children}</Contact>
+    <Contact>{text}</Contact>
   );
 }
 
 /** Contact details on one line, separated by "  ·  ". */
-export function ContactLine({ items }: { items: string[] }) {
+export function ContactLine({ items }: { items: ContactPart[] }) {
   return (
     <p className={styles.contactLine}>
       {items.map((item, index) => (

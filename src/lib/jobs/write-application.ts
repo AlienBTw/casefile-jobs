@@ -120,6 +120,7 @@ export const writeApplicationJob = defineJob({
           written.data,
           newFrame({
             basics: profile.basics,
+            links: profile.links,
             company: application.company,
             location: application.location,
             date: calendarDay(),

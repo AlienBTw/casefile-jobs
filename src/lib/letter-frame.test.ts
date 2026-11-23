@@ -5,19 +5,20 @@ import { documentLabels } from "@/lib/document-labels";
 
 import { defaultFrame, isFrameUnit, isParagraph, letterDate, letterText, newFrame, withFrame, withoutPrivateParts } from "./letter-frame";
 
-const { basics } = demoProfile();
-const context = { basics, company: "Ledgerly", location: "Amsterdam", date: new Date(Date.UTC(2026, 9, 3)), dateFormat: "DAY_MONTH_YEAR" as const };
+const { basics, links } = demoProfile();
+const context = { basics, links, company: "Ledgerly", location: "Amsterdam", date: new Date(Date.UTC(2026, 9, 3)), dateFormat: "DAY_MONTH_YEAR" as const };
 
 describe("the letter's frame (E8-11)", () => {
   it("draws the frame as letters always had it, in English", () => {
     expect(defaultFrame(context)).toEqual({
-      sender: expect.stringMatching(/^Jane Doe\n.*jane\.doe@example\.com.* · /),
+      sender: expect.stringMatching(/^Jane Doe\njane\.doe@example\.com · \+31 6 1234 5678 · Rotterdam, Netherlands · \[Website\]\(https:\/\/example\.com\/\) · \[LinkedIn\]\(https:\/\/linkedin\.com\/in\/janedoe-example\)$/),
       date: "3 October 2026",
       recipient: "Ledgerly · Hiring team\nAmsterdam",
       greeting: "Dear Ledgerly team,",
       signature: "Jane Doe",
     });
-    expect(defaultFrame({ ...context, basics: { ...basics, name: " ", email: "", phone: "", website: "", linkedin: "", city: "", country: "", address: "" }, company: "", location: "" })).toEqual({
+    expect(defaultFrame({ ...context, linkStyle: "ADDRESS" }).sender).toContain("example.com · linkedin.com/in/janedoe-example");
+    expect(defaultFrame({ ...context, basics: { ...basics, name: " ", email: "", phone: "", city: "", country: "", address: "" }, links: [], company: "", location: "" })).toEqual({
       sender: "Your name",
       date: "3 October 2026",
       recipient: "Hiring team",

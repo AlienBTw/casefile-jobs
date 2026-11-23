@@ -78,6 +78,7 @@ export const writeDocumentJob = defineJob({
         letter.data,
         newFrame({
           basics: profile.basics,
+          links: profile.links,
           company: application.company,
           location: application.location,
           date: calendarDay(),

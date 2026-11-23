@@ -20,24 +20,41 @@ describe("ResumeDocument", () => {
     expect(container.firstChild).toMatchSnapshot();
   });
 
-  it("puts contact details in the header of single-column layouts", () => {
+  it("puts labelled clickable links and contact details in the header of single-column layouts", () => {
     render(<ResumeDocument theme={theme("editorial")} profile={profile} paper="A4" today={today} />);
     expect(screen.getByText("jane.doe@example.com").closest("p")?.textContent).toBe(
-      "jane.doe@example.com  ·  +31 6 1234 5678  ·  Rotterdam, Netherlands  ·  example.com  ·  linkedin.com/in/janedoe-example",
+      "jane.doe@example.com  ·  +31 6 1234 5678  ·  Rotterdam, Netherlands  ·  Website  ·  LinkedIn",
     );
-    // Email and web addresses open, with the address as the text; the phone and the place stay text (#369).
     expect(screen.getByRole("link", { name: "jane.doe@example.com" })).toHaveAttribute("href", "mailto:jane.doe@example.com");
-    expect(screen.getByRole("link", { name: "example.com" })).toHaveAttribute("href", "https://example.com/");
-    expect(screen.getByRole("link", { name: "linkedin.com/in/janedoe-example" })).toHaveAttribute("href", "https://linkedin.com/in/janedoe-example");
+    expect(screen.getByRole("link", { name: "Website" })).toHaveAttribute("href", "https://example.com/");
+    expect(screen.getByRole("link", { name: "LinkedIn" })).toHaveAttribute("href", "https://linkedin.com/in/janedoe-example");
     expect(screen.queryByRole("link", { name: /Rotterdam|\+31/ })).toBeNull();
     expect(sectionTitles()).toEqual(["Profile", "Experience", "Projects", "Education", "Certifications", "Publications", "Skills", "Languages"]);
+  });
+
+  it("renders short addresses when linkStyle is ADDRESS, and ignores unsafe URLs", () => {
+    const withGitHub = {
+      ...profile,
+      links: [
+        ...profile.links,
+        { id: "gh", label: "GitHub <script>", url: "https://github.com/janedoe" },
+        { id: "bad", label: "Evil", url: "javascript:alert(1)" },
+      ],
+    };
+    const { container } = render(
+      <ResumeDocument theme={{ ...theme("editorial"), linkStyle: "ADDRESS" }} profile={withGitHub} paper="A4" today={today} />,
+    );
+    expect(screen.getByRole("link", { name: "github.com/janedoe" })).toHaveAttribute("href", "https://github.com/janedoe");
+    expect(screen.queryByRole("link", { name: "Evil" })).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
   });
 
   it("lists contact details first in the sidebar of sidebar layouts", () => {
     render(<ResumeDocument theme={theme("modern")} profile={profile} paper="A4" today={today} />);
     expect(sectionTitles()).toEqual(["Contact", "Skills", "Languages", "Profile", "Experience", "Projects", "Education", "Certifications", "Publications"]);
     const contact = screen.getByRole("heading", { name: "Contact" }).parentElement!;
-    expect(within(contact).getAllByRole("listitem").map((item) => item.textContent)).toContain("example.com");
+    expect(within(contact).getAllByRole("listitem").map((item) => item.textContent)).toContain("Website");
+    expect(within(contact).getByRole("link", { name: "Website" })).toHaveAttribute("href", "https://example.com/");
   });
 
   it("renders a sidebar theme in a single column when asked", () => {
@@ -54,8 +71,8 @@ describe("ResumeDocument", () => {
   });
 
   it("leaves out the tinted panel when the sidebar has nothing in it", () => {
-    const noContacts = { email: "", phone: "", city: "", country: "", website: "", linkedin: "", showAge: false };
-    const empty = { ...profile, basics: { ...profile.basics, ...noContacts }, skills: [], languages: [] };
+    const noContacts = { email: "", phone: "", city: "", country: "", showAge: false };
+    const empty = { ...profile, basics: { ...profile.basics, ...noContacts }, links: [], skills: [], languages: [] };
     const { container } = render(<ResumeDocument theme={theme("studio")} profile={empty} paper="A4" today={today} />);
     expect(container.innerHTML).not.toMatch(/sidebarPanel/);
   });
