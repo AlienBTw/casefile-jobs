@@ -17,8 +17,11 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Removed AienTech Discord, GitHub Sponsors, and Buy Me a Coffee links and funding configuration.
 - Disabled upstream AienTech telemetry (`telemetry.dossier.aien.me`) and stopped querying `api.dossier.aien.me` for announcements or the portal catalog unless `DOSSIER_API_URL` is explicitly configured by the operator.
 - Preserved `DOSSIER_*` environment variables, database names, cookies, export/theme format identifiers, and internal code symbols for compatibility with existing self-hosted setups and data exports.
+- Migrated legacy `website`, `linkedin`, and `github` `ProfileField` rows (and `schemaVersion <= 16` exports) into ordered `ProfileLink` entries without data loss, while keeping personal link URLs redacted from MCP connector profile output.
 
 ### Added
+- **Profile links (`#87`, `#140`)**: Added an ordered, labelled `ProfileLink` editor on Profile → Basics (add, edit, reorder, undo-on-delete) with first-class GitHub support, HTTP/HTTPS validation, and escaped clickable hyperlinks across single-column/sidebar resumes, cover letters, and headless Chromium PDFs.
+- **Theme link style**: Added a per-theme `Link style` option (`LABEL` vs short `ADDRESS`, default `LABEL`) in the theme builder and live preview, along with export schema `v17`, reversible PostgreSQL/SQLite migrations (`20261126100000_profile_links`), and AI resume import `links` extraction (`extract-profile@8`).
 - `NOTICE` and `CHANGELOG.md` documenting upstream Dossier attribution, fork point, and modification history.
 - `THIRD_PARTY_NOTICES.md` inventorying npm and desktop dependency licenses and bundled OFL-1.1 fonts.
 - `password.txt` and `scratch/` rules in `.gitignore`.
