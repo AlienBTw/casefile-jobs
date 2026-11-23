@@ -55,5 +55,6 @@ export function legacyAgentQuery(value: string): SearchQuery | null {
     radiusKm: searchQuerySchema.shape.radiusKm.catch(EMPTY_QUERY.radiusKm).parse(q.radiusKm),
     remoteOnly: searchQuerySchema.shape.remoteOnly.catch(EMPTY_QUERY.remoteOnly).parse(q.remoteOnly),
     postedWithin: searchQuerySchema.shape.postedWithin.catch(EMPTY_QUERY.postedWithin).parse(q.postedWithin),
+    excludeKeywords: searchQuerySchema.shape.excludeKeywords.catch(EMPTY_QUERY.excludeKeywords).parse(q.excludeKeywords),
   };
 }
