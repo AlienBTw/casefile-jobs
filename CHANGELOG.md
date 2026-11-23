@@ -28,10 +28,14 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Optional `offset` pagination, empty search-name filtering, and edge-case/auth tests for the read-only `list_agent_candidates` MCP connector tool (`#117`).
 
 ### Fixed
+- **SQLite Settings upgrade crash (`#167`)**: Ported the SQLite migration repairing empty-string JSON array defaults on `PostingSearch` and `PortalCatalog` from upstream Dossier 1.15.2 (`f0f70f5`, AGPL-3.0-only) as `20261127100000_json_array_defaults` (shifted past `20261126100000_profile_links`), along with SQLite migration regression tests (`prisma/sqlite/migrations.test.ts`).
+- **Connector `update_application` omissions (`#165`, `#166`)**: Preserved left-out resume parts and reconciled Fit-to-one-page bullet omissions when updating a Draft (ported from upstream Dossier 1.15.2 `f0f70f5`), with DB regression tests.
+- **Positions/Startups/Agent layout (`#168`, `#169`)**: Constrained list and preview scroll panes to stay within the viewport and gave `SourceBar` chip lists a flex basis so chips wrap cleanly without overlapping the search note (ported from upstream Dossier 1.15.2 `f0f70f5`).
 - Replaced remaining user-facing `Dossier` strings in the password-hash helper, webhook `User-Agent` header (`CasefileJobs/<version>`), MCP connector and notification webhook hints, and email conversation test fixture.
 - Stabilized React 19 async transition state updates in `RecurringSearches` / `SearchEditor` and widened `timed-fetch` test server delays beyond undici's `FastTimer` 499 ms tick granularity.
 
 ### Security
+- Updated desktop `electron` from `45.3.3` to `45.4.1` for Chromium and V8 security fixes (ported from upstream Dossier 1.15.2 `f0f70f5`).
 - Pinned transitive `effect` to `3.22.5` via `package.json` `resolutions` to address `GHSA-7589-6fvf-x4pw`.
 
 ## Pre-fork Additions on Top of Dossier 1.15.0 (2026-11-02 to 2026-11-19)
