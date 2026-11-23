@@ -30,6 +30,10 @@ describe("buildExport (E10-4)", () => {
     const file = exportSchema.parse(JSON.parse(JSON.stringify(data)));
 
     expect(file).toMatchObject({ format: "dossier-export", schemaVersion: EXPORT_SCHEMA_VERSION, exportedAt: now });
+    expect(file.profile.links.map((link) => ({ label: link.label, url: link.url }))).toEqual([
+      { label: "Website", url: "https://example.com" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/janedoe-example" },
+    ]);
     expect(file.profile.skills.length).toBe(await prisma().skill.count());
     expect(file.profile.experience.flatMap((entry) => entry.skillIds).length).toBe(await prisma().experienceSkill.count());
     // Projects with their skills (PRO-13).
@@ -52,7 +56,7 @@ describe("buildExport (E10-4)", () => {
     expect(file.applications.flatMap((application) => application.messages).length).toBe(await prisma().chatMessage.count());
 
     // Only the user's own themes, and the IDs that tie things together.
-    expect(file.themes.map((theme) => theme.id)).toEqual(["mine"]);
+    expect(file.themes.map((theme) => ({ id: theme.id, linkStyle: theme.linkStyle }))).toEqual([{ id: "mine", linkStyle: "LABEL" }]);
     const ledgerly = file.applications.find((application) => application.documents.length > 0)!;
     expect(ledgerly.documents[0].id).toBe((await prisma().document.findFirstOrThrow({ where: { applicationId: ledgerly.id, kind: ledgerly.documents[0].kind } })).id);
   });

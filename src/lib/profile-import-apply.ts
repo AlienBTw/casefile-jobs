@@ -6,6 +6,8 @@ import { isOwnBasic, sameName } from "@/lib/profile";
 import type { ImportedProfile, ImportMode } from "@/lib/profile-import";
 import { loadProfileSettings, saveProfileSettings } from "@/lib/profiles";
 
+import { MAX_PROFILE_LINKS, validateProfileLinkLabel, validateProfileLinkUrl, webHref } from "@/lib/web-link";
+
 type Tx = Prisma.TransactionClient;
 
 /**
@@ -16,8 +18,8 @@ type Tx = Prisma.TransactionClient;
  * role and company, project name, degree and school, citation, or reference
  * name) takes what the file says; what the file leaves out is kept.
  * Everything else is added, first in a section ordered by hand, else by date.
- * The shared basics and languages are merged either way: other profiles use
- * them too.
+ * The shared basics, links and languages are merged either way: other
+ * profiles use them too.
  */
 export async function applyImportedProfile(db: PrismaClient, profileId: string, profile: ImportedProfile, mode: ImportMode): Promise<void> {
   const own = { where: { profileId } };
@@ -41,6 +43,7 @@ export async function applyImportedProfile(db: PrismaClient, profileId: string, 
         else await tx.profileField.upsert({ where: { key }, create: { key, value }, update: { value } });
       }
 
+      await applyLinks(tx, profile.links ?? []);
       const skillIds = await applySkills(tx, profileId, profile);
       await applyLanguages(tx, profile);
 
@@ -137,6 +140,31 @@ async function applyLanguages(tx: Tx, profile: ImportedProfile): Promise<void> {
     const existing = await tx.language.findUnique({ where: { name } });
     if (!existing) await tx.language.create({ data: { name, level, sort: sort++ } });
     else if (levelGiven) await tx.language.update({ where: { id: existing.id }, data: { level } });
+  }
+}
+
+/** Merges extracted links into shared ProfileLink rows, matching by normalized web address. */
+async function applyLinks(tx: Tx, importedLinks: ImportedProfile["links"]): Promise<void> {
+  if (importedLinks.length === 0) return;
+  const existing = await tx.profileLink.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] });
+  let count = existing.length;
+  let sort = ((await tx.profileLink.aggregate({ _max: { sort: true } }))._max.sort ?? -1) + 1;
+  const keyOf = (url: string) => (webHref(url) ?? url.trim()).toLowerCase();
+
+  for (const entry of importedLinks) {
+    const labelCheck = validateProfileLinkLabel(entry.label);
+    const urlCheck = validateProfileLinkUrl(entry.url);
+    if (!labelCheck.ok || !urlCheck.ok) continue;
+    const match = existing.find((row) => keyOf(row.url) === urlCheck.href.toLowerCase());
+    if (match) {
+      await tx.profileLink.update({ where: { id: match.id }, data: { label: labelCheck.value, url: urlCheck.value } });
+      match.label = labelCheck.value;
+      match.url = urlCheck.value;
+    } else if (count < MAX_PROFILE_LINKS) {
+      const created = await tx.profileLink.create({ data: { label: labelCheck.value, url: urlCheck.value, sort: sort++ } });
+      existing.push(created);
+      count++;
+    }
   }
 }
 

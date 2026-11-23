@@ -101,7 +101,7 @@ describe("importExport (E10-6)", () => {
     await prisma().agentSearch.create({ data: { id: "go-search", name: "Go", query: { keywords: "Go", place: "", country: "nl", radiusKm: 50, remoteOnly: false, postedWithin: "any" }, profileId: "backend" } });
     await prisma().startup.create({ data: { id: "go-startup", source: "HN", externalId: "go", company: "Gopher", roles: [], emails: [], links: [], reasons: [], profileId: "backend" } });
     const file = await asFile();
-    expect(file.schemaVersion).toBe(16);
+    expect(file.schemaVersion).toBe(17);
     expect(file.profiles?.map((profile) => profile.name)).toEqual(["Senior Product Designer", "Backend"]);
     await prisma().profile.deleteMany({ where: { id: "backend" } });
 
@@ -159,6 +159,58 @@ describe("importExport (E10-6)", () => {
     ]);
     expect(decryptSecret(NOTIFICATION_SECRET, rows[1].secretEnc!)).toBe("whsec_kept");
     expect(decryptSecret(NOTIFICATION_SECRET, rows[2].secretEnc!)).not.toBe("whsec_kept");
+  });
+
+  it("keeps labelled profile links and theme linkStyle, and migrates legacy exports (<= 16) (#87, #140)", async () => {
+    await prisma().profileLink.create({ data: { label: "GitHub", url: "https://github.com/janedoe", sort: 2 } });
+    await prisma().theme.update({ where: { id: "mine" }, data: { linkStyle: "ADDRESS" } });
+    const file = await asFile();
+    expect(file.profile.links.map((link) => ({ label: link.label, url: link.url }))).toEqual([
+      { label: "Website", url: "https://example.com" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/janedoe-example" },
+      { label: "GitHub", url: "https://github.com/janedoe" },
+    ]);
+    expect(file.themes.find((theme) => theme.id === "mine")?.linkStyle).toBe("ADDRESS");
+
+    await prisma().profileLink.deleteMany();
+    await importExport(prisma(), file);
+    expect(await prisma().profileLink.findMany({ orderBy: { sort: "asc" }, select: { label: true, url: true } })).toEqual([
+      { label: "Website", url: "https://example.com" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/janedoe-example" },
+      { label: "GitHub", url: "https://github.com/janedoe" },
+    ]);
+    expect((await prisma().theme.findUniqueOrThrow({ where: { id: "mine" } })).linkStyle).toBe("ADDRESS");
+
+    // A schema 16 export with legacy website/linkedin/github in ProfileField migrates them cleanly.
+    const legacyJson = JSON.parse(JSON.stringify(file));
+    legacyJson.schemaVersion = 16;
+    delete legacyJson.profile.links;
+    legacyJson.profile.fields = [
+      ...legacyJson.profile.fields,
+      { key: "website", value: "example.org" },
+      { key: "linkedin", value: "https://linkedin.com/in/old" },
+      { key: "github", value: "https://github.com/old" },
+    ];
+    delete legacyJson.themes[0].linkStyle;
+    const parsedLegacy = parseExport(JSON.stringify(legacyJson));
+    if (!parsedLegacy.ok) throw new Error(parsedLegacy.error);
+    await importExport(prisma(), parsedLegacy.data);
+    expect(await prisma().profileLink.findMany({ orderBy: { sort: "asc" }, select: { label: true, url: true } })).toEqual([
+      { label: "Website", url: "example.org" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/old" },
+      { label: "GitHub", url: "https://github.com/old" },
+    ]);
+    expect(await prisma().profileField.findMany({ where: { key: { in: ["website", "linkedin", "github"] } } })).toEqual([]);
+    expect((await prisma().theme.findUniqueOrThrow({ where: { id: "mine" } })).linkStyle).toBe("LABEL");
+
+    // Tampered exports with unsafe URLs are rejected before deleting any existing rows.
+    await expect(
+      importExport(prisma(), {
+        ...file,
+        profile: { ...file.profile, links: [{ id: "bad", label: "Evil", url: "javascript:alert(1)", sort: 0, createdAt: now, updatedAt: now }] },
+      }),
+    ).rejects.toThrow("invalid link address");
+    expect(await prisma().profileLink.count()).toBe(3);
   });
 
   it("reads a file from before profiles as one, named after its headline, with the Base resume's settings (E24-1)", async () => {

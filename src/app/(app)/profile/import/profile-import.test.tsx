@@ -35,6 +35,7 @@ const profile: ImportedProfile = {
   leftOut: [],
   levels: null,
   basics: { name: "John Doe", city: "Utrecht" },
+  links: [{ label: "GitHub", url: "https://github.com/johndoe" }],
   skills: [
     { name: "Figma", found: true },
     { name: "Service design", found: false },
@@ -110,6 +111,8 @@ describe("ProfileImport (E4-10)", () => {
     expect(screen.getByRole("heading", { name: "Here's what your resume says" })).toBeInTheDocument();
     expect(screen.getByText(/^1 role, 0 projects, 0 degrees, 2 skills, 1 language, 0 references\./)).toBeInTheDocument();
     expect(screen.getByText("John Doe")).toBeInTheDocument();
+    expect(screen.getByText("GitHub")).toBeInTheDocument();
+    expect(screen.getByText("https://github.com/johndoe")).toBeInTheDocument();
     expect(screen.getByText("Service design")).toHaveTextContent("Service design check: not in the file");
     expect(screen.getByText("Design Lead · Acme Payments")).toHaveTextContent("check: “Acme Payments” not in the file");
     expect(screen.getByText("Payouts for online marketplaces")).toBeInTheDocument();

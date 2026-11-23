@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { LinkStyle } from "@/generated/prisma/enums";
 import { encryptApiKey } from "@/lib/ai/api-key";
 import { agentSearchInputSchema, legacyAgentQuery, MAX_AGENT_SEARCHES } from "@/lib/agent/search";
 import { lockAgentSearches } from "@/lib/agent/searches";
@@ -17,6 +18,7 @@ import { PROFILE_SETTING_KEYS } from "@/lib/profile-settings";
 import { DEFAULT_PROFILE_NAME } from "@/lib/profiles";
 import { encryptSecret, JOB_SOURCE_KEY, NOTIFICATION_SECRET } from "@/lib/secrets";
 import { newWebhookSecret } from "@/lib/notifications/store";
+import { MAX_PROFILE_LINKS, validateProfileLinkLabel, validateProfileLinkUrl } from "@/lib/web-link";
 
 // Restoring from an export file (E10-6, SET-10): everything is replaced in
 // one transaction, so a failure changes nothing. The caller backs up the
@@ -116,6 +118,36 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
     if (!parsed.success) throw new ActionError(`That export has an invalid Agent search: ${parsed.error.issues[0].message}`);
     return { ...search, ...parsed.data };
   });
+  const LEGACY_LINK_FIELDS = [
+    ["website", "Website"],
+    ["linkedin", "LinkedIn"],
+    ["github", "GitHub"],
+  ] as const;
+  const legacyLinkKeys = new Set<string>(LEGACY_LINK_FIELDS.map(([key]) => key));
+
+  // Validate profile links before deleting anything. Schema <= 16 exports migrate non-empty website/linkedin/github fields.
+  const rawLinks =
+    profile.links.length > 0 || data.schemaVersion >= 17
+      ? profile.links
+      : LEGACY_LINK_FIELDS.flatMap(([key, label]) => {
+          const url = profile.fields.find((entry) => entry.key === key)?.value.trim() ?? "";
+          if (!url) return [];
+          const check = validateProfileLinkUrl(url);
+          if (!check.ok) return [];
+          return [{ id: `migrated-${key}`, label, url: check.value, sort: 0, createdAt: data.exportedAt, updatedAt: data.exportedAt }];
+        }).map((entry, sort) => ({ ...entry, sort }));
+
+  if (rawLinks.length > MAX_PROFILE_LINKS) {
+    throw new ActionError(`Keep at most ${MAX_PROFILE_LINKS} links in your profile.`);
+  }
+  const importedLinks = rawLinks.map((entry) => {
+    const labelCheck = validateProfileLinkLabel(entry.label);
+    if (!labelCheck.ok) throw new ActionError(`That export has an invalid link label: ${labelCheck.error}`);
+    const urlCheck = validateProfileLinkUrl(entry.url);
+    if (!urlCheck.ok) throw new ActionError(`That export has an invalid link address: ${urlCheck.error}`);
+    return { ...entry, label: labelCheck.value, url: urlCheck.value };
+  });
+
   await db.$transaction(
     async (tx) => {
       await lockAgentSearches(tx);
@@ -145,6 +177,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.skill.deleteMany();
       await Promise.all([
         tx.profileField.deleteMany(),
+        tx.profileLink.deleteMany(),
         tx.language.deleteMany(),
         tx.education.deleteMany(),
         tx.certification.deleteMany(),
@@ -165,7 +198,8 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       const first = [...profiles].sort((a, b) => a.sort - b.sort || a.createdAt.getTime() - b.createdAt.getTime())[0].id;
       const own = <T extends { profileId?: string }>(row: T) => ({ ...row, profileId: row.profileId && known.has(row.profileId) ? row.profileId : first });
 
-      await tx.profileField.createMany({ data: profile.fields.filter((field) => !isOwnBasic(field.key)) });
+      await tx.profileField.createMany({ data: profile.fields.filter((field) => !isOwnBasic(field.key) && !legacyLinkKeys.has(field.key)) });
+      if (importedLinks.length > 0) await tx.profileLink.createMany({ data: importedLinks });
       await tx.skill.createMany({ data: profile.skills.map(own) });
       await tx.language.createMany({ data: profile.languages });
       await tx.experience.createMany({ data: profile.experience.map((entry) => own(omit(entry, "skillIds"))) });
@@ -183,7 +217,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.publication.createMany({ data: profile.publications.map(own) });
       await tx.reference.createMany({ data: profile.references.map(own) });
       await tx.fact.createMany({ data: profile.facts });
-      await tx.theme.createMany({ data: themes.map((theme) => ({ ...theme, builtIn: false })) });
+      await tx.theme.createMany({ data: themes.map((theme) => ({ ...theme, linkStyle: theme.linkStyle ?? LinkStyle.LABEL, builtIn: false })) });
       await tx.setting.createMany({
         data: settings.filter(
           (setting) => setting.key !== "agentQuery" && !SECRET_SETTINGS.includes(setting.key) && !INSTALL_SETTINGS.includes(setting.key) && !isProfileSetting(setting.key),
