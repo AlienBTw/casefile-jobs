@@ -5,6 +5,7 @@ import { Client } from "pg";
 import { describe, expect, it } from "vitest";
 
 import { isSqliteUrl } from "@/lib/database";
+import { searchQuerySchema } from "@/lib/job-search/search";
 import { testDatabaseUrl } from "@/test/db";
 
 import { legacyAgentQuery } from "./search";
@@ -83,7 +84,7 @@ describe("Agent search SQL upgrade", () => {
       expect(searches[0].query.keywords).toBe(JSON.parse(value!).keywords.trim());
       expect(searches[0].query.country).toBe(value?.includes("DE") ? "de" : "");
       expect((searches[0].query.place as string).length).toBeLessThanOrEqual(200);
-      expect(searches[0].query).toEqual(legacyAgentQuery(value!));
+      expect(searchQuerySchema.parse(searches[0].query)).toEqual(legacyAgentQuery(value!));
     }
     expect(settings).toEqual([{ key: "jsearchKeyEnc", value: "untouched" }]);
     expect(attributions).toEqual([]);
