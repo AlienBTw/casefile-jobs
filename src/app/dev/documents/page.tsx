@@ -74,6 +74,7 @@ export default async function DevDocumentsPage({ searchParams }: PageProps<"/dev
                 theme={editorial}
                 paper={settings.paper}
                 basics={profile.basics}
+                links={profile.links}
                 units={demoLetterUnits()}
                 company="Ledgerly"
                 location="Amsterdam"
@@ -87,6 +88,7 @@ export default async function DevDocumentsPage({ searchParams }: PageProps<"/dev
                 theme={themes.find((theme) => theme.id === "signal") ?? editorial}
                 paper={settings.paper}
                 basics={profile.basics}
+                links={profile.links}
                 units={demoLetterUnits()}
                 company="Ledgerly"
                 location="Amsterdam"

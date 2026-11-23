@@ -52,7 +52,7 @@ const sampleText = (content: ResumeContent) =>
 export function ResumeDocument({ theme, profile, paper, layout, sections = DEFAULT_SECTION_LAYOUT, language, renderUnit = plainUnit, fit = 0, ...options }: ResumeDocumentProps) {
   const resolved = resolveTheme(theme, layout, fit);
   const labels = documentLabels(language);
-  const content = resumeContent(profile, options, labels);
+  const content = resumeContent(profile, { ...options, linkStyle: options.linkStyle ?? theme.linkStyle }, labels);
   const { lang, dir } = documentLanguage(language, sampleText(content));
   const { shape, position } = resolved.photo;
   const photo = (size: "header" | "sidebar", className?: string) =>

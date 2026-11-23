@@ -79,6 +79,7 @@ export function TailoredLetter({
       theme={letter.theme}
       paper={paper}
       basics={profile.basics}
+      links={profile.links}
       units={letter.units}
       company={company}
       location={location}

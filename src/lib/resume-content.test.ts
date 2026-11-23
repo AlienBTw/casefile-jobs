@@ -8,28 +8,48 @@ import { contactItems, displayLink, resumeContent, sectionsWithContent } from ".
 const today = new Date(2026, 8, 28);
 
 describe("contactItems", () => {
-  const { basics } = demoProfile();
+  const { basics, links } = demoProfile();
 
-  it("lists email, phone, city and country, website and LinkedIn", () => {
-    expect(contactItems(basics, today)).toEqual([
-      "jane.doe@example.com",
-      "+31 6 1234 5678",
-      "Rotterdam, Netherlands",
-      "example.com",
-      "linkedin.com/in/janedoe-example",
+  it("lists email, phone, city and country, and labelled links with safe hrefs", () => {
+    expect(contactItems(basics, links, { today })).toEqual([
+      { text: "jane.doe@example.com", href: "mailto:jane.doe@example.com" },
+      { text: "+31 6 1234 5678", href: null },
+      { text: "Rotterdam, Netherlands", href: null },
+      { text: "Website", href: "https://example.com/" },
+      { text: "LinkedIn", href: "https://linkedin.com/in/janedoe-example" },
+    ]);
+  });
+
+  it("switches web links to short addresses when linkStyle is ADDRESS", () => {
+    expect(contactItems(basics, links, { linkStyle: "ADDRESS", today })).toEqual([
+      { text: "jane.doe@example.com", href: "mailto:jane.doe@example.com" },
+      { text: "+31 6 1234 5678", href: null },
+      { text: "Rotterdam, Netherlands", href: null },
+      { text: "example.com", href: "https://example.com/" },
+      { text: "linkedin.com/in/janedoe-example", href: "https://linkedin.com/in/janedoe-example" },
     ]);
   });
 
   it("adds the age only when show-age is on", () => {
-    expect(contactItems({ ...basics, showAge: true }, today).at(-1)).toBe("Age 34");
-    expect(contactItems({ ...basics, showAge: true, dob: "" }, today)).toHaveLength(5);
+    expect(contactItems({ ...basics, showAge: true }, links, { today }).at(-1)).toEqual({ text: "Age 34", href: null });
+    expect(contactItems({ ...basics, showAge: true, dob: "" }, links, { today })).toHaveLength(5);
   });
 
-  it("skips what's empty", () => {
-    expect(contactItems({ ...basics, phone: " ", city: "", website: "" }, today)).toEqual([
-      "jane.doe@example.com",
-      "Netherlands",
-      "linkedin.com/in/janedoe-example",
+  it("skips empty details and unsafe non-http(s) URLs", () => {
+    expect(
+      contactItems(
+        { ...basics, phone: " ", city: "" },
+        [
+          { id: "1", label: "Unsafe", url: "javascript:alert(1)" },
+          { id: "2", label: "Data", url: "data:text/html,hi" },
+          { id: "3", label: "GitHub", url: "github.com/jane" },
+        ],
+        { today },
+      ),
+    ).toEqual([
+      { text: "jane.doe@example.com", href: "mailto:jane.doe@example.com" },
+      { text: "Netherlands", href: null },
+      { text: "GitHub", href: "https://github.com/jane" },
     ]);
   });
 });
@@ -67,6 +87,7 @@ describe("resumeContent", () => {
   it("leaves an empty profile empty, apart from a placeholder name", () => {
     const empty: ProfileData = {
       basics: { ...profile.basics, ...Object.fromEntries(Object.keys(profile.basics).map((key) => [key, ""])), showAge: false },
+      links: [],
       skills: [],
       languages: [],
       experience: [],
