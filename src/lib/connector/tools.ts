@@ -10,6 +10,7 @@ import { profileForPrompt } from "@/lib/ai/tasks/prompt-parts";
 import { unitsSchema } from "@/lib/application-data";
 import { fitBand, fitFrom } from "@/lib/fit";
 import { countryCodeFor, countryName } from "@/lib/job-search/countries";
+import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { fullText } from "@/lib/job-search/find";
 import {
   DEFAULT_FILTERS,
@@ -86,10 +87,14 @@ function postingLine(posting: ShownPosting | FoundPosting, number: number) {
   };
 }
 
-/** "product designer in Berlin (remote only, entry level)": what search_jobs searched. */
+/** "product designer in Berlin (remote only, entry level, minus senior manager, C++)": what search_jobs searched. */
 function searchedLine(query: SearchQuery, country: string): string {
   const level = EXPERIENCE_LEVELS.find((option) => option.value === experienceAskedFor(query));
-  const notes = [query.remoteOnly ? "remote only" : "", level ? level.label.toLowerCase() : ""].filter(Boolean);
+  const notes = [
+    query.remoteOnly ? "remote only" : "",
+    level ? level.label.toLowerCase() : "",
+    query.excludeKeywords.length > 0 ? `minus ${query.excludeKeywords.join(", ")}` : "",
+  ].filter(Boolean);
   return `${query.keywords} in ${query.place || country}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
 }
 
@@ -222,6 +227,11 @@ export function createDossierServer(origin: string): McpServer {
             "The experience level, as Find jobs' Level: any, intern, junior (entry level), mid, senior or lead. Defaults to any. " +
               "Postings for another level are left out, so a page can come back short: more_jobs has the next.",
           ),
+        exclude_keywords: excludeKeywordsSchema
+          .optional()
+          .describe(
+            "Words or phrases to exclude from title, company, place, or description (up to 25 terms, max 50 characters each, max 1,000 characters total), e.g. ['senior manager', 'C++'].",
+          ),
       }),
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
@@ -239,15 +249,18 @@ export function createDossierServer(origin: string): McpServer {
         postedWithin: input.posted_within ?? "month",
         // Left out rather than "any", as Find jobs does (public issue 100).
         ...(input.experience ? { experience: input.experience } : {}),
+        excludeKeywords: input.exclude_keywords ?? [],
       };
       const ran = await runSearch(query, { wait: true });
       if (!ran.ok) return failure(ran.message);
       const search = await loadSearch(ran.id);
       if (!search) return failure("The search ran, but couldn't be read back. Try again.");
+      const totalFiltered = search.portals?.reduce((sum, portal) => sum + portal.filtered, 0) ?? 0;
       return text({
         search_id: search.id,
         searched: searchedLine(query, countryName(country)),
         found: search.postings.length,
+        filtered_out: totalFiltered > 0 ? totalFiltered : undefined,
         more_available: search.next !== null,
         postings: search.postings.map((posting, index) => postingLine(posting, index + 1)),
         link: linkTo(`/jobs?search=${search.id}`),
