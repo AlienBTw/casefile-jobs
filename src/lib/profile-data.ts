@@ -28,9 +28,10 @@ export async function loadProfileCountry(): Promise<string> {
 export async function loadProfile(profileId?: string | null, db: PrismaClient | Prisma.TransactionClient = prisma): Promise<ProfileData> {
   const id = await profileIdOr(profileId, db);
   const own = { where: { profileId: id } };
-  const [profile, fields, skills, languages, experience, projects, education, certifications, publications, references, customSections, facts, settings] = await Promise.all([
+  const [profile, fields, links, skills, languages, experience, projects, education, certifications, publications, references, customSections, facts, settings] = await Promise.all([
     db.profile.findUniqueOrThrow({ where: { id }, select: { headline: true, summary: true } }),
     db.profileField.findMany(),
+    db.profileLink.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     db.skill.findMany({ ...own, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     db.language.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     db.experience.findMany({ ...own, include: { skills: { select: { skillId: true } } } }),
@@ -46,6 +47,7 @@ export async function loadProfile(profileId?: string | null, db: PrismaClient | 
 
   return {
     basics: { ...basicsFromFields(fields), headline: profile.headline, summary: profile.summary },
+    links: links.map(({ id, label, url }) => ({ id, label, url })),
     photo: photoFromFields(fields),
     skills: skills.map(({ id, name, group }) => ({ id, name, group })),
     languages: languages.map(({ id, name, level }) => ({ id, name, level })),

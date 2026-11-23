@@ -5,6 +5,7 @@ import {
   Density,
   HeaderStyle,
   HeadingStyle,
+  LinkStyle,
   PhotoPosition,
   PhotoShape,
   SidebarStyle,
@@ -22,9 +23,9 @@ const THEME_FILE_FORMAT = "dossier-theme";
 /**
  * Bump when the file's shape changes; imports refuse versions they don't
  * know. Version 2 added the header, sidebar and date styles, 3 the photo's
- * shape and position (#224); older files read with the defaults.
+ * shape and position (#224), 4 the profile link style (#87); older files read with the defaults.
  */
-const THEME_FILE_VERSION = 3;
+const THEME_FILE_VERSION = 4;
 
 const font = z.enum(ThemeFont, { error: (issue) => `That theme uses a font Casefile Jobs doesn't have (${String(issue.input)}).` });
 
@@ -50,29 +51,31 @@ export const themeFieldsSchema = z.object({
   dateStyle: z.enum(DateStyle),
   photoShape: z.enum(PhotoShape),
   photoPosition: z.enum(PhotoPosition),
+  linkStyle: z.enum(LinkStyle),
 });
 export type ThemeFields = z.output<typeof themeFieldsSchema>;
 
 const themeFileSchema = z.object({
   format: z.literal(THEME_FILE_FORMAT),
   version: z.number(),
-  // Version 1 files have no header, sidebar or date style, and versions 1 and 2 no photo.
+  // Older versions lack later fields: 1 had no header/sidebar/date styles, 1–2 no photo, 1–3 no link style.
   theme: themeFieldsSchema.extend({
     headerStyle: z.enum(HeaderStyle).default(THEME_STYLE_DEFAULTS.headerStyle),
     sidebarStyle: z.enum(SidebarStyle).default(THEME_STYLE_DEFAULTS.sidebarStyle),
     dateStyle: z.enum(DateStyle).default(THEME_STYLE_DEFAULTS.dateStyle),
     photoShape: z.enum(PhotoShape).default(THEME_STYLE_DEFAULTS.photoShape),
     photoPosition: z.enum(PhotoPosition).default(THEME_STYLE_DEFAULTS.photoPosition),
+    linkStyle: z.enum(LinkStyle).default(THEME_STYLE_DEFAULTS.linkStyle),
   }),
 });
 
 /** What an exported theme file holds. */
 export function themeFile(theme: ThemeData) {
-  const { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition } = theme;
+  const { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition, linkStyle } = theme;
   return {
     format: THEME_FILE_FORMAT,
     version: THEME_FILE_VERSION,
-    theme: { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition },
+    theme: { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition, linkStyle },
   };
 }
 

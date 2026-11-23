@@ -62,13 +62,14 @@ describe("demo seed", () => {
       showAge: false,
     });
     const counts = await Promise.all([
+      db.profileLink.count(),
       db.experience.count(),
       db.education.count(),
       db.skill.count(),
       db.language.count(),
       db.reference.count(),
     ]);
-    expect(counts).toEqual([3, 2, 7, 3, 1]);
+    expect(counts).toEqual([2, 3, 2, 7, 3, 1]);
 
     const northwind = await db.experience.findFirstOrThrow({
       where: { company: "Northwind Logistics" },
