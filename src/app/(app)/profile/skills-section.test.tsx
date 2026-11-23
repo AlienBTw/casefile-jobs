@@ -25,6 +25,7 @@ vi.mock("@/components/toast", () => ({ toast: vi.fn() }));
 const span = { startYear: null, startMonth: null, endYear: null, endMonth: null, current: false };
 const profile = (): ProfileData => ({
   basics: {} as ProfileData["basics"],
+  links: [],
   skills: [
     { id: "s1", name: "Figma", group: "" },
     { id: "s2", name: "User research", group: "" },

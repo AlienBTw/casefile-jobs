@@ -66,6 +66,7 @@ function Harness({
 }) {
   const [state, setState] = useState<ProfileData>({
     basics: {} as ProfileData["basics"],
+    links: [],
     skills: [
       { id: "s1", name: "Design systems", group: "" },
       { id: "s2", name: "Figma", group: "" },
@@ -189,7 +190,7 @@ describe("ExperienceSection", () => {
 
   it("shows the empty state", () => {
     function Empty() {
-      const [state, setState] = useState<ProfileData>({ basics: {} as ProfileData["basics"], skills: [], languages: [], experience: [], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null });
+      const [state, setState] = useState<ProfileData>({ basics: {} as ProfileData["basics"], links: [], skills: [], languages: [], experience: [], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null });
       return <ExperienceSection order="date" profile={state} update={(change) => setState(change)} usage={noUsage} />;
     }
     render(<Empty />);

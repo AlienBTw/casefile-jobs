@@ -63,13 +63,14 @@ describe("saveTheme", () => {
     dateStyle: "TIMELINE",
     photoShape: "PORTRAIT",
     photoPosition: "SIDEBAR",
+    linkStyle: "ADDRESS",
   } as const;
 
   it("saves a new theme and makes it the base theme (RES-4)", async () => {
     const result = await saveTheme({ ...draft, profileId: TEST_PROFILE_ID });
     expect(result).toMatchObject({
       ok: true,
-      data: { name: "Green mono", accent: "#2d6a4f", builtIn: false, headerStyle: "BANNER", sidebarStyle: "TINTED", dateStyle: "TIMELINE", photoShape: "PORTRAIT", photoPosition: "SIDEBAR" },
+      data: { name: "Green mono", accent: "#2d6a4f", builtIn: false, headerStyle: "BANNER", sidebarStyle: "TINTED", dateStyle: "TIMELINE", photoShape: "PORTRAIT", photoPosition: "SIDEBAR", linkStyle: "ADDRESS" },
       toast: "Saved “Green mono”. It's now your base resume theme.",
     });
     const id = result.ok ? result.data.id : "";

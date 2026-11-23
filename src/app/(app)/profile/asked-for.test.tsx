@@ -22,7 +22,7 @@ const role: ExperienceItem = {
   bullets: "Led the redesign", startYear: 2021, startMonth: 3, endYear: null, endMonth: null, current: true, skillIds: [],
 };
 const empty: ProfileData = {
-  basics: {} as ProfileData["basics"], skills: [{ id: "s1", name: "Figma", group: "" }], languages: [], experience: [role], projects: [], education: [],
+  basics: {} as ProfileData["basics"], links: [], skills: [{ id: "s1", name: "Figma", group: "" }], languages: [], experience: [role], projects: [], education: [],
   certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null,
 };
 const posting = (company: string, ...skills: string[]) => ({ company, asks: skills.map((skill) => ({ skill, covered: false })) });

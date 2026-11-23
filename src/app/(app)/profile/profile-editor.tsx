@@ -133,6 +133,8 @@ export function ProfileEditor({
       <BasicsSection
         basics={profile.basics}
         onChange={(basics) => setProfile((current) => ({ ...current, basics }))}
+        links={profile.links}
+        onLinksChange={(change) => setProfile((current) => ({ ...current, links: change(current.links) }))}
         photo={profile.photo}
         onPhotoChange={(photo) => setProfile((current) => ({ ...current, photo }))}
       />
