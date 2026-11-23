@@ -286,16 +286,18 @@ export function createDossierServer(origin: string): McpServer {
         "the agent search that found it, and the application_id of its draft when there is one. Pass posting_id to get_posting or save_application.",
       inputSchema: z.object({
         limit: z.number().int().min(1).max(50).optional().describe("Maximum candidates to return (default 20, up to 50)"),
+        offset: z.number().int().min(0).max(10_000).optional().describe("Number of candidates to skip before returning results (default 0)"),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ limit }) => {
-      const { postings, total } = await listLibrary({ ...DEFAULT_FILTERS, found: FOUND_BY_AGENT, sort: "fit" });
+    async ({ limit, offset }) => {
+      const { postings, total } = await listLibrary({ ...DEFAULT_FILTERS, found: FOUND_BY_AGENT, sort: "fit" }, { offset: offset ?? 0 });
       return text({
         total,
         candidates: postings.slice(0, limit ?? 20).map((posting) => {
           const applicationId = posting.state.applicationId ?? posting.state.agent?.applicationId ?? undefined;
           const fit = posting.state.score;
+          const searches = posting.state.agentSearches.filter(Boolean);
           return {
             posting_id: posting.state.postingId,
             title: posting.title,
@@ -307,7 +309,7 @@ export function createDossierServer(origin: string): McpServer {
             score: fit?.score ?? undefined,
             reasons: fit?.reasons.length ? fit.reasons : undefined,
             red_flags: fit?.redFlags.length ? fit.redFlags : undefined,
-            searches: posting.state.agentSearches.length ? posting.state.agentSearches : undefined,
+            searches: searches.length ? searches : undefined,
             status: posting.state.agent?.status ?? (posting.state.saved ? "SAVED" : posting.state.dismissed ? "DISMISSED" : "OPEN"),
             application_id: applicationId,
             application_link: applicationId ? linkTo(`/applications/${applicationId}`) : undefined,
