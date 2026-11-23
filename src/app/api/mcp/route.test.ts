@@ -29,11 +29,15 @@ import { GET, POST } from "./route";
 
 const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
 
-async function accessToken(): Promise<string> {
+async function tokenPair() {
   const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
   const verifier = "v".repeat(50);
   const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(verifier), resource: "" });
-  return (await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier })).access_token;
+  return exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier });
+}
+
+async function accessToken(): Promise<string> {
+  return (await tokenPair()).access_token;
 }
 
 const call = (body: unknown, token?: string) =>
@@ -51,7 +55,9 @@ const call = (body: unknown, token?: string) =>
   );
 
 /** The answer to one JSON-RPC call, whether it came as JSON or as one server-sent event. */
-async function answer(response: Response): Promise<{ result?: { content?: { text: string }[]; isError?: boolean; tools?: { name: string }[]; serverInfo?: unknown }; error?: unknown }> {
+async function answer(
+  response: Response,
+): Promise<{ result?: { content?: { text: string }[]; isError?: boolean; tools?: { name: string; annotations?: { readOnlyHint?: boolean } }[]; serverInfo?: unknown }; error?: unknown }> {
   const body = await response.text();
   const data = body.trimStart().startsWith("{") ? body : body.split("\n").find((line) => line.startsWith("data: "))!.slice("data: ".length);
   return JSON.parse(data);
@@ -72,6 +78,7 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     const token = await accessToken();
     settings.connectorEnabledAt = null;
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, token)).status).toBe(404);
+    expect((await call({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } }, token)).status).toBe(404);
     expect((await GET(new Request("https://dossier.example/api/mcp"))).status).toBe(404);
   });
 
@@ -82,6 +89,10 @@ describe("the Claude connector at /api/mcp (#221)", () => {
       'Bearer resource_metadata="https://dossier.example/.well-known/oauth-protected-resource/api/mcp", scope="dossier"',
     );
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "not-a-token")).status).toBe(401);
+    expect((await call({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } })).status).toBe(401);
+    expect((await call({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } }, "not-a-token")).status).toBe(401);
+    const { refresh_token } = await tokenPair();
+    expect((await call({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } }, refresh_token)).status).toBe(401);
   });
 
   it("answers MCP with Casefile Jobs' tools once signed in, and none that delete, archive or send", async () => {
@@ -109,6 +120,7 @@ describe("the Claude connector at /api/mcp (#221)", () => {
       "set_application_status",
       "update_application",
     ]);
+    expect(result?.tools?.find((entry) => entry.name === "list_agent_candidates")?.annotations).toMatchObject({ readOnlyHint: true });
   });
 
   it("gives Claude the profile without contact details", async () => {

@@ -371,4 +371,120 @@ describe("the Claude connector's tools (#221)", () => {
     // Returned posting_id works directly with get_posting.
     expect((await tool("get_posting", { posting_id: p1.id })).json).toMatchObject({ title: "Junior Designer" });
   });
+
+  it("handles list_agent_candidates pagination, input limits, status exclusions, and secret redaction (#117)", async () => {
+    // Empty state: only a manual search exists.
+    await storeSearch([found("m1", "Manual Only")]);
+    expect((await tool("list_agent_candidates")).json).toEqual({
+      total: 0,
+      candidates: [],
+      link: "https://dossier.example/jobs?found=agent",
+    });
+
+    const agentSearch = await prisma().postingSearch.create({
+      data: {
+        source: "JSEARCH",
+        agentSearchName: "Platform roles",
+        query: { keywords: "engineer", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any" },
+        portals: [{ id: "JSEARCH", status: "done", found: 5, next: null, message: null }],
+        found: 5,
+      },
+    });
+    await keepFound(agentSearch.id, "JSEARCH", [
+      found("c1", "Principal Engineer"),
+      found("c2", "Saved Engineer"),
+      found("c3", "Unscored Engineer"),
+      found("c4", "Dismissed Engineer"),
+      found("c5", "Archived Engineer"),
+    ]);
+
+    await prisma().posting.update({ where: { source_externalId: { source: "JSEARCH", externalId: "c2" } }, data: { savedAt: new Date("2026-10-23T08:00:00Z") } });
+    await prisma().posting.update({ where: { source_externalId: { source: "JSEARCH", externalId: "c4" } }, data: { dismissedAt: new Date("2026-10-23T08:00:00Z") } });
+    await prisma().posting.update({ where: { source_externalId: { source: "JSEARCH", externalId: "c5" } }, data: { archivedAt: new Date("2026-10-23T08:00:00Z") } });
+
+    await prisma().postingScore.createMany({
+      data: [
+        {
+          source: "JSEARCH",
+          externalId: "c1",
+          profileId: TEST_PROFILE_ID,
+          score: 95,
+          reasons: ["Distributed systems"],
+          redFlags: [],
+          breakdown: { factors: [], cap: null, requirements: [{ text: "Go", mustHave: true, covered: true, evidence: null }] },
+          scoredWith: "test",
+        },
+        {
+          source: "JSEARCH",
+          externalId: "c2",
+          profileId: TEST_PROFILE_ID,
+          score: 70,
+          reasons: ["API design"],
+          redFlags: [],
+          breakdown: {
+            factors: [],
+            cap: null,
+            requirements: [
+              { text: "Go", mustHave: true, covered: true, evidence: null },
+              { text: "Rust", mustHave: true, covered: false, evidence: null },
+            ],
+          },
+          scoredWith: "test",
+        },
+      ],
+    });
+
+    const draft = await prisma().application.findFirstOrThrow({ where: { company: "Ledgerly" } });
+    await prisma().note.create({ data: { applicationId: draft.id, body: "Private: salary floor 95k" } });
+    await prisma().profileField.upsert({ where: { key: "email" }, create: { key: "email", value: "secret-candidate@example.com" }, update: { value: "secret-candidate@example.com" } });
+    await prisma().profileField.upsert({ where: { key: "phone" }, create: { key: "phone", value: "+49123456789" }, update: { value: "+49123456789" } });
+    await prisma().agentCandidate.createMany({
+      data: [
+        { source: "JSEARCH", externalId: "c1", dedupeKey: "c1-key", status: "DRAFTED", applicationId: draft.id },
+        { source: "JSEARCH", externalId: "c3", dedupeKey: "c3-key", status: "SCORED", skipReason: "Too junior" },
+      ],
+    });
+
+    // Default limit returns all 3 open candidates (dismissed and archived excluded), best fit first, unscored last.
+    const all = await tool("list_agent_candidates", {});
+    expect(all.isError).toBe(false);
+    expect(all.json).toMatchObject({
+      total: 3,
+      candidates: [
+        { title: "Principal Engineer", score: 95, status: "DRAFTED", application_id: draft.id },
+        { title: "Saved Engineer", score: 70, status: "SAVED" },
+        { title: "Unscored Engineer", status: "OPEN" },
+      ],
+    });
+    expect((all.json.candidates as Record<string, unknown>[])[2]).not.toHaveProperty("score");
+    expect((all.json.candidates as Record<string, unknown>[])[2]).not.toHaveProperty("skipReason");
+
+    // No private notes, contact details, or env secrets in output.
+    expect(all.text).not.toContain("Private: salary floor 95k");
+    expect(all.text).not.toContain("secret-candidate@example.com");
+    expect(all.text).not.toContain("+49123456789");
+    expect(all.text).not.toContain("argon2id");
+    expect(all.text).not.toContain("s".repeat(40));
+
+    // Pagination with limit and offset preserves total.
+    expect((await tool("list_agent_candidates", { limit: 1 })).json).toMatchObject({
+      total: 3,
+      candidates: [{ title: "Principal Engineer" }],
+    });
+    expect((await tool("list_agent_candidates", { limit: 1, offset: 1 })).json).toMatchObject({
+      total: 3,
+      candidates: [{ title: "Saved Engineer" }],
+    });
+    expect((await tool("list_agent_candidates", { limit: 10, offset: 10 })).json).toMatchObject({
+      total: 3,
+      candidates: [],
+    });
+
+    // Input validation rejects out-of-range or non-integer limits/offsets.
+    expect(await tool("list_agent_candidates", { limit: 0 })).toMatchObject({ isError: true });
+    expect(await tool("list_agent_candidates", { limit: 51 })).toMatchObject({ isError: true });
+    expect(await tool("list_agent_candidates", { limit: 1.5 })).toMatchObject({ isError: true });
+    expect(await tool("list_agent_candidates", { offset: -1 })).toMatchObject({ isError: true });
+  });
 });
+
