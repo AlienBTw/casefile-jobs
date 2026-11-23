@@ -53,7 +53,8 @@ describe("theme files (E5-7)", () => {
       ok: true,
       theme: { linkStyle: "ADDRESS" },
     });
-    const { linkStyle: _, ...v3 } = themeFile(editorial).theme;
+    const v3 = { ...themeFile(editorial).theme };
+    delete (v3 as Partial<typeof v3>).linkStyle;
     expect(parseThemeFile({ format: "dossier-theme", version: 3, theme: v3 })).toEqual({
       ok: true,
       theme: { ...v3, linkStyle: "LABEL" },
