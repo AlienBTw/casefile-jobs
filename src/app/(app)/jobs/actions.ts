@@ -7,6 +7,7 @@ import { moveBack, removeArchived } from "@/lib/archive";
 import { isAiUsable } from "@/lib/ai/config";
 import { handOffFoundPosting, handsOffToClaude } from "@/lib/connector/handoff";
 import { loadJobSearchConfig, portalSetup, savePortals } from "@/lib/job-search/config";
+import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, LIBRARY_SHOWS, LIBRARY_SORTS, POSTED_WITHIN, searchQuerySchema, sourceIdSchema } from "@/lib/job-search/search";
 import { findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
@@ -51,6 +52,7 @@ const libraryFilters = z.object({
   covers: z.enum(COVERS).default("any"),
   fits: z.string().min(1).max(100).nullable().default(null),
   sort: z.enum(LIBRARY_SORTS).default("fit"),
+  exclude: excludeKeywordsSchema.default([]),
 });
 
 /** "Show more" in the library: its next page through the same filters. */

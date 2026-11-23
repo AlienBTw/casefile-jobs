@@ -195,9 +195,9 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
       if (context.signal.aborted) break;
       // Kept as a search, so what it finds is in Positions, "Found by the agent · <name>" (E22-8).
       const country = countryName(search.query.country);
-      const skipped = (id: JobSource, message: string): SearchPortal => ({ id, status: "skipped", found: 0, next: null, message });
+      const skipped = (id: JobSource, message: string): SearchPortal => ({ id, status: "skipped", found: 0, filtered: 0, next: null, message });
       const asked: SearchPortal[] = [
-        ...portals.map((id): SearchPortal => ({ id, status: "waiting", found: 0, next: null, message: null })),
+        ...portals.map((id): SearchPortal => ({ id, status: "waiting", found: 0, filtered: 0, next: null, message: null })),
         ...allowed.filter((id) => !portals.includes(id)).map((id) => skipped(id, sourceCovers(id, search.query.country) ? (portalProblem(config, id) ?? "") : `${sourceInfo(id).name} doesn't cover ${country}.`)),
       ];
       const kept = await prisma.postingSearch.create({ data: { query: search.query, portals: asked, found: 0, agentSearchId: search.id, agentSearchName: search.name }, select: { id: true } });

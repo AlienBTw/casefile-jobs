@@ -3,7 +3,7 @@
 // `when: "place"`. A template only reads values; it can't run anything.
 
 /** The names a template or condition may use, besides `fields.<name>` for the config's own fields. */
-export const QUERY_NAMES = ["keywords", "place", "country", "radiusKm", "remoteOnly", "postedWithin", "postedDays", "level"] as const;
+export const QUERY_NAMES = ["keywords", "place", "country", "radiusKm", "remoteOnly", "postedWithin", "postedDays", "level", "excludeKeywords"] as const;
 export const PAGING_NAMES = ["page", "offset", "cursor", "size"] as const;
 export const OTHER_NAMES = ["base", "id"] as const;
 /** The list entry a search for each entry is asking for (`search.each`). */

@@ -70,6 +70,33 @@ describe("the positions library (E22-5)", () => {
     expect(await list({ covers: "half" })).toEqual(["b"]);
   });
 
+  it("filters postings by exclude keywords while keeping total and pagination consistent", async () => {
+    const run = await search();
+    await keepFound(
+      run.id,
+      "JSEARCH",
+      [
+        posting("java-1", { title: "Java Developer", description: "Spring Boot" }),
+        posting("js-1", { title: "JavaScript Developer", description: "React and Node.js" }),
+        posting("cpp-1", { title: "Systems Engineer", description: "Requires C++ and Linux" }),
+        posting("csharp-1", { title: "Backend Engineer", description: "Build services in C# and .NET" }),
+        posting("net-ok", { title: "Platform Engineer", description: "Competitive net salary and internet stipend" }),
+        posting("mgr-1", { title: "Senior Manager, Design", company: "Contoso", description: "Lead design" }),
+      ],
+      { now },
+    );
+
+    const filtered = await listLibrary({ ...DEFAULT_FILTERS, exclude: ["java", "C++", ".net", "senior manager"] }, { now });
+    expect(filtered.total).toBe(2);
+    expect(filtered.more).toBe(false);
+    expect(ids(filtered.postings).toSorted()).toEqual(["js-1", "net-ok"]);
+
+    const keepJava = await listLibrary({ ...DEFAULT_FILTERS, exclude: ["C#"] }, { now });
+    expect(ids(keepJava.postings)).toContain("java-1");
+    expect(ids(keepJava.postings)).toContain("cpp-1");
+    expect(ids(keepJava.postings)).not.toContain("csharp-1");
+  });
+
   it("filters and sorts by one profile's coverage: fits Backend, covers at least half (E25-5, E32-2)", async () => {
     const run = await search();
     await keepFound(run.id, "JSEARCH", [posting("a"), posting("b"), posting("c")], { now });
@@ -141,7 +168,7 @@ describe("the positions library (E22-5)", () => {
     await prisma().postingSearch.create({ data: { id: "old", source: "ADZUNA", query: { keywords: "designer" }, postings: [posting("o1", { source: "ADZUNA" })], found: 1, next: "page:2", createdAt: now } });
     expect(await movePastSearches()).toBe(1);
     expect(await movePastSearches()).toBe(0);
-    expect(await prisma().postingSearch.findUniqueOrThrow({ where: { id: "old" } })).toMatchObject({ postings: [], next: null, portals: [{ id: "ADZUNA", status: "done", found: 1, next: "page:2", message: null }] });
+    expect(await prisma().postingSearch.findUniqueOrThrow({ where: { id: "old" } })).toMatchObject({ postings: [], next: null, portals: [{ id: "ADZUNA", status: "done", found: 1, filtered: 0, next: "page:2", message: null }] });
     expect(await prisma().posting.findFirstOrThrow()).toMatchObject({ externalId: "o1", seenAt: now, lastFoundAt: now });
   });
 });

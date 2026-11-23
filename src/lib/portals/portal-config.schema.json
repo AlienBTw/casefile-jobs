@@ -646,6 +646,50 @@
           ],
           "additionalProperties": false
         },
+        "exclude": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "join": {
+              "type": "string",
+              "enum": [
+                "comma",
+                "space",
+                "repeat"
+              ]
+            },
+            "prefix": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "when": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!?[A-Za-z][A-Za-z0-9.]*(?:!?=[A-Za-z0-9_|-]+)?$"
+                },
+                {
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^!?[A-Za-z][A-Za-z0-9.]*(?:!?=[A-Za-z0-9_|-]+)?$"
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "join"
+          ],
+          "additionalProperties": false
+        },
         "posting": {
           "type": "object",
           "properties": {
