@@ -4,19 +4,24 @@ import { cached, CACHE_TTL_MS, clearJobSearchCache, remember } from "./cache";
 import { countryCodeFor, countryName, COUNTRIES } from "./countries";
 import { jobSearchError } from "./errors";
 import {
+  DEFAULT_FILTERS,
   defaultSearch,
   describeSearch,
   experienceRangeAskedFor,
   EMPTY_QUERY,
   foundPostingSchema,
   latestRole,
+  libraryFromParams,
+  libraryHref,
   linkKey,
   postedAgo,
   postingKey,
   postingText,
   queryFromParams,
   safeLink,
+  searchChips,
   searchHref,
+  searchPortalSchema,
   searchQuerySchema,
   viewFromParams,
   viewHref,
@@ -24,10 +29,27 @@ import {
 
 describe("search in the URL", () => {
   it("round-trips a search", () => {
-    const query = { keywords: "product designer", place: "Hamburg", country: "de", radiusKm: 50 as const, remoteOnly: true, postedWithin: "week" as const };
+    const query = { keywords: "product designer", place: "Hamburg", country: "de", radiusKm: 50 as const, remoteOnly: true, postedWithin: "week" as const, excludeKeywords: [] };
     const href = searchHref(query);
     expect(href).toBe("/jobs?q=product+designer&where=Hamburg&country=de&radius=50&remote=1&posted=week");
     expect(queryFromParams(Object.fromEntries(new URL(href, "http://x").searchParams))).toEqual(query);
+  });
+
+  it("round-trips exclude keywords in search URLs, chips, descriptions, and library filters", () => {
+    const query = { ...EMPTY_QUERY, keywords: "product designer", country: "de", excludeKeywords: ["senior manager", "C++"] };
+    const href = searchHref(query);
+    expect(href).toBe("/jobs?q=product+designer&country=de&not=senior+manager%2CC%2B%2B");
+    expect(queryFromParams(Object.fromEntries(new URL(href, "http://x").searchParams))).toEqual(query);
+    expect(searchChips(query, "Germany")).toEqual(["product designer", "Germany", "Any time", "minus senior manager, C++"]);
+    expect(describeSearch(query, "Germany")).toBe("product designer · Germany · minus senior manager, C++");
+
+    const libHref = libraryHref({ exclude: ["intern", ".NET"] });
+    expect(libHref).toBe("/jobs?exclude=intern%2C.NET");
+    expect(libraryFromParams(Object.fromEntries(new URL(libHref, "http://x").searchParams))).toEqual({
+      ...DEFAULT_FILTERS,
+      exclude: ["intern", ".NET"],
+    });
+    expect(searchPortalSchema.parse({ id: "JSEARCH", status: "done", found: 3, next: null, message: null })).toMatchObject({ filtered: 0 });
   });
 
   it("leaves defaults out of the URL", () => {
