@@ -4,7 +4,7 @@ import { loadProfile } from "@/lib/profile-data";
 import { loadProfileSettings } from "@/lib/profiles";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID } from "@/test/db";
 
-import { addAskedSkill, addLanguage, addSkill, hideAskedSkill, notHereAskedSkill, applyProfileImport, attachNewProjectSkill, attachNewSkill, createCertification, createCustomItem, createCustomSection, createEducation, createExperience, createProject, createPublication, createReference, deleteCustomSection, discardProfileImport, removeCertification, removeCustomItem, removeEducation, removeExperience, removeLanguage, removePhoto, removeProject, removePublication, removeReference, removeSkill, renameSkillGroup, reorderCertifications, reorderCustomItems, reorderEntries, reorderPublications, reorderSkills, restoreCertification, restoreCustomItem, restoreCustomSection, restoreEducation, restoreExperience, restoreProject, restorePublication, restoreReference, saveBasics, saveCertification, saveCustomItem, saveCustomSection, saveEducation, saveExperience, savePhoto, saveProject, savePublication, saveReference, setExperienceSkill, setRoleVolunteering, setLanguageLevel, setPhotoOnResumes, setProjectSkill, setSkillGroup, setSkillOrder, sortEntriesByDate } from "./actions";
+import { addAskedSkill, addLanguage, addSkill, hideAskedSkill, notHereAskedSkill, applyProfileImport, attachNewProjectSkill, attachNewSkill, createCertification, createCustomItem, createCustomSection, createEducation, createExperience, createProfileLink, createProject, createPublication, createReference, deleteCustomSection, discardProfileImport, removeCertification, removeCustomItem, removeEducation, removeExperience, removeLanguage, removePhoto, removeProfileLink, removeProject, removePublication, removeReference, removeSkill, renameSkillGroup, reorderCertifications, reorderCustomItems, reorderEntries, reorderProfileLinks, reorderPublications, reorderSkills, restoreCertification, restoreCustomItem, restoreCustomSection, restoreEducation, restoreExperience, restoreProfileLink, restoreProject, restorePublication, restoreReference, saveBasics, saveCertification, saveCustomItem, saveCustomSection, saveEducation, saveExperience, savePhoto, saveProfileLink, saveProject, savePublication, saveReference, setExperienceSkill, setRoleVolunteering, setLanguageLevel, setPhotoOnResumes, setProjectSkill, setSkillGroup, setSkillOrder, sortEntriesByDate } from "./actions";
 
 // The actions run against the test database, signed in.
 const db = vi.hoisted(() => ({ client: undefined as ReturnType<typeof createTestClient> | undefined }));
@@ -28,8 +28,8 @@ const storedProfileSetting = async (key: string) =>
   ((await prisma().profile.findUniqueOrThrow({ where: { id: TEST_PROFILE_ID } })).settings as Record<string, string>)[key];
 
 const basics = {
-  name: "Jane Doe", headline: "", email: "", phone: "", dob: "1992-04-18", website: "",
-  address: "", city: "", country: "", linkedin: "", github: "", summary: "", showAge: true,
+  name: "Jane Doe", headline: "", email: "", phone: "", dob: "1992-04-18",
+  address: "", city: "", country: "", summary: "", showAge: true,
 };
 
 describe("profile actions", () => {
@@ -45,6 +45,41 @@ describe("profile actions", () => {
 
     await saveBasics({ profileId: TEST_PROFILE_ID, ...basics, dob: "", showAge: false });
     expect(await fields()).toEqual([{ key: "name", value: "Jane Doe" }]);
+  });
+
+  it("creates, validates, edits, reorders, and removes labelled profile links with undo (#87, #140)", async () => {
+    // Rejects unsafe schemes and invalid URLs server-side
+    expect(await createProfileLink({ label: "XSS", url: "javascript:alert(1)" })).toMatchObject({
+      ok: false,
+      fieldErrors: { url: [expect.stringMatching(/Only http:\/\/ and https:\/\//)] },
+    });
+    expect(await createProfileLink({ label: "Data", url: "data:text/html,hi" })).toMatchObject({ ok: false });
+    expect(await createProfileLink({ label: " ", url: "https://github.com/jane" })).toMatchObject({
+      ok: false,
+      fieldErrors: { label: [expect.stringMatching(/Add a label/)] },
+    });
+    expect(await prisma().profileLink.count()).toBe(0);
+
+    const gh = await createProfileLink({ label: "  GitHub  ", url: "https://github.com/janedoe" });
+    const portfolio = await createProfileLink({ label: "Portfolio", url: "janedoe.design" });
+    if (!gh.ok || !portfolio.ok) throw new Error("not created");
+    expect(gh.data.label).toBe("GitHub");
+
+    // Edit and reject invalid edit without mutating DB row
+    expect(await saveProfileLink({ id: gh.data.id, label: "GitHub", url: "ftp://bad" })).toMatchObject({ ok: false });
+    expect(await saveProfileLink({ id: gh.data.id, label: "Code", url: "https://github.com/jane" })).toEqual({ ok: true, data: null });
+
+    // Reorder
+    expect(await reorderProfileLinks({ ids: [portfolio.data.id, gh.data.id] })).toEqual({ ok: true, data: null });
+    expect((await loadProfile()).links.map((link) => link.label)).toEqual(["Portfolio", "Code"]);
+
+    // Remove & undo
+    const removed = await removeProfileLink({ id: gh.data.id });
+    if (!removed.ok) throw new Error("not removed");
+    expect((await loadProfile()).links).toHaveLength(1);
+    const restored = await restoreProfileLink({ id: gh.data.id, label: "Code", url: "https://github.com/jane", sort: removed.data.sort });
+    expect(restored).toEqual({ ok: true, data: { id: gh.data.id, label: "Code", url: "https://github.com/jane" } });
+    expect((await loadProfile()).links.map((link) => link.label)).toEqual(["Portfolio", "Code"]);
   });
 
   it("adds skills in order and ignores duplicates in any case", async () => {

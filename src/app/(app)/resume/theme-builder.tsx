@@ -15,6 +15,7 @@ import {
   HEADER_STYLES,
   HEADING_STYLES,
   LAYOUTS,
+  LINK_STYLES,
   PHOTO_POSITIONS,
   PHOTO_SHAPES,
   SIDEBAR_STYLES,
@@ -131,6 +132,13 @@ export function ThemeBuilder({ draft, onChange, onSave, onCancel, saving }: Them
       />
       <Choices label="Section titles" value={draft.headingStyle} options={options(HEADING_STYLES)} onChange={set("headingStyle")} />
       <Choices label="Dates" value={draft.dateStyle} options={options(DATE_STYLES)} onChange={set("dateStyle")} />
+      <Choices
+        label="Links"
+        value={draft.linkStyle}
+        options={options(LINK_STYLES)}
+        onChange={set("linkStyle")}
+        hint="Short addresses help automated job portals that read visible text instead of PDF links."
+      />
       <Choices label="Spacing" value={draft.density} options={options(DENSITIES)} onChange={set("density")} />
       <div className="flex gap-2 pt-1.5">
         <Button type="submit" className="flex-1" disabled={saving}>

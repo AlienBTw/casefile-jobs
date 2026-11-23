@@ -14,7 +14,7 @@ describe("StrengthMeter", () => {
   it("is a labelled progress bar with the score and the hint", () => {
     render(
       <StrengthMeter
-        profile={{ basics: { ...basics, name: "Jane" }, skills: [], languages: [], experience: [{} as never], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
+        profile={{ basics: { ...basics, name: "Jane" }, links: [], skills: [], languages: [], experience: [{} as never], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
       />,
     );
     const bar = screen.getByRole("progressbar", { name: "Profile strength" });
@@ -28,7 +28,7 @@ describe("StrengthMeter", () => {
     const volunteering = { volunteering: true } as never;
     render(
       <StrengthMeter
-        profile={{ basics: { ...basics, name: "Jane" }, skills: [], languages: [], experience: [volunteering], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
+        profile={{ basics: { ...basics, name: "Jane" }, links: [], skills: [], languages: [], experience: [volunteering], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
       />,
     );
     expect(screen.getByRole("progressbar", { name: "Profile strength" })).toHaveAttribute("aria-valuenow", "7");
@@ -40,7 +40,7 @@ describe("StrengthMeter's hint (E33-1)", () => {
     const full = { ...basics, name: "Jane", email: "jane@example.com", city: "Rotterdam", country: "Netherlands", headline: "Designer", summary: "Designs." };
     render(
       <StrengthMeter
-        profile={{ basics: full, skills: [], languages: [], experience: [{ bullets: "Led it" } as never, { bullets: "" } as never], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
+        profile={{ basics: full, links: [], skills: [], languages: [], experience: [{ bullets: "Led it" } as never, { bullets: "" } as never], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
       />,
     );
     expect(screen.getByRole("progressbar", { name: "Profile strength" })).toHaveAccessibleDescription("Good progress. One role has no lines yet.");

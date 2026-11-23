@@ -19,6 +19,7 @@ const merged = <T extends { id: string }>(old: readonly T[], now: readonly T[]):
 function updatedCopy(copy: CopiedProfile, live: ProfileData): CopiedProfile {
   return {
     basics: live.basics,
+    links: live.links,
     skills: merged(copy.skills, live.skills),
     languages: merged(copy.languages, live.languages),
     experience: merged(copy.experience, live.experience),

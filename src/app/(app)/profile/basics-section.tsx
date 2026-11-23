@@ -7,9 +7,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { useAutosave } from "@/hooks/use-autosave";
 import type { ProfilePhoto } from "@/lib/photo";
-import { ageOn, isOptionalBasic, type Basics, type BasicsField } from "@/lib/profile";
+import { ageOn, isOptionalBasic, type Basics, type BasicsField, type ProfileLinkItem } from "@/lib/profile";
 
 import { saveBasics } from "./actions";
+import { LinksCard } from "./links-card";
 import { PhotoField } from "./photo-field";
 import { useTrackSave } from "@/components/save-tracker";
 import { useProfileId } from "./profile-id";
@@ -23,31 +24,23 @@ type FieldSpec = {
   autoComplete?: string;
 };
 
-// PRO-1, in the prototype's order and layout.
+// PRO-1, in the prototype's order and layout. Links live in LinksCard (#87, #140).
 const FIELDS: FieldSpec[] = [
   { field: "name", label: "Full name", wide: true, placeholder: "John Doe", autoComplete: "name" },
   { field: "email", label: "Email", type: "email", placeholder: "john.doe@example.com", autoComplete: "email" },
   { field: "phone", label: "Phone", type: "tel", placeholder: "+1 555 010 0000", autoComplete: "tel" },
   { field: "dob", label: "Date of birth", type: "date", autoComplete: "bday" },
-  { field: "website", label: "Website", placeholder: "johndoe.example.com", autoComplete: "url" },
   { field: "address", label: "Street address", wide: true, placeholder: "12 Main Street", autoComplete: "street-address" },
   { field: "city", label: "City", placeholder: "Springfield", autoComplete: "address-level2" },
   { field: "country", label: "Country", placeholder: "United States", autoComplete: "country-name" },
-  { field: "linkedin", label: "LinkedIn", wide: true, placeholder: "linkedin.com/in/johndoe" },
-  { field: "github", label: "GitHub", wide: true, placeholder: "https://github.com/username" },
 ];
 
 // Gentle format hints: they never block saving.
 const looksLikeEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-const looksLikeWebAddress = (value: string) =>
-  /^(https?:\/\/)?[^\s/.]+(\.[^\s/.]+)+(\/\S*)?$/i.test(value.trim());
 
 function formatHint(field: BasicsField, value: string): string | undefined {
   if (!value.trim()) return undefined;
   if (field === "email" && !looksLikeEmail(value)) return "That doesn't look like an email address yet.";
-  if ((field === "website" || field === "linkedin" || field === "github") && !looksLikeWebAddress(value)) {
-    return "That doesn't look like a web address yet, e.g. johndoe.example.com.";
-  }
   return undefined;
 }
 
@@ -60,15 +53,19 @@ function Optional({ label }: { label: string }) {
   );
 }
 
-/** The Basics section (PRO-1, PRO-2), autosaved as you type (PRO-10), with the photo (#224), saved as it changes. */
+/** The Basics section (PRO-1, PRO-2), autosaved as you type (PRO-10), with the photo (#224) and labelled links (#87, #140). */
 export function BasicsSection({
   basics,
   onChange,
+  links,
+  onLinksChange,
   photo,
   onPhotoChange,
 }: {
   basics: Basics;
   onChange: (basics: Basics) => void;
+  links: ProfileLinkItem[];
+  onLinksChange: (change: (links: ProfileLinkItem[]) => ProfileLinkItem[]) => void;
   photo: ProfilePhoto | null;
   onPhotoChange: (photo: ProfilePhoto | null) => void;
 }) {
@@ -86,37 +83,40 @@ export function BasicsSection({
   const age = ageOn(basics.dob, new Date());
 
   return (
-    <Card className="grid grid-cols-2 gap-x-[18px] gap-y-5">
-      <PhotoField photo={photo} onChange={onPhotoChange} />
-      {FIELDS.map(({ field, label, wide, placeholder, type, autoComplete }) => (
-        <Input
-          key={field}
-          className={wide ? "col-span-2" : undefined}
-          label={isOptionalBasic(field) ? <Optional label={label} /> : label}
-          type={type}
-          placeholder={placeholder}
-          autoComplete={autoComplete}
-          value={basics[field]}
-          onChange={(event) => set(field, event.target.value)}
-          onBlur={() => leave(field)}
-          hint={visited.has(field) ? formatHint(field, basics[field]) : undefined}
+    <div className="flex flex-col gap-6">
+      <Card className="grid grid-cols-2 gap-x-[18px] gap-y-5">
+        <PhotoField photo={photo} onChange={onPhotoChange} />
+        {FIELDS.map(({ field, label, wide, placeholder, type, autoComplete }) => (
+          <Input
+            key={field}
+            className={wide ? "col-span-2" : undefined}
+            label={isOptionalBasic(field) ? <Optional label={label} /> : label}
+            type={type}
+            placeholder={placeholder}
+            autoComplete={autoComplete}
+            value={basics[field]}
+            onChange={(event) => set(field, event.target.value)}
+            onBlur={() => leave(field)}
+            hint={visited.has(field) ? formatHint(field, basics[field]) : undefined}
+          />
+        ))}
+        <Checkbox
+          className="col-span-2 pt-1"
+          label={
+            <>
+              Show my age on resumes{" "}
+              <span className="text-meta text-muted">
+                {age === null
+                  ? "(add your date of birth first)"
+                  : `(you're ${age}; off by default, as many places advise leaving it out)`}
+              </span>
+            </>
+          }
+          checked={basics.showAge}
+          onChange={(event) => onChange({ ...basics, showAge: event.target.checked })}
         />
-      ))}
-      <Checkbox
-        className="col-span-2 pt-1"
-        label={
-          <>
-            Show my age on resumes{" "}
-            <span className="text-meta text-muted">
-              {age === null
-                ? "(add your date of birth first)"
-                : `(you're ${age}; off by default, as many places advise leaving it out)`}
-            </span>
-          </>
-        }
-        checked={basics.showAge}
-        onChange={(event) => onChange({ ...basics, showAge: event.target.checked })}
-      />
-    </Card>
+      </Card>
+      <LinksCard links={links} onChange={onLinksChange} />
+    </div>
   );
 }

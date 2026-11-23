@@ -484,6 +484,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
     // Every profile, with whatever is left of its own (E24-1).
     await tx.profile.deleteMany();
     await tx.fact.deleteMany();
+    await tx.profileLink.deleteMany();
     await tx.profileField.deleteMany();
     await tx.theme.deleteMany({ where: { builtIn: false } });
     await tx.setting.deleteMany();
