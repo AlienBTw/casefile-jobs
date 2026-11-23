@@ -194,7 +194,10 @@ describe("a copy (#299)", () => {
 
   it("reads one made before a field existed, with the field's default", () => {
     const copy = readFrozenCopy({
-      profile: { basics: { name: "Jane" }, experience: [{ id: "e1", role: "Designer" }] },
+      profile: {
+        basics: { name: "Jane", website: "example.com", github: "https://github.com/jane" },
+        experience: [{ id: "e1", role: "Designer" }],
+      },
       themes: { RESUME: null, COVER_LETTER: { id: "old", unknown: true } },
       paper: "A4",
       dateFormat: "NUMERIC",
@@ -202,6 +205,10 @@ describe("a copy (#299)", () => {
       followedBase: false,
     });
     expect(copy?.profile.basics).toMatchObject({ name: "Jane", summary: "", showAge: false });
+    expect(copy?.profile.links).toEqual([
+      { id: "legacy-website", label: "Website", url: "example.com" },
+      { id: "legacy-github", label: "GitHub", url: "https://github.com/jane" },
+    ]);
     expect(copy?.profile.experience[0]).toMatchObject({ company: "", volunteering: false, startYear: null, skillIds: [] });
     expect(copy?.profile.customSections).toEqual([]);
     // A theme that no longer reads gives way to the document's.

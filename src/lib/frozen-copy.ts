@@ -12,6 +12,7 @@ import {
   HeaderStyle,
   HeadingStyle,
   LanguageLevel,
+  LinkStyle,
   PaperSize,
   PhotoPosition,
   PhotoShape,
@@ -22,7 +23,7 @@ import {
 } from "@/generated/prisma/enums";
 import { extractedSchema } from "@/lib/application-data";
 import { prisma } from "@/lib/prisma";
-import { BASICS_FIELDS, type Basics, type ProfileData } from "@/lib/profile";
+import { BASICS_FIELDS, type Basics, type ProfileData, type ProfileLinkItem } from "@/lib/profile";
 import { loadProfile } from "@/lib/profile-data";
 import type { ProfileSettings } from "@/lib/profile-settings";
 import { loadProfileSettings } from "@/lib/profiles";
@@ -44,49 +45,72 @@ const text = z.string().default("");
 const list = <T extends z.ZodType>(item: T) => z.array(item).default([]);
 const when = { startYear: z.number().nullable().default(null), startMonth: z.number().nullable().default(null), endYear: z.number().nullable().default(null), endMonth: z.number().nullable().default(null), current: z.boolean().default(false) };
 
+const LEGACY_LINK_FIELDS = [
+  ["website", "Website"],
+  ["linkedin", "LinkedIn"],
+  ["github", "GitHub"],
+] as const;
+
+function legacyLinksFromBasics(raw: unknown): ProfileLinkItem[] {
+  if (!raw || typeof raw !== "object") return [];
+  const basics = raw as Record<string, unknown>;
+  return LEGACY_LINK_FIELDS.flatMap(([key, label]) => {
+    const url = typeof basics[key] === "string" ? basics[key].trim() : "";
+    return url ? [{ id: `legacy-${key}`, label, url }] : [];
+  });
+}
+
 /**
  * The profile as a copy holds it. Every field has a default, so a copy made
  * by an older version keeps reading when the profile gains a field: add new
  * fields here, with one. `satisfies` below fails the build otherwise.
  */
-const frozenProfileSchema = z.object({
-  basics: z.record(z.string(), z.unknown()).transform((raw): Basics => ({
-    ...(Object.fromEntries(BASICS_FIELDS.map((field) => [field, typeof raw[field] === "string" ? raw[field] : ""])) as Record<(typeof BASICS_FIELDS)[number], string>),
-    showAge: raw.showAge === true,
-  })),
-  skills: list(z.object({ id: z.string(), name: text, group: text })),
-  languages: list(z.object({ id: z.string(), name: text, level: z.enum(LanguageLevel) })),
-  experience: list(z.object({ id: z.string(), role: text, company: text, location: text, descriptor: text, volunteering: z.boolean().default(false), bullets: text, skillIds: z.array(z.string()).default([]), ...when })),
-  projects: list(z.object({ id: z.string(), name: text, link: text, bullets: text, skillIds: z.array(z.string()).default([]), ...when })),
-  education: list(z.object({ id: z.string(), degree: text, school: text, notes: text, ...when })),
-  certifications: list(
-    z.object({
-      id: z.string(),
-      name: text,
-      issuer: text,
-      year: z.number().nullable().default(null),
-      month: z.number().nullable().default(null),
-      expiryYear: z.number().nullable().default(null),
-      expiryMonth: z.number().nullable().default(null),
-      credentialId: text,
-      link: text,
-      onResumes: z.boolean().default(true),
-    }),
-  ),
-  publications: list(z.object({ id: z.string(), citation: text, link: text, onResumes: z.boolean().default(true) })),
-  references: list(z.object({ id: z.string(), name: text, relation: text, company: text, email: text, phone: text })),
-  customSections: list(
-    z.object({
-      id: z.string(),
-      title: text,
-      format: z.enum(CustomSectionFormat),
-      // Copies made before E24-5 say nothing: every section was Extra activities then.
-      countsAs: z.enum(CustomSectionCountsAs).catch("EXTRA_ACTIVITIES"),
-      items: list(z.object({ id: z.string(), title: text, subtitle: text, details: text, link: text, onResumes: z.boolean().default(true), ...when })),
-    }),
-  ),
-  facts: list(z.object({ id: z.string(), text })),
-}) satisfies z.ZodType<Omit<ProfileData, "photo">, unknown>;
+const frozenProfileSchema = z.preprocess(
+  (input) => {
+    if (!input || typeof input !== "object") return input;
+    const record = input as Record<string, unknown>;
+    return record.links === undefined ? { ...record, links: legacyLinksFromBasics(record.basics) } : input;
+  },
+  z.object({
+    basics: z.record(z.string(), z.unknown()).transform((raw): Basics => ({
+      ...(Object.fromEntries(BASICS_FIELDS.map((field) => [field, typeof raw[field] === "string" ? raw[field] : ""])) as Record<(typeof BASICS_FIELDS)[number], string>),
+      showAge: raw.showAge === true,
+    })),
+    links: list(z.object({ id: z.string(), label: text, url: text })),
+    skills: list(z.object({ id: z.string(), name: text, group: text })),
+    languages: list(z.object({ id: z.string(), name: text, level: z.enum(LanguageLevel) })),
+    experience: list(z.object({ id: z.string(), role: text, company: text, location: text, descriptor: text, volunteering: z.boolean().default(false), bullets: text, skillIds: z.array(z.string()).default([]), ...when })),
+    projects: list(z.object({ id: z.string(), name: text, link: text, bullets: text, skillIds: z.array(z.string()).default([]), ...when })),
+    education: list(z.object({ id: z.string(), degree: text, school: text, notes: text, ...when })),
+    certifications: list(
+      z.object({
+        id: z.string(),
+        name: text,
+        issuer: text,
+        year: z.number().nullable().default(null),
+        month: z.number().nullable().default(null),
+        expiryYear: z.number().nullable().default(null),
+        expiryMonth: z.number().nullable().default(null),
+        credentialId: text,
+        link: text,
+        onResumes: z.boolean().default(true),
+      }),
+    ),
+    publications: list(z.object({ id: z.string(), citation: text, link: text, onResumes: z.boolean().default(true) })),
+    references: list(z.object({ id: z.string(), name: text, relation: text, company: text, email: text, phone: text })),
+    customSections: list(
+      z.object({
+        id: z.string(),
+        title: text,
+        format: z.enum(CustomSectionFormat),
+        // Copies made before E24-5 say nothing: every section was Extra activities then.
+        countsAs: z.enum(CustomSectionCountsAs).catch("EXTRA_ACTIVITIES"),
+        items: list(z.object({ id: z.string(), title: text, subtitle: text, details: text, link: text, onResumes: z.boolean().default(true), ...when })),
+      }),
+    ),
+    facts: list(z.object({ id: z.string(), text })),
+  }),
+) satisfies z.ZodType<Omit<ProfileData, "photo">, unknown>;
 
 /** A theme as a copy holds it. One that no longer reads gives way to the document's own. */
 const frozenTheme = z
@@ -106,6 +130,7 @@ const frozenTheme = z
     dateStyle: z.enum(DateStyle).default(THEME_STYLE_DEFAULTS.dateStyle),
     photoShape: z.enum(PhotoShape).default(THEME_STYLE_DEFAULTS.photoShape),
     photoPosition: z.enum(PhotoPosition).default(THEME_STYLE_DEFAULTS.photoPosition),
+    linkStyle: z.enum(LinkStyle).default(THEME_STYLE_DEFAULTS.linkStyle),
   })
   .nullable()
   .catch(null) satisfies z.ZodType<ThemeData | null, unknown>;

@@ -36,7 +36,7 @@ export const LEVELS_BY_LABEL = new Map<string, LanguageLevel>(
 
 /** The sample profile as `loadProfile()` returns it, with the prototype's ids. */
 export function demoProfile(): ProfileData {
-  const { experience, projects, education, certifications, publications, skills, languages, references, facts, showAge, ...basics } = sample.profile;
+  const { experience, projects, education, certifications, publications, skills, languages, references, facts, links, showAge, ...basics } = sample.profile;
   const skillId = (name: string) => `skill-${skills.indexOf(name) + 1}`;
   return {
     basics: {
@@ -45,15 +45,13 @@ export function demoProfile(): ProfileData {
       email: basics.email,
       phone: basics.phone,
       dob: basics.dob,
-      website: basics.website,
       address: basics.address,
       city: basics.city,
       country: basics.country,
-      linkedin: basics.linkedin,
-      github: (basics as { github?: string }).github ?? "",
       summary: basics.summary,
       showAge,
     },
+    links: links.map((link, index) => ({ id: `link-${index + 1}`, label: link.label, url: link.url })),
     skills: skills.map((name) => ({ id: skillId(name), name, group: "" })),
     languages: languages.map(({ name, level }, index) => ({
       id: `language-${index + 1}`,
