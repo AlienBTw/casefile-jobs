@@ -90,6 +90,7 @@ export function RecurringSearches({ initial, suggestedQuery, sources, countries,
           </Link>
           <p className="text-meta text-muted break-words">
             {search.query.keywords}{search.query.place ? ` · ${search.query.place}` : ""} · {search.query.country.toUpperCase() || "Choose a country"}
+            {search.query.excludeKeywords.length > 0 && ` · minus ${search.query.excludeKeywords.join(", ")}`}
             {profiles.length > 1 && ` · ${search.allProfiles ? "All profiles" : (profiles.find((profile) => profile.id === search.profileId) ?? profiles[0]).name}`}
           </p>
           <div className="flex flex-wrap gap-2">

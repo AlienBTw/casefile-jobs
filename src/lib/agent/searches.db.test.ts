@@ -227,7 +227,7 @@ describe("recurring Agent search storage", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) throw new Error(parsed.error);
     await importExport(client, parsed.data);
-    expect(await listAgentSearches(client)).toEqual([expect.objectContaining({ id: "agent-search-legacy", name: "My search", query: { keywords: "Designer", country: "de", place: "Berlin", radiusKm: 25, remoteOnly: false, postedWithin: "any" } })]);
+    expect(await listAgentSearches(client)).toEqual([expect.objectContaining({ id: "agent-search-legacy", name: "My search", query: { keywords: "Designer", country: "de", place: "Berlin", radiusKm: 25, remoteOnly: false, postedWithin: "any", excludeKeywords: [] } })]);
     expect(await client.agentCandidateSearch.count()).toBe(0);
     expect(await client.setting.count({ where: { key: "agentQuery" } })).toBe(0);
   });

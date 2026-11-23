@@ -16,7 +16,7 @@ vi.mock("../agent/actions", () => ({
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (result: { ok: boolean; error?: string }) => (result.ok ? result : (toast(result.error!), result)) }));
 
 const initial: AgentSettings = { enabled: false, hour: 7, covers: "two-thirds", maxScores: 15, maxDrafts: 3, autoDraft: false };
-const search: SavedAgentSearch = { id: "one", name: "Data roles", query: { keywords: "Data scientist", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any" }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
+const search: SavedAgentSearch = { id: "one", name: "Data roles", query: { keywords: "Data scientist", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any", excludeKeywords: [] }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
 const countries = [{ code: "de", name: "Germany" }, { code: "nl", name: "Netherlands" }];
 const open = (props: Partial<Parameters<typeof AgentSection>[0]> = {}) => render(<AgentSection initial={initial} searches={[search]} source="JSEARCH" sources={["JSEARCH"]} scoring={{ scorer: "AI", ready: true }} countries={countries} timeZone="Europe/Berlin" {...props} />);
 
@@ -206,5 +206,27 @@ describe("Settings → Job agent", () => {
     await user.click(screen.getByRole("switch", { name: "Run the job agent" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Run the job agent" })).toHaveAttribute("aria-checked", "false"));
     expect(toast).toHaveBeenCalledWith("Enable a search first.");
+  });
+
+  it("lets recurring searches add and display exclude keywords", async () => {
+    const user = userEvent.setup();
+    const withExcludes: SavedAgentSearch = { ...search, query: { ...search.query, excludeKeywords: ["senior manager", "C++"] } };
+    open({ searches: [withExcludes] });
+    expect(screen.getByText(/Data scientist · Berlin · DE · minus senior manager, C\+\+/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit Data roles" }));
+    const excludeInput = screen.getByLabelText("Exclude");
+    await user.type(excludeInput, ".NET{Enter}");
+    vi.mocked(saveRecurringSearch).mockResolvedValueOnce({
+      ok: true,
+      data: { ...withExcludes, query: { ...withExcludes.query, excludeKeywords: ["senior manager", "C++", ".NET"] } },
+    });
+    await user.click(screen.getByRole("button", { name: "Save search" }));
+    expect(saveRecurringSearch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "one",
+        query: expect.objectContaining({ excludeKeywords: ["senior manager", "C++", ".NET"] }),
+      }),
+    );
   });
 });

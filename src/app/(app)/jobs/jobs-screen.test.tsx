@@ -80,14 +80,14 @@ const posting = (id: string, extra: Partial<ShownPosting> = {}): ShownPosting =>
   ...extra,
 });
 
-const stored = (postings: ShownPosting[], next: string | null = null): StoredSearch => ({
+const stored = (postings: ShownPosting[], next: string | null = null, filtered = 0): StoredSearch => ({
   id: "run-1",
   source: "JSEARCH",
   query,
   ranAt: "today at 14:32",
   postings,
   next,
-  portals: [{ id: "JSEARCH", status: "done", found: postings.length, next, message: null }],
+  portals: [{ id: "JSEARCH", status: "done", found: postings.length, filtered, next, message: null }],
   jobId: null,
 });
 
@@ -240,6 +240,40 @@ describe("the search form", () => {
     const { rerender } = renderScreen();
     rerender(<JobsScreen {...screenProps} query={{ ...query, keywords: "nurse" }} />);
     expect(screen.getByLabelText("What")).toHaveValue("nurse");
+  });
+
+  it("lets users add comma/Enter exclude phrases, remove chips, validate invalid input, and submit excludes", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+    const excludeInput = screen.getByLabelText("Exclude");
+    // Spaces stay part of the phrase; comma commits the phrase.
+    await user.type(excludeInput, "senior manager,");
+    expect(excludeInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Remove exclude keyword senior manager" })).toBeInTheDocument();
+
+    // Enter commits the typed term without submitting the outer form.
+    await user.type(excludeInput, "C++{Enter}");
+    expect(runJobSearch).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Remove exclude keyword C++" })).toBeInTheDocument();
+
+    // Empty / whitespace-only Enter shows an actionable error.
+    await user.type(excludeInput, "   {Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Exclude keywords cannot be empty.");
+
+    // Remove one chip and submit.
+    await user.click(screen.getByRole("button", { name: "Remove exclude keyword senior manager" }));
+    await user.type(excludeInput, "unpaid internship");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(runJobSearch).toHaveBeenCalledWith({
+      query: { ...query, excludeKeywords: ["C++", "unpaid internship"] },
+    });
+  });
+
+  it("clears all exclude chips via Clear all", async () => {
+    const user = userEvent.setup();
+    renderScreen({ query: { ...query, excludeKeywords: ["java", ".NET"] } });
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(screen.queryByRole("button", { name: /Remove exclude keyword/ })).not.toBeInTheDocument();
   });
 });
 
@@ -691,5 +725,40 @@ describe("what the job agent found (E22-8)", () => {
   it("says when it found nothing yet", () => {
     renderScreen({ filters: { ...DEFAULT_FILTERS, found: "agent" }, counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
     expect(screen.getByText("Nothing from the job agent here yet. What its runs find lands here, best first.")).toBeInTheDocument();
+  });
+});
+
+describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
+  it("shows minus chips and filtered-out count in SourceBar", () => {
+    const withExcludes = stored([posting("a")], null, 2);
+    withExcludes.query = { ...query, excludeKeywords: ["senior manager", "C++"] };
+    renderScreen({
+      library: { postings: [posting("a")], total: 1, more: false },
+      foundSearch: withExcludes,
+      filters: { ...DEFAULT_FILTERS, found: "run-1" },
+      counts: { open: 1, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 },
+    });
+    const bar = within(screen.getByRole("region", { name: "Search" }));
+    expect(bar.getAllByRole("listitem").map((chip) => chip.textContent)).toContain("minus senior manager, C++");
+    expect(bar.getByText("Searched today at 14:32 · 1 found · 2 filtered out by your excludes")).toBeInTheDocument();
+  });
+
+  it("filters Positions library via Exclude chip, removable pills, Clear excludes, and shows empty state", async () => {
+    const user = userEvent.setup();
+    renderScreen({ counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
+    await user.click(screen.getByRole("button", { name: /^Exclude: / }));
+    const input = screen.getByLabelText("Exclude from list");
+    await user.type(input, "senior manager,");
+    expect(router.push).toHaveBeenLastCalledWith("/jobs?exclude=senior+manager", { scroll: false });
+
+    const second = renderScreen({
+      filters: { ...DEFAULT_FILTERS, exclude: ["senior manager", "C++"] },
+      counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 },
+    });
+    expect(second.getByText(/No postings match with your current excludes \(senior manager, C\+\+\)\. Try removing an excluded term\./)).toBeInTheDocument();
+    await user.click(second.getByRole("button", { name: "Remove exclude filter senior manager" }));
+    expect(router.push).toHaveBeenLastCalledWith("/jobs?exclude=C%2B%2B", { scroll: false });
+    await user.click(second.getByRole("button", { name: "Clear excludes" }));
+    expect(router.push).toHaveBeenLastCalledWith("/jobs", { scroll: false });
   });
 });
