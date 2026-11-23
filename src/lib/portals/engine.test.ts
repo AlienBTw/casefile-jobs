@@ -70,6 +70,40 @@ describe("a JSON portal", () => {
     ]);
   });
 
+  it("sends optional query-time exclude params when configured and omits them when empty", async () => {
+    const repeatPortal = portalAdapter(
+      portalConfigSchema.parse({
+        ...jsonSample,
+        search: { ...jsonSample.search, exclude: { name: "exclude", join: "repeat", prefix: "-", when: "keywords" } },
+      }),
+    );
+    const commaPortal = portalAdapter(
+      portalConfigSchema.parse({
+        ...jsonSample,
+        search: { ...jsonSample.search, exclude: { name: "not", join: "comma" } },
+      }),
+    );
+    const spacePortal = portalAdapter(
+      portalConfigSchema.parse({
+        ...jsonSample,
+        search: { ...jsonSample.search, exclude: { name: "omit", join: "space", prefix: "!" } },
+      }),
+    );
+
+    const requests = stubFetch(() => json(answer));
+    await repeatPortal.search(query, fields, null);
+    expect(requests[0].url.searchParams.getAll("exclude")).toEqual([]);
+
+    await repeatPortal.search({ ...query, excludeKeywords: ["senior manager", "C++"] }, fields, null);
+    expect(requests[1].url.searchParams.getAll("exclude")).toEqual(["-senior manager", "-C++"]);
+
+    await commaPortal.search({ ...query, excludeKeywords: ["java", ".NET"] }, fields, null);
+    expect(requests[2].url.searchParams.getAll("not")).toEqual(["java,.NET"]);
+
+    await spacePortal.search({ ...query, excludeKeywords: ["intern", "C#"] }, fields, null);
+    expect(requests[3].url.searchParams.getAll("omit")).toEqual(["!intern !C#"]);
+  });
+
   it("reads each posting, once, and skips one without an id", async () => {
     stubFetch(() => json(answer));
     const page = await board.search(query, fields, null);

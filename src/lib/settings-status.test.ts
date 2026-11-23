@@ -6,7 +6,7 @@ import { portalTrouble, problemsBanner, settingsStatus, type StatusInputs } from
 
 const now = new Date("2026-11-17T10:00:00Z");
 const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
-const answer = (id: string, status: SearchPortal["status"], problem?: string, message: string | null = null): SearchPortal => ({ id: id as SearchPortal["id"], status, found: 0, next: null, message, problem });
+const answer = (id: string, status: SearchPortal["status"], problem?: string, message: string | null = null): SearchPortal => ({ id: id as SearchPortal["id"], status, found: 0, filtered: 0, next: null, message, problem });
 
 const healthy: StatusInputs = {
   now,

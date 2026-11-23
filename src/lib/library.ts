@@ -14,6 +14,7 @@ import {
   type SearchPortal,
   type ShownPosting,
 } from "@/lib/job-search/search";
+import { filterExcludedPostings } from "@/lib/job-search/excludes";
 import { companyKey, sameJob } from "@/lib/dedupe";
 import { foundFromPosting, postingStates } from "@/lib/postings";
 import { byBestFit, coverageOf, passes } from "@/lib/posting-coverage";
@@ -260,6 +261,7 @@ async function readLibrary(filters: LibraryFilters, now: Date, db: Db): Promise<
       ? [{ savedAt: "desc" }]
       : [{ dismissedAt: "desc" }];
   let rows: Posting[] = await db.posting.findMany({ where: whereOf(filters, now), orderBy });
+  if (filters.exclude.length > 0) rows = filterExcludedPostings(rows, filters.exclude).kept;
   const several = (foundSearchIds(filters.found)?.length ?? 0) > 1;
   if (filters.found && filters.found !== FOUND_BY_AGENT && !several && !byWhen) {
     const finds = await db.postingFind.findMany({ where: { searchId: filters.found }, orderBy: [{ foundAt: "asc" }, { id: "asc" }], select: { postingId: true } });
@@ -335,7 +337,7 @@ export async function movePastSearches(db: Db = prisma): Promise<number> {
       return posting.success ? [posting.data] : [];
     });
     await keepFound(search.id, search.source ?? "", postings, { now: search.createdAt, seenAt: search.createdAt, db });
-    const portals: SearchPortal[] = needsPortals ? [{ id: search.source!, status: "done", found: search.found, next: search.next, message: null }] : portalsOf(search.portals);
+    const portals: SearchPortal[] = needsPortals ? [{ id: search.source!, status: "done", found: search.found, filtered: 0, next: search.next, message: null }] : portalsOf(search.portals);
     await db.postingSearch.update({ where: { id: search.id }, data: { postings: [], portals, next: null } });
     moved++;
   }

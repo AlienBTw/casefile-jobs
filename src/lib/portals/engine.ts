@@ -123,6 +123,7 @@ function queryValues(query: SearchQuery): Record<string, string> {
     postedDays: days ? String(days) : "",
     // A portal's own level filter takes one; a range is matched on the server (fitsExperience) instead (E24-6).
     level: (experienceRangeAskedFor(query) ?? []).length === 1 ? experienceAskedFor(query)! : "",
+    excludeKeywords: query.excludeKeywords.join(","),
   };
 }
 
@@ -134,14 +135,36 @@ function fieldValues(config: PortalConfig, fields: PortalFields): Record<string,
   return values;
 }
 
-type Request = { url: string; headers: Record<string, string>; params: readonly { name: string; value: string; when?: string | string[] }[] };
+type Request = {
+  url: string;
+  headers: Record<string, string>;
+  params: readonly { name: string; value: string; when?: string | string[] }[];
+  exclude?: PortalConfig["search"]["exclude"];
+};
 
-function requestFor(config: PortalConfig, request: Request, values: TemplateValues, fields: PortalFields): { url: URL; headers: Record<string, string> } {
+function requestFor(
+  config: PortalConfig,
+  request: Request,
+  values: TemplateValues,
+  fields: PortalFields,
+  excludeTerms: readonly string[] = [],
+): { url: URL; headers: Record<string, string> } {
   const url = new URL(fill(request.url, values, config.maps, { inUrl: true }));
   for (const param of request.params) {
     if (!allHold(param.when, values)) continue;
     const value = fill(param.value, values, config.maps);
     if (value !== "") url.searchParams.append(param.name, value);
+  }
+  const exclude = request.exclude;
+  if (exclude && excludeTerms.length > 0 && allHold(exclude.when, values)) {
+    const formatted = excludeTerms.map((term) => (exclude.prefix ? `${exclude.prefix}${term}` : term));
+    if (exclude.join === "repeat") {
+      for (const term of formatted) url.searchParams.append(exclude.name, term);
+    } else if (exclude.join === "comma") {
+      url.searchParams.append(exclude.name, formatted.join(","));
+    } else {
+      url.searchParams.append(exclude.name, formatted.join(" "));
+    }
   }
   const headers: Record<string, string> = {};
   for (const [name, template] of Object.entries(request.headers)) headers[name] = fill(template, values, config.maps);
@@ -394,8 +417,13 @@ export function portalAdapter(config: PortalConfig, { guarded = false }: { guard
    * feed read whole) downloads once for every search until then, and
    * searches asking at the same time share that download.
    */
-  async function pageOf(values: TemplateValues, fields: PortalFields, context: PortalContext): Promise<SearchPage> {
-    const { url, headers } = requestFor(config, config.search, values, fields);
+  async function pageOf(
+    values: TemplateValues,
+    fields: PortalFields,
+    context: PortalContext,
+    excludeTerms: readonly string[] = [],
+  ): Promise<SearchPage> {
+    const { url, headers } = requestFor(config, config.search, values, fields, excludeTerms);
     const keep = config.search.keepMinutes;
     if (keep <= 0) return ask(url, headers, values, fields, context);
     const key = `portal-answer:${config.id}@${config.version}:${url.href}:${JSON.stringify(headers)}`;
@@ -419,7 +447,12 @@ export function portalAdapter(config: PortalConfig, { guarded = false }: { guard
    * time: the answers make one page. An entry that can't be read is skipped
    * and named; when none can be, the search fails.
    */
-  async function forEach(values: TemplateValues, fields: PortalFields, context: PortalContext): Promise<SearchPage & { unread: string[] }> {
+  async function forEach(
+    values: TemplateValues,
+    fields: PortalFields,
+    context: PortalContext,
+    excludeTerms: readonly string[] = [],
+  ): Promise<SearchPage & { unread: string[] }> {
     const each = config.search.each!;
     const field = config.fields.find((candidate) => candidate.name === each.field);
     const { entries } = listEntries(fields[each.field] ?? "", field?.type === "list" ? field.max : 25);
@@ -429,7 +462,7 @@ export function portalAdapter(config: PortalConfig, { guarded = false }: { guard
     const work = async () => {
       for (let at = index++; at < entries.length; at = index++) {
         try {
-          answers[at] = { ok: true, page: await pageOf({ ...values, [EACH_NAME]: entries[at] }, fields, context) };
+          answers[at] = { ok: true, page: await pageOf({ ...values, [EACH_NAME]: entries[at] }, fields, context, excludeTerms) };
         } catch (error) {
           if (!(error instanceof JobSearchError)) throw error;
           answers[at] = { ok: false, error };
@@ -453,7 +486,9 @@ export function portalAdapter(config: PortalConfig, { guarded = false }: { guard
 
   async function search(query: SearchQuery, fields: PortalFields, next: string | null, context: PortalContext = {}): Promise<SearchPage> {
     const values = { ...queryValues(query), ...pageValues(config.search.paging, next), ...fieldValues(config, fields), base: baseOf(config, fields, context) };
-    const { postings: found, next: following, unread } = config.search.each ? await forEach(values, fields, context) : { ...(await pageOf(values, fields, context)), unread: [] };
+    const { postings: found, next: following, unread } = config.search.each
+      ? await forEach(values, fields, context, query.excludeKeywords)
+      : { ...(await pageOf(values, fields, context, query.excludeKeywords)), unread: [] };
     const postings = config.search.localFilter ? found.filter((posting) => fitsLocally(posting, query, context.now ?? new Date())) : found;
     return { postings, next: following, ...(unread.length > 0 ? { note: `Couldn't read ${namesOf(unread)}.` } : {}) };
   }

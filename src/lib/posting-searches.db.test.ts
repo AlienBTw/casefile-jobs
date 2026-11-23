@@ -56,7 +56,7 @@ describe("runSearch (E22-4)", () => {
     expect(result).toEqual({ ok: true, id: expect.any(String) });
     expect(requests[0].headers.get("x-api-key")).toBe("ak_test");
     const kept = await prisma().postingSearch.findUniqueOrThrow({ where: { id: result.ok ? result.id : "" } });
-    expect(kept).toMatchObject({ source: null, query, found: 2, portals: [{ id: "JSEARCH", status: "done", found: 2, next: "cursor:CURSOR-PAGE-2", message: null }] });
+    expect(kept).toMatchObject({ source: null, query, found: 2, portals: [{ id: "JSEARCH", status: "done", found: 2, filtered: 0, next: "cursor:CURSOR-PAGE-2", message: null }] });
     // What it found is in the library, new, linked to the search (E22-5).
     expect(await prisma().posting.findMany({ select: { seenAt: true } })).toEqual([{ seenAt: null }, { seenAt: null }]);
     expect(await prisma().postingFind.count({ where: { searchId: kept.id } })).toBe(2);
@@ -72,10 +72,10 @@ describe("runSearch (E22-4)", () => {
     const result = await runSearch({ ...query, country: "pe" }, { wait: true });
     const portals = await portalsOfSearch(result.ok ? result.id : "");
     expect(portals).toEqual([
-      { id: "JSEARCH", status: "done", found: 2, next: "cursor:CURSOR-PAGE-2", message: null },
-      { id: "ADZUNA", status: "skipped", found: 0, next: null, message: "Adzuna doesn't cover Peru." },
+      { id: "JSEARCH", status: "done", found: 2, filtered: 0, next: "cursor:CURSOR-PAGE-2", message: null },
+      { id: "ADZUNA", status: "skipped", found: 0, filtered: 0, next: null, message: "Adzuna doesn't cover Peru." },
       // What kind of problem it was, for Settings' status (E34-1).
-      { id: "FREEHIRE", status: "failed", found: 0, next: null, message: "FreeHire isn't answering right now. Try again in a minute.", problem: "unavailable" },
+      { id: "FREEHIRE", status: "failed", found: 0, filtered: 0, next: null, message: "FreeHire isn't answering right now. Try again in a minute.", problem: "unavailable" },
     ]);
     expect(portalsLine(portals as never)).toBe("1 of 2 portals answered · 1 failed · 1 skipped");
   });
@@ -108,17 +108,31 @@ describe("runSearch (E22-4)", () => {
     await useJSearch();
     const result = await runSearch(query);
     const id = result.ok ? result.id : "";
-    expect(await portalsOfSearch(id)).toEqual([{ id: "JSEARCH", status: "waiting", found: 0, next: null, message: null }]);
+    expect(await portalsOfSearch(id)).toEqual([{ id: "JSEARCH", status: "waiting", found: 0, filtered: 0, next: null, message: null }]);
     expect(startJob).toHaveBeenCalledWith(expect.objectContaining({ type: "portal-search" }), { searchId: id, portals: ["JSEARCH"], more: false }, { key: `search:${id}` });
 
     // No job is doing it (the runner is stubbed here, as after a restart): it shows as stopped, and can be tried again.
-    expect((await loadSearch(id))!.portals).toEqual([{ id: "JSEARCH", status: "failed", found: 0, next: null, message: "Casefile Jobs stopped before it answered. Try again." }]);
+    expect((await loadSearch(id))!.portals).toEqual([{ id: "JSEARCH", status: "failed", found: 0, filtered: 0, next: null, message: "Casefile Jobs stopped before it answered. Try again." }]);
     await prisma().postingSearch.update({ where: { id }, data: { portals: [{ id: "JSEARCH", status: "done", found: 2, next: null, message: null }] } });
     expect(await retryPortal(id, "JSEARCH")).toBe(false);
     await prisma().postingSearch.update({ where: { id }, data: { portals: [{ id: "JSEARCH", status: "failed", found: 0, next: null, message: "Down." }] } });
     expect(await retryPortal(id, "JSEARCH")).toBe(true);
-    expect(await portalsOfSearch(id)).toEqual([{ id: "JSEARCH", status: "waiting", found: 0, next: null, message: null }]);
+    expect(await portalsOfSearch(id)).toEqual([{ id: "JSEARCH", status: "waiting", found: 0, filtered: 0, next: null, message: null }]);
     expect(startJob).toHaveBeenLastCalledWith(expect.anything(), { searchId: id, portals: ["JSEARCH"], more: false }, { key: `search:${id}` });
+  });
+
+  it("filters out excluded postings before saving and records the filtered count on the portal", async () => {
+    await useJSearch();
+    stubFetch(() => json(jsearchV2Page));
+    const result = await runSearch({ ...query, excludeKeywords: ["senior product", "C++"] }, { wait: true });
+    const id = result.ok ? result.id : "";
+    const kept = await prisma().postingSearch.findUniqueOrThrow({ where: { id } });
+    expect(kept).toMatchObject({
+      found: 1,
+      portals: [{ id: "JSEARCH", status: "done", found: 1, filtered: 1, next: "cursor:CURSOR-PAGE-2", message: null }],
+    });
+    const stored = await prisma().posting.findMany({ select: { title: true } });
+    expect(stored.map((row) => row.title)).toEqual(["UX Researcher"]);
   });
 });
 

@@ -169,6 +169,13 @@ const paramSchema = z.strictObject({
   when: whenSchema.optional(),
 });
 
+const excludeParamSchema = z.strictObject({
+  name: z.string().min(1).max(100),
+  join: z.enum(["comma", "space", "repeat"]),
+  prefix: z.string().max(10).optional(),
+  when: whenSchema.optional(),
+});
+
 const pagingSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("none") }),
   /** The answer names the next page: {cursor}. */
@@ -209,6 +216,8 @@ const searchSchema = z.strictObject({
   keepMinutes: z.number().int().min(0).max(1440).default(0),
   /** Asks once for each entry of a list field, `atOnce` at a time, with the entry as {each}; the answers are one page. */
   each: z.strictObject({ field: z.string().max(40), atOnce: z.number().int().min(1).max(8).default(4) }).optional(),
+  /** Optional query-time parameter spec for excluded keywords. */
+  exclude: excludeParamSchema.optional(),
   posting: postingSpecSchema.optional(),
 });
 
@@ -351,7 +360,7 @@ function specTemplates(spec: ValueSpec | undefined, path: (string | number)[]): 
 type Shape = {
   fields: readonly ({ name: string; type: string; options?: readonly { headers?: Record<string, string> }[] })[];
   postingPage: string | null;
-  search: { url: string; headers: Record<string, string>; params: readonly { value: string; when?: string | string[] }[]; posting?: Record<string, unknown> };
+  search: { url: string; headers: Record<string, string>; params: readonly { value: string; when?: string | string[] }[]; exclude?: { when?: string | string[] }; posting?: Record<string, unknown> };
   details: { type: string; url?: string; headers?: Record<string, string>; params?: readonly { value: string; when?: string | string[] }[]; description?: ValueSpec };
 };
 
@@ -382,7 +391,15 @@ function templatesIn(config: Shape): Located<{ template: string }>[] {
 function conditionsIn(config: Shape): Located<{ condition: string }>[] {
   const of = (params: readonly { when?: string | string[] }[] | undefined, at: string) =>
     (params ?? []).flatMap((param, index) => (param.when === undefined ? [] : (typeof param.when === "string" ? [param.when] : param.when).map((condition) => ({ condition, path: [at, "params", index, "when"] }))));
-  return [...of(config.search.params, "search"), ...of(config.details.params, "details")];
+  const excludeWhen = config.search.exclude?.when;
+  const excludeConditions =
+    excludeWhen === undefined
+      ? []
+      : (typeof excludeWhen === "string" ? [excludeWhen] : excludeWhen).map((condition) => ({
+          condition,
+          path: ["search", "exclude", "when"],
+        }));
+  return [...of(config.search.params, "search"), ...excludeConditions, ...of(config.details.params, "details")];
 }
 
 export type PortalConfig = z.output<typeof portalConfigSchema>;
