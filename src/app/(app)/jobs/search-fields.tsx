@@ -7,10 +7,12 @@ import type { Country } from "@/lib/job-search/countries";
 import { EXPERIENCE_LEVELS, POSTED_WITHIN, RADII_KM, type JobSource, type RadiusKm, type SearchQuery } from "@/lib/job-search/search";
 import { portalNames, sourceCovers, sourceInfo } from "@/lib/job-search/sources";
 
+import { ExcludeKeywordsField } from "./exclude-keywords-field";
+
 // A search's fields, as Find jobs asks them (E14-6) and Settings → Job agent
 // saves its search (E16-7).
 
-export type SearchFieldErrors = { keywords?: string; country?: string };
+export type SearchFieldErrors = { keywords?: string; country?: string; excludeKeywords?: string };
 
 /**
  * The country against the portals switched on (#517): an `error` when none
@@ -125,6 +127,13 @@ export function SearchFields({
           ))}
         </Select>
       )}
+      <ExcludeKeywordsField
+        className="col-span-full"
+        value={value.excludeKeywords}
+        error={errors.excludeKeywords}
+        onChange={(excludeKeywords) => onChange({ excludeKeywords })}
+        onBlur={onBlur}
+      />
     </>
   );
 }
