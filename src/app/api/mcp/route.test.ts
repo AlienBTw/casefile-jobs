@@ -152,6 +152,32 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     expect((await tool("search_jobs", { keywords: "data analyst", experience: "principal" })).isError).toBe(true);
   });
 
+  it("passes exclude_keywords to runSearch, updates searchedLine, and rejects invalid excludes", async () => {
+    const { isError, text } = await tool("search_jobs", {
+      keywords: "software engineer",
+      country: "de",
+      exclude_keywords: [" senior manager ", "Senior Manager", "C++"],
+    });
+    expect(isError).toBe(false);
+    expect(searches.ran.at(-1)).toMatchObject({
+      keywords: "software engineer",
+      country: "de",
+      excludeKeywords: ["senior manager", "C++"],
+    });
+    expect(JSON.parse(text)).toMatchObject({
+      searched: `software engineer in ${demoProfile().basics.city} (minus senior manager, C++)`,
+    });
+
+    expect(await tool("search_jobs", { keywords: "engineer", exclude_keywords: ["   "] })).toMatchObject({ isError: true });
+    expect(await tool("search_jobs", { keywords: "engineer", exclude_keywords: ["x".repeat(51)] })).toMatchObject({ isError: true });
+    expect(
+      await tool("search_jobs", {
+        keywords: "engineer",
+        exclude_keywords: Array.from({ length: 26 }, (_, i) => `term${i}`),
+      }),
+    ).toMatchObject({ isError: true });
+  });
+
   it("asks Claude to write the application itself when Casefile Jobs has no AI model", async () => {
     const { isError, text } = await tool("draft_application", { posting_text: "Product designer at Acme" });
     expect(isError).toBe(true);

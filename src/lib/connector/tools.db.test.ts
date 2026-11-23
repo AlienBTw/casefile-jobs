@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentKind } from "@/generated/prisma/enums";
 import { trimmedSchema, unitsSchema } from "@/lib/application-data";
+import { askSource } from "@/lib/job-search/find";
 import type { FoundPosting } from "@/lib/job-search/search";
 import { startJob } from "@/lib/jobs/runner";
 import { keepFound } from "@/lib/library";
@@ -548,6 +549,37 @@ describe("the Claude connector's tools (#221)", () => {
     expect(await tool("list_agent_candidates", { limit: 51 })).toMatchObject({ isError: true });
     expect(await tool("list_agent_candidates", { limit: 1.5 })).toMatchObject({ isError: true });
     expect(await tool("list_agent_candidates", { offset: -1 })).toMatchObject({ isError: true });
+  });
+
+  it("filters search_jobs results using exclude_keywords and records them on the stored search", async () => {
+    await saveSettings({ portals: { JSEARCH: { on: true, fields: {}, acceptedAt: null } } });
+    vi.mocked(askSource).mockResolvedValueOnce({
+      ok: true,
+      source: "JSEARCH",
+      postings: [
+        found("keep-1", "Product Designer"),
+        found("drop-1", "Senior Manager, Design"),
+        found("drop-2", "C++ Graphics Engineer"),
+      ],
+      next: null,
+    });
+
+    const res = await tool("search_jobs", {
+      keywords: "designer",
+      place: "Berlin",
+      country: "de",
+      exclude_keywords: ["senior manager", "C++"],
+    });
+    expect(res.isError).toBe(false);
+    expect(res.json).toMatchObject({
+      searched: "designer in Berlin (minus senior manager, C++)",
+      found: 1,
+      filtered_out: 2,
+      postings: [expect.objectContaining({ title: "Product Designer" })],
+    });
+    const stored = await prisma().postingSearch.findUniqueOrThrow({ where: { id: res.json.search_id as string } });
+    expect(stored.query).toMatchObject({ excludeKeywords: ["senior manager", "C++"] });
+    expect(stored.portals).toMatchObject([{ id: "JSEARCH", status: "done", found: 1, filtered: 2 }]);
   });
 });
 
