@@ -22,6 +22,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - `NOTICE` and `CHANGELOG.md` documenting upstream Dossier attribution, fork point, and modification history.
 - `THIRD_PARTY_NOTICES.md` inventorying npm and desktop dependency licenses and bundled OFL-1.1 fonts.
 - `password.txt` and `scratch/` rules in `.gitignore`.
+- Optional `offset` pagination, empty search-name filtering, and edge-case/auth tests for the read-only `list_agent_candidates` MCP connector tool (`#117`).
 
 ### Fixed
 - Replaced remaining user-facing `Dossier` strings in the password-hash helper, webhook `User-Agent` header (`CasefileJobs/<version>`), MCP connector and notification webhook hints, and email conversation test fixture.
