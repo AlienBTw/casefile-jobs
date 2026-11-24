@@ -1,9 +1,10 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
-import type { DocumentKind } from "@/generated/prisma/enums";
+import { DocumentKind } from "@/generated/prisma/enums";
 import { unitsSchema, type Unit } from "@/lib/application-data";
 import { saveVersion, type VersionNote } from "@/lib/document-versions";
+import { saveGroupVersion } from "@/lib/group-resumes";
 import { prisma } from "@/lib/prisma";
 
 // Changes to a tailored document's units: an edit by hand (E8-3), a
@@ -34,14 +35,43 @@ export async function updateDocuments<T>(
   for (let attempt = 1; ; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
-        const rows = await tx.document.findMany({ where: { applicationId } });
+        const [rows, app] = await Promise.all([
+          tx.document.findMany({ where: { applicationId } }),
+          tx.application.findUnique({ where: { id: applicationId }, select: { groupResumeId: true, sentAt: true, frozenGroupResume: true } }),
+        ]);
+        const isFrozenGroup = app?.frozenGroupResume !== null && app?.frozenGroupResume !== undefined;
+        const groupRow =
+          app?.groupResumeId && app.sentAt === null && !isFrozenGroup
+            ? await tx.groupResume.findUnique({ where: { id: app.groupResumeId } })
+            : null;
+
         const documents: DocumentUnits = {};
-        for (const row of rows) documents[row.kind] = unitsSchema.parse(row.units);
+        for (const row of rows) {
+          if (row.kind === DocumentKind.RESUME && (groupRow || isFrozenGroup)) continue;
+          documents[row.kind] = unitsSchema.parse(row.units);
+        }
+        if (groupRow) {
+          documents[DocumentKind.RESUME] = unitsSchema.parse(groupRow.units);
+        }
         const before = new Map(rows.map((row) => [row.kind, JSON.stringify(documents[row.kind])]));
+        const beforeGroup = groupRow ? JSON.stringify(documents[DocumentKind.RESUME]) : null;
 
         const result = await change(documents, tx);
 
+        if (groupRow) {
+          const units = unitsSchema.parse(documents[DocumentKind.RESUME]);
+          if (JSON.stringify(units) !== beforeGroup) {
+            const { count } = await tx.groupResume.updateMany({
+              where: { id: groupRow.id, updatedAt: groupRow.updatedAt },
+              data: { units: units as Prisma.InputJsonValue },
+            });
+            if (count === 0) throw new ChangedMeanwhile();
+            if (version) await saveGroupVersion(tx, groupRow.id, units, version);
+          }
+        }
+
         for (const row of rows) {
+          if (row.kind === DocumentKind.RESUME && (groupRow || isFrozenGroup)) continue;
           const units = unitsSchema.parse(documents[row.kind]);
           if (JSON.stringify(units) === before.get(row.kind)) continue;
           // Only if nobody else saved it since it was read.

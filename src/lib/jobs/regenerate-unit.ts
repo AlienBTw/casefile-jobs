@@ -42,9 +42,16 @@ export const regenerateUnitJob = defineJob({
     await step("Rewriting");
     const application = await prisma.application.findUnique({
       where: { id: applicationId },
-      include: { documents: { where: { kind: document } } },
+      include: { documents: { where: { kind: document } }, groupResume: true },
     });
-    const units = application?.documents[0] && unitsSchema.parse(application.documents[0].units);
+    if (document === DocumentKind.RESUME && application?.frozenGroupResume !== null && application?.frozenGroupResume !== undefined) {
+      return { outcome: "changed" as const };
+    }
+    const rawUnits =
+      document === DocumentKind.RESUME && application?.groupResume && application.sentAt === null
+        ? application.groupResume.units
+        : application?.documents[0]?.units;
+    const units = rawUnits ? unitsSchema.parse(rawUnits) : undefined;
     const unit = units?.find((entry) => entry.id === unitId);
     if (!application || !units || !unit || unit.text !== from) return { outcome: "changed" as const };
 

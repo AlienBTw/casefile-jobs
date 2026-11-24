@@ -21,7 +21,7 @@ import {
   ThemeFont,
   ThemeLayout,
 } from "@/generated/prisma/enums";
-import { extractedSchema } from "@/lib/application-data";
+import { extractedSchema, trimmedSchema, unitsSchema } from "@/lib/application-data";
 import { prisma } from "@/lib/prisma";
 import { BASICS_FIELDS, type Basics, type ProfileData, type ProfileLinkItem } from "@/lib/profile";
 import { loadProfile } from "@/lib/profile-data";
@@ -173,12 +173,32 @@ async function loadShared(db: Db, profileId: string | null): Promise<Shared> {
 }
 
 /** What to write on an application to freeze it. */
-async function frozenData(db: Db, applicationId: string, { profile, settings, own, baseTheme }: Shared) {
+async function frozenData(db: Db, applicationId: string, { profile, settings, own, baseTheme }: Shared, now = new Date()) {
   const application = await db.application.findUniqueOrThrow({
     where: { id: applicationId },
-    select: { sections: true, extracted: true, documents: { select: { kind: true, theme: { select: THEME_FIELDS } } } },
+    select: {
+      sections: true,
+      extracted: true,
+      frozenGroupResume: true,
+      documents: { select: { kind: true, theme: { select: THEME_FIELDS } } },
+      groupResume: {
+        select: {
+          id: true,
+          name: true,
+          units: true,
+          themeId: true,
+          trimmed: true,
+          fitToPage: true,
+          writtenWith: true,
+          theme: { select: THEME_FIELDS },
+        },
+      },
+    },
   });
-  const themeOf = (kind: DocumentKind) => application.documents.find((document) => document.kind === kind)?.theme ?? baseTheme;
+  const themeOf = (kind: DocumentKind) =>
+    application.documents.find((document) => document.kind === kind)?.theme ??
+    (kind === DocumentKind.RESUME ? application.groupResume?.theme : null) ??
+    baseTheme;
   const extracted = extractedSchema.safeParse(application.extracted);
   const copy: FrozenCopy = {
     // The schema keeps what it knows, which leaves out the photo.
@@ -189,13 +209,31 @@ async function frozenData(db: Db, applicationId: string, { profile, settings, ow
     includeReferences: settings.includeRefs && extracted.success && extracted.data.asksForReferences === true,
     followedBase: application.sections === null,
   };
-  return { frozen: asJson(copy), sections: application.sections === null ? asJson(own.resumeSections) : asJson(application.sections) };
+  const group = application.groupResume;
+  const frozenGroupResume =
+    application.frozenGroupResume === null && group
+      ? asJson({
+          groupResumeId: group.id,
+          groupName: group.name,
+          units: unitsSchema.parse(group.units),
+          themeId: group.themeId,
+          trimmed: trimmedSchema.nullable().catch(null).parse(group.trimmed) ?? null,
+          fitToPage: group.fitToPage,
+          writtenWith: group.writtenWith,
+          frozenAt: now.toISOString(),
+        })
+      : undefined;
+  return {
+    frozen: asJson(copy),
+    sections: application.sections === null ? asJson(own.resumeSections) : asJson(application.sections),
+    ...(frozenGroupResume ? { frozenGroupResume } : {}),
+  };
 }
 
 /** On an application's first send. */
-export async function frozenDataForSend(db: Db, applicationId: string) {
+export async function frozenDataForSend(db: Db, applicationId: string, now = new Date()) {
   const { profileId } = await db.application.findUniqueOrThrow({ where: { id: applicationId }, select: { profileId: true } });
-  return frozenData(db, applicationId, await loadShared(db, profileId));
+  return frozenData(db, applicationId, await loadShared(db, profileId), now);
 }
 
 /** Undoing that send: it follows the profile again, and the base resume's sections if it did. */

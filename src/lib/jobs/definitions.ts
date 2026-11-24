@@ -5,6 +5,7 @@ import "server-only";
 import "./read-posting";
 import "./write-documents";
 import "./write-application";
+import "./tailor-group-resume";
 import "./regenerate-unit";
 import "./refine";
 import "./write-email";

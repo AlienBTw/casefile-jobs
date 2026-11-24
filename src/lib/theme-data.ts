@@ -33,15 +33,22 @@ export async function loadThemes(): Promise<ThemeData[]> {
   return themes.sort((a, b) => rank(a) - rank(b));
 }
 
-/** How many applications' documents use each theme, by theme id (E5-7). */
+/** How many applications' documents (and group resumes) use each theme, by theme id (E5-7). */
 export async function loadThemeUsage(): Promise<Record<string, number>> {
-  const uses = await prisma.document.findMany({
-    where: { themeId: { not: null } },
-    distinct: ["applicationId", "themeId"],
-    select: { themeId: true },
-  });
+  const [uses, groupUses] = await Promise.all([
+    prisma.document.findMany({
+      where: { themeId: { not: null } },
+      distinct: ["applicationId", "themeId"],
+      select: { themeId: true },
+    }),
+    prisma.groupResume.findMany({
+      where: { themeId: { not: null } },
+      select: { themeId: true },
+    }),
+  ]);
   const usage: Record<string, number> = {};
   for (const { themeId } of uses) usage[themeId!] = (usage[themeId!] ?? 0) + 1;
+  for (const { themeId } of groupUses) usage[themeId!] = (usage[themeId!] ?? 0) + 1;
   return usage;
 }
 

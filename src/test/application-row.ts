@@ -16,6 +16,7 @@ export const applicationRow = (id: string, extra: Partial<ApplicationRow> = {}):
   sentWay: "",
   quietDays: 2,
   docs: { resume: true, letter: true },
+  groupResume: null,
   lastReply: null,
   waiting: 0,
   nextInterview: null,

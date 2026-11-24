@@ -13,6 +13,7 @@ import { loadDocuments, readJson } from "@/lib/application-documents";
 import { WRITTEN_EMAIL_UNITS } from "@/lib/application-email";
 import { documentLabels } from "@/lib/document-labels";
 import { frozenCopySchema, frozenProfile, readFrozenCopy, withSectionFromProfile } from "@/lib/frozen-copy";
+import { assignApplicationToGroup, createGroupResume, leaveGroupResume, saveGroupVersion } from "@/lib/group-resumes";
 import { updateDocuments } from "@/lib/document-units";
 import { DOCUMENT_LABELS } from "@/lib/file-name";
 import { syncInterviewToCalendar } from "@/lib/google/availability";
@@ -42,8 +43,26 @@ import { cleanUnitText, isPublicationUnit, isVerbatimUnit, unitName } from "@/li
 
 const GONE = "That application no longer exists.";
 const PART_GONE = "That part of the document no longer exists. Reload the page to see what's there now.";
+const FROZEN_GROUP_ERROR = "This application was sent with a shared resume snapshot, which is frozen and cannot be changed.";
 
 const refresh = (id: string) => revalidatePath(`/applications/${id}`);
+
+async function resumeTarget(applicationId: string) {
+  const app = await prisma.application.findUnique({
+    where: { id: applicationId },
+    select: {
+      id: true,
+      groupResumeId: true,
+      sentAt: true,
+      frozenGroupResume: true,
+      groupResume: { select: { id: true, units: true, trimmed: true } },
+    },
+  });
+  if (!app) throw new ActionError(GONE);
+  const frozenGroup = app.frozenGroupResume !== null;
+  const liveGroup = !frozenGroup && app.sentAt === null && app.groupResume ? app.groupResume : null;
+  return { app, frozenGroup, liveGroup };
+}
 
 /** The Resume tab's layout switch (APP-4): the theme's own layout, or a single column. */
 export const setFollowThemeLayout = action(
@@ -90,6 +109,8 @@ export const followBaseSections = action(z.object({ id: z.string().min(1) }), as
  * holds what it was written with and what's added here.
  */
 export const addApplicationSection = action(z.object({ id: z.string().min(1), key: z.string().min(1) }), async ({ id, key }) => {
+  const { frozenGroup, liveGroup } = await resumeTarget(id);
+  if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
   // From the profile it was made from (E24-6).
   const profileId = await applicationProfileId(id);
   const [application, profile, settings] = await Promise.all([
@@ -117,11 +138,20 @@ export const addApplicationSection = action(z.object({ id: z.string().min(1), ke
     }
   });
   // Back through here, so they're no longer listed as left out. Written after the document itself: updateDocuments checks it wasn't changed meanwhile.
-  const row = await prisma.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } }, select: { id: true, trimmed: true } });
-  const trimmed = readJson(trimmedSchema, row.trimmed);
-  const rest = trimmed?.filter((cut) => !(cut.kind === "unit" ? added.has(cut.unit.id) : added.has(cut.unitId)));
-  if (trimmed && rest && rest.length !== trimmed.length) {
-    await prisma.document.update({ where: { id: row.id }, data: { trimmed: rest.length > 0 ? rest : Prisma.DbNull } });
+  if (liveGroup) {
+    const groupRow = await prisma.groupResume.findUniqueOrThrow({ where: { id: liveGroup.id }, select: { trimmed: true } });
+    const trimmed = readJson(trimmedSchema, groupRow.trimmed);
+    const rest = trimmed?.filter((cut) => !(cut.kind === "unit" ? added.has(cut.unit.id) : added.has(cut.unitId)));
+    if (trimmed && rest && rest.length !== trimmed.length) {
+      await prisma.groupResume.update({ where: { id: liveGroup.id }, data: { trimmed: rest.length > 0 ? rest : Prisma.DbNull } });
+    }
+  } else {
+    const row = await prisma.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } }, select: { id: true, trimmed: true } });
+    const trimmed = readJson(trimmedSchema, row.trimmed);
+    const rest = trimmed?.filter((cut) => !(cut.kind === "unit" ? added.has(cut.unit.id) : added.has(cut.unitId)));
+    if (trimmed && rest && rest.length !== trimmed.length) {
+      await prisma.document.update({ where: { id: row.id }, data: { trimmed: rest.length > 0 ? rest : Prisma.DbNull } });
+    }
   }
 
   const own = readJson(sectionLayoutSchema, application.sections);
@@ -139,6 +169,7 @@ export const addApplicationSection = action(z.object({ id: z.string().min(1), ke
     });
   }
   refresh(id);
+  if (liveGroup) revalidatePath("/groups");
   return null;
 });
 
@@ -188,17 +219,33 @@ export const setApplicationTheme = action(z.object({ id: z.string().min(1), them
   if (!(await prisma.theme.count({ where: { id: themeId } }))) {
     throw new ActionError("That theme doesn't exist anymore. Reload the page to see your themes.");
   }
+  const { frozenGroup, liveGroup } = await resumeTarget(id);
   const application = await prisma.application.findUnique({ where: { id }, select: { frozen: true } });
   if (!application) throw new ActionError(GONE);
   await prisma.document.updateMany({
     where: { applicationId: id, kind: { in: [DocumentKind.RESUME, DocumentKind.COVER_LETTER] } },
     data: { themeId },
   });
+  if (liveGroup) {
+    await prisma.groupResume.update({ where: { id: liveGroup.id }, data: { themeId } });
+    revalidatePath("/groups");
+  }
   // A sent resume is drawn in the theme it was sent with, until it's given another here (#299).
   const copy = readFrozenCopy(application.frozen);
   if (copy) {
     const theme = await prisma.theme.findUniqueOrThrow({ where: { id: themeId }, select: THEME_FIELDS });
-    await prisma.application.update({ where: { id }, data: { frozen: { ...copy, themes: { RESUME: theme, COVER_LETTER: theme } } as unknown as Prisma.InputJsonValue } });
+    await prisma.application.update({
+      where: { id },
+      data: {
+        frozen: {
+          ...copy,
+          themes: {
+            RESUME: frozenGroup ? copy.themes.RESUME : theme,
+            COVER_LETTER: theme,
+          },
+        } as unknown as Prisma.InputJsonValue,
+      },
+    });
   }
   refresh(id);
   return null;
@@ -253,6 +300,10 @@ export const saveUnit = action(
     expected: z.string(),
   }),
   async ({ id, document, unitId, text, expected }) => {
+    if (document === DocumentKind.RESUME) {
+      const { frozenGroup } = await resumeTarget(id);
+      if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
+    }
     const clean = cleanUnitText(unitId, text);
     // The email's recipient may be left empty, for the mail app to fill in.
     if (!clean && !(document === DocumentKind.EMAIL && unitId === "to")) {
@@ -292,6 +343,8 @@ export const startRegenerating = action(
     shown: z.string().trim().min(1).max(2000).optional(),
   }),
   async ({ id, document, unitId, shown }) => {
+    const { frozenGroup, liveGroup } = await resumeTarget(id);
+    if (document === DocumentKind.RESUME && frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
     const frame = document === DocumentKind.COVER_LETTER && isFrameUnit(unitId);
     // The sender, date and signature come from the profile and the day, not the AI (E8-11).
     if ((frame && !WRITTEN_FRAME_UNITS.has(unitId)) || (document === DocumentKind.EMAIL && !WRITTEN_EMAIL_UNITS.has(unitId))) {
@@ -307,8 +360,11 @@ export const startRegenerating = action(
         if (units && !units.some((entry) => entry.id === unitId)) documents[document] = withFrame(units, { [unitId]: shown });
       });
     }
-    const row = await prisma.document.findUnique({ where: { applicationId_kind: { applicationId: id, kind: document } } });
-    const unit = row && unitsSchema.parse(row.units).find((entry) => entry.id === unitId);
+    const rawUnits =
+      document === DocumentKind.RESUME && liveGroup
+        ? liveGroup.units
+        : (await prisma.document.findUnique({ where: { applicationId_kind: { applicationId: id, kind: document } } }))?.units;
+    const unit = rawUnits ? unitsSchema.parse(rawUnits).find((entry) => entry.id === unitId) : undefined;
     if (!unit) throw new ActionError(PART_GONE);
 
     for (const job of await findUnfinishedJobs(unitJobKey(id))) {
@@ -365,8 +421,11 @@ export const sendMessage = action(
     mode: z.enum(["change", "ask"]).default("change"),
   }),
   async ({ id, text, viewing, target, mode }) => {
-    if (!(await prisma.application.count({ where: { id } }))) throw new ActionError(GONE);
+    const { frozenGroup, liveGroup } = await resumeTarget(id);
     if (mode === "ask") target = null;
+    if (mode === "change" && frozenGroup && (target?.document === DocumentKind.RESUME || viewing === DocumentKind.RESUME)) {
+      throw new ActionError(FROZEN_GROUP_ERROR);
+    }
 
     if (mode === "change" && !viewing && !target) {
       const now = Date.now();
@@ -386,8 +445,11 @@ export const sendMessage = action(
     }
     let targetLabel: string | null = null;
     if (target) {
-      const row = await prisma.document.findUnique({ where: { applicationId_kind: { applicationId: id, kind: target.document } } });
-      const unit = row && unitsSchema.parse(row.units).find((entry) => entry.id === target.unitId);
+      const rawUnits =
+        target.document === DocumentKind.RESUME && liveGroup
+          ? liveGroup.units
+          : (await prisma.document.findUnique({ where: { applicationId_kind: { applicationId: id, kind: target.document } } }))?.units;
+      const unit = rawUnits ? unitsSchema.parse(rawUnits).find((entry) => entry.id === target.unitId) : undefined;
       if (!unit) throw new ActionError(PART_GONE);
       targetLabel = unit.label;
     }
@@ -682,6 +744,8 @@ export const restoreNote = action(
  * Returns where it is in that list, for Undo.
  */
 export const leaveOutUnit = action(z.object({ id: z.string().min(1), unitId: z.string().min(1) }), async ({ id, unitId }) => {
+  const { frozenGroup, liveGroup } = await resumeTarget(id);
+  if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
   const cut = await updateDocuments(id, async (documents) => {
     const units = documents[DocumentKind.RESUME];
     const index = units ? units.findIndex((unit) => unit.id === unitId) : -1;
@@ -690,6 +754,15 @@ export const leaveOutUnit = action(z.object({ id: z.string().min(1), unitId: z.s
     return { kind: "unit" as const, unit, index, byHand: true as const };
   });
   // Written after the document itself: updateDocuments checks it wasn't changed meanwhile.
+  if (liveGroup) {
+    const groupRow = await prisma.groupResume.findUniqueOrThrow({ where: { id: liveGroup.id }, select: { trimmed: true } });
+    const earlier = trimmedSchema.safeParse(groupRow.trimmed);
+    const trimmed = [...(earlier.success ? earlier.data : []), cut];
+    await prisma.groupResume.update({ where: { id: liveGroup.id }, data: { trimmed } });
+    refresh(id);
+    revalidatePath("/groups");
+    return { index: trimmed.length - 1 };
+  }
   const row = await prisma.document.findUniqueOrThrow({
     where: { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } },
     select: { id: true, trimmed: true },
@@ -706,6 +779,31 @@ export const leaveOutUnit = action(z.object({ id: z.string().min(1), unitId: z.s
  * to fit the page limit. Putting back twice changes nothing more.
  */
 export const putBackTrimmed = action(z.object({ id: z.string().min(1), index: z.number().int().min(0) }), async ({ id, index }) => {
+  const { frozenGroup, liveGroup } = await resumeTarget(id);
+  if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
+  if (liveGroup) {
+    const groupRow = await prisma.groupResume.findUniqueOrThrow({ where: { id: liveGroup.id }, select: { trimmed: true } });
+    const trimmed = trimmedSchema.safeParse(groupRow.trimmed);
+    const item = trimmed.success ? trimmed.data[index] : undefined;
+    if (!trimmed.success || !item) throw new ActionError("That's already back. Reload the page to see the resume as it is.");
+    await updateDocuments(id, async (documents) => {
+      const units = documents[DocumentKind.RESUME];
+      if (!units) throw new ActionError(PART_GONE);
+      if (item.kind === "unit") {
+        if (!units.some((unit) => unit.id === item.unit.id)) units.splice(Math.min(item.index, units.length), 0, item.unit);
+        return;
+      }
+      const unit = units.find((entry) => entry.id === item.unitId);
+      if (!unit) throw new ActionError(PART_GONE);
+      const lines = unit.text.split("\n");
+      unit.text = [...lines, ...item.lines.filter((line) => !lines.includes(line))].filter(Boolean).join("\n");
+    });
+    const rest = trimmed.data.filter((_, position) => position !== index);
+    await prisma.groupResume.update({ where: { id: liveGroup.id }, data: { trimmed: rest.length > 0 ? rest : Prisma.DbNull } });
+    refresh(id);
+    revalidatePath("/groups");
+    return null;
+  }
   const row = await prisma.document.findUnique({ where: { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } } });
   const trimmed = row ? trimmedSchema.safeParse(row.trimmed) : null;
   const item = trimmed?.success ? trimmed.data[index] : undefined;
@@ -735,6 +833,17 @@ const VERSION_GONE = "That version no longer exists. Open the history again to s
 
 /** A document's versions, newest first, without their units. */
 export const listVersions = action(z.object({ id: z.string().min(1), document: z.enum(DocumentKind) }), async ({ id, document }) => {
+  if (document === DocumentKind.RESUME) {
+    const { liveGroup } = await resumeTarget(id);
+    if (liveGroup) {
+      const versions = await prisma.groupResumeVersion.findMany({
+        where: { groupResumeId: liveGroup.id },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, cause: true, detail: true, createdAt: true },
+      });
+      return versions.map((version) => ({ ...version, createdAt: version.createdAt.toISOString() }));
+    }
+  }
   const versions = await prisma.documentVersion.findMany({
     where: { document: { applicationId: id, kind: document } },
     orderBy: { createdAt: "desc" },
@@ -749,8 +858,17 @@ export const loadVersion = action(z.object({ id: z.string().min(1), versionId: z
     where: { id: versionId, document: { applicationId: id } },
     select: { units: true, document: { select: { kind: true } } },
   });
-  if (!version) throw new ActionError(VERSION_GONE);
-  return { document: version.document.kind, units: unitsSchema.parse(version.units) };
+  if (version) return { document: version.document.kind, units: unitsSchema.parse(version.units) };
+
+  const { liveGroup } = await resumeTarget(id);
+  const groupVersion = liveGroup
+    ? await prisma.groupResumeVersion.findFirst({
+        where: { id: versionId, groupResumeId: liveGroup.id },
+        select: { units: true },
+      })
+    : null;
+  if (!groupVersion) throw new ActionError(VERSION_GONE);
+  return { document: DocumentKind.RESUME, units: unitsSchema.parse(groupVersion.units) };
 });
 
 /**
@@ -764,7 +882,62 @@ async function bringBack(id: string, versionId: string, { same = "refuse" }: { s
     where: { id: versionId, document: { applicationId: id } },
     select: { units: true, createdAt: true, document: { select: { id: true, kind: true } } },
   });
-  if (!version) throw new ActionError(VERSION_GONE);
+  if (!version) {
+    const { frozenGroup, liveGroup } = await resumeTarget(id);
+    const groupVersion = liveGroup
+      ? await prisma.groupResumeVersion.findFirst({
+          where: { id: versionId, groupResumeId: liveGroup.id },
+          select: { units: true, createdAt: true, groupResumeId: true },
+        })
+      : null;
+    if (!groupVersion) {
+      if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
+      throw new ActionError(VERSION_GONE);
+    }
+    const units = unitsSchema.parse(groupVersion.units);
+    let skipped = false;
+    const stillLeftOut = await updateDocuments(
+      id,
+      async (documents, tx) => {
+        const current = documents[DocumentKind.RESUME];
+        if (!current) throw new ActionError(PART_GONE);
+        if (JSON.stringify(current) === JSON.stringify(units)) {
+          if (same === "skip") {
+            skipped = true;
+            return null;
+          }
+          throw new ActionError("That's the version you have now.");
+        }
+        const newest = await tx.groupResumeVersion.findFirst({
+          where: { groupResumeId: groupVersion.groupResumeId },
+          orderBy: { createdAt: "desc" },
+          select: { units: true },
+        });
+        if (!newest || JSON.stringify(unitsSchema.parse(newest.units)) !== JSON.stringify(current)) {
+          await saveGroupVersion(tx, groupVersion.groupResumeId, current, { cause: VersionCause.BEFORE_RESTORE });
+        }
+        documents[DocumentKind.RESUME] = units;
+        const row = await tx.groupResume.findUniqueOrThrow({ where: { id: groupVersion.groupResumeId }, select: { trimmed: true } });
+        const trimmed = trimmedSchema.safeParse(row.trimmed);
+        if (!trimmed.success) return null;
+        return trimmed.data.filter((cut) =>
+          cut.kind === "unit"
+            ? !units.some((unit) => unit.id === cut.unit.id)
+            : !cut.lines.every((line) => units.find((unit) => unit.id === cut.unitId)?.text.includes(line)),
+        );
+      },
+      { version: { cause: VersionCause.RESTORED, detail: groupVersion.createdAt.toISOString() } },
+    );
+    if (skipped) return null;
+    if (stillLeftOut) {
+      await prisma.groupResume.update({
+        where: { id: groupVersion.groupResumeId },
+        data: { trimmed: stillLeftOut.length > 0 ? stillLeftOut : Prisma.DbNull },
+      });
+    }
+    revalidatePath("/groups");
+    return DocumentKind.RESUME;
+  }
   const { kind } = version.document;
   const units = unitsSchema.parse(version.units);
 
@@ -844,8 +1017,14 @@ export const goBackTo = action(z.object({ id: z.string().min(1), versionIds: z.a
 export const startWritingDocument = action(
   z.object({ id: z.string().min(1), kind: z.enum([DocumentKind.RESUME, DocumentKind.COVER_LETTER]) }),
   async ({ id, kind }) => {
-    const application = await prisma.application.findUnique({ where: { id }, select: { documents: { select: { kind: true } } } });
+    const application = await prisma.application.findUnique({
+      where: { id },
+      select: { groupResumeId: true, frozenGroupResume: true, documents: { select: { kind: true } } },
+    });
     if (!application) throw new ActionError(GONE);
+    if (kind === DocumentKind.RESUME && (application.groupResumeId || application.frozenGroupResume !== null)) {
+      throw new ActionError("This application already uses a group resume.");
+    }
     if (application.documents.some((document) => document.kind === kind)) throw new ActionError("It's been written already. Reload the page to see it.");
     if (!(await isAiConfigured())) throw new ActionError("That needs an AI provider. Choose one in Settings → AI provider.");
     const key = writeDocumentJobKey(id, kind);
@@ -934,5 +1113,51 @@ export const undoEmailRewrite = action(z.object({ id: z.string().min(1), jobId: 
 export const stopWritingApplication = action(z.object({ id: z.string().min(1) }), async ({ id }) => {
   for (const job of await findUnfinishedJobs(writeApplicationJobKey(id))) await cancelJob(job.id);
   refresh(id);
+  return null;
+});
+
+// ─── Group resume assignment on an application ────────────────────────────────
+
+/** Detaches a draft application from its group resume, copying the current units to its own editable resume. */
+export const leaveGroup = action(z.object({ id: z.string().min(1) }), async ({ id }) => {
+  const result = await leaveGroupResume(id);
+  refresh(id);
+  revalidatePath("/applications");
+  revalidatePath("/groups");
+  return result;
+});
+
+/** Assigns a draft application to an existing group resume. */
+export const assignGroup = action(z.object({ id: z.string().min(1), groupResumeId: z.string().min(1) }), async ({ id, groupResumeId }) => {
+  const result = await assignApplicationToGroup(id, groupResumeId);
+  refresh(id);
+  revalidatePath("/applications");
+  revalidatePath("/groups");
+  return result;
+});
+
+/** Creates a new group resume seeded from this application's resume and attaches this application to it. */
+export const createGroupFromApplication = action(
+  z.object({ id: z.string().min(1), name: z.string().trim().min(1, "Give the group a name.").max(120) }),
+  async ({ id, name }) => {
+    const { frozenGroup } = await resumeTarget(id);
+    if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
+    const created = await createGroupResume({ name, fromApplicationId: id });
+    await assignApplicationToGroup(id, created.id);
+    refresh(id);
+    revalidatePath("/applications");
+    revalidatePath("/groups");
+    return { id: created.id };
+  },
+);
+
+/** Toggles Fit to one page on a live group resume from a member application. */
+export const setApplicationFitToPage = action(z.object({ id: z.string().min(1), fit: z.boolean() }), async ({ id, fit }) => {
+  const { frozenGroup, liveGroup } = await resumeTarget(id);
+  if (frozenGroup) throw new ActionError(FROZEN_GROUP_ERROR);
+  if (!liveGroup) throw new ActionError("Fit to one page is available on group resumes and Base resume.");
+  await prisma.groupResume.update({ where: { id: liveGroup.id }, data: { fitToPage: fit } });
+  refresh(id);
+  revalidatePath("/groups");
   return null;
 });

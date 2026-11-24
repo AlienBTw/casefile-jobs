@@ -7,6 +7,7 @@ import path from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import { z } from "zod";
 
+import { Prisma } from "@/generated/prisma/client";
 import { DocumentKind } from "@/generated/prisma/enums";
 import { env } from "@/lib/env";
 import { resolveFileName } from "@/lib/file-name";
@@ -64,7 +65,16 @@ const PRINTED = [DocumentKind.RESUME, DocumentKind.COVER_LETTER];
 
 /** The tailored documents there are to zip. */
 export async function countTailoredDocuments(): Promise<number> {
-  return prisma.document.count({ where: { kind: { in: PRINTED } } });
+  const [docs, groupOnlyResumes] = await Promise.all([
+    prisma.document.count({ where: { kind: { in: PRINTED } } }),
+    prisma.application.count({
+      where: {
+        OR: [{ groupResumeId: { not: null } }, { frozenGroupResume: { not: Prisma.DbNull } }],
+        documents: { none: { kind: DocumentKind.RESUME } },
+      },
+    }),
+  ]);
+  return docs + groupOnlyResumes;
 }
 
 /**
@@ -87,14 +97,31 @@ export const zipPdfsJob = defineJob({
     await removeOldZips(now.getTime());
     const [applications, name, settings] = await Promise.all([
       prisma.application.findMany({
-        where: { documents: { some: { kind: { in: PRINTED } } } },
+        where: {
+          OR: [
+            { documents: { some: { kind: { in: PRINTED } } } },
+            { groupResumeId: { not: null } },
+            { frozenGroupResume: { not: Prisma.DbNull } },
+          ],
+        },
         orderBy: { createdAt: "asc" },
-        select: { id: true, company: true, role: true, documents: { where: { kind: { in: PRINTED } }, select: { kind: true }, orderBy: { kind: "asc" } } },
+        select: {
+          id: true,
+          company: true,
+          role: true,
+          groupResumeId: true,
+          frozenGroupResume: true,
+          documents: { where: { kind: { in: PRINTED } }, select: { kind: true }, orderBy: { kind: "asc" } },
+        },
       }),
       loadProfileName(),
       loadSettings(),
     ]);
-    const documents = applications.flatMap((application) => application.documents.map(({ kind }) => ({ application, kind })));
+    const documents = applications.flatMap((application) => {
+      const kinds = new Set(application.documents.map(({ kind }) => kind));
+      if (application.groupResumeId || application.frozenGroupResume !== null) kinds.add(DocumentKind.RESUME);
+      return [...kinds].map((kind) => ({ application, kind }));
+    });
 
     let done = 0;
     await step(`Rendering ${documents.length} documents`);

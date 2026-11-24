@@ -8,6 +8,7 @@ import { loadTaskOptions } from "@/lib/ai/task-options";
 import { answerQuestion, refineChat, type ChatTurn } from "@/lib/ai/tasks";
 import { extractedOf, matchSchema, servesAfterEdit, unitsSchema, type Unit, type UnitEdit } from "@/lib/application-data";
 import { updateDocuments } from "@/lib/document-units";
+import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { withoutPrivateParts } from "@/lib/letter-frame";
 import { prisma } from "@/lib/prisma";
 import { profileOfApplication } from "@/lib/frozen-copy";
@@ -60,9 +61,17 @@ export const refineJob = defineJob({
     await step("Thinking");
     const application = await prisma.application.findUniqueOrThrow({
       where: { id: applicationId },
-      include: { documents: true, messages: { orderBy: { createdAt: "asc" } } },
+      include: { documents: true, groupResume: true, messages: { orderBy: { createdAt: "asc" } } },
     });
     const unitsOf = (kind: DocumentKind): Unit[] => {
+      if (kind === DocumentKind.RESUME) {
+        const frozenGroup = readFrozenGroupResume(application.frozenGroupResume);
+        if (frozenGroup) return frozenGroup.units;
+        if (application.groupResume && application.sentAt === null) {
+          const parsed = unitsSchema.safeParse(application.groupResume.units);
+          return parsed.success ? parsed.data : [];
+        }
+      }
       const parsed = unitsSchema.safeParse(application.documents.find((document) => document.kind === kind)?.units);
       return parsed.success ? parsed.data : [];
     };
