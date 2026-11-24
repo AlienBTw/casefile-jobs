@@ -616,5 +616,65 @@ describe("keeping the draft (E7-7)", () => {
     expect(cancel).toHaveBeenCalledWith({ id: "job-1" });
     confirm.mockRestore();
   });
+
+  it("lets the user choose a group resume and passes groupResumeId to startWritingApplication", async () => {
+    vi.mocked(startWritingApplication).mockResolvedValueOnce({ ok: true, data: "app-grouped" });
+    const user = userEvent.setup();
+    render(
+      <NewApplication
+        {...props}
+        profiles={[{ id: "p1", name: "AI" }]}
+        defaultProfileId="p1"
+        groupResumes={[
+          {
+            id: "grp-1",
+            name: "Junior AI Engineer",
+            profileId: "p1",
+            profileName: "AI",
+            themeId: null,
+            themeName: null,
+            writtenWith: null,
+            fitToPage: false,
+            versionCount: 1,
+            liveCount: 2,
+            frozenCount: 0,
+            companies: ["Acme AI", "Globex"],
+            updatedAt: "2026-11-24T10:00:00.000Z",
+          },
+        ]}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Job posting"), "Initech is hiring a Junior AI Engineer.");
+    await user.click(screen.getByRole("button", { name: "Read the posting" }));
+    emit({
+      status: "DONE",
+      result: {
+        extracted: {
+          title: "Junior AI Engineer · Initech",
+          company: "Initech",
+          role: "Junior AI Engineer",
+          location: "Amsterdam",
+          mode: null,
+          salary: null,
+          deadline: null,
+          requirements: [],
+          asksForReferences: false,
+          language: "English",
+        },
+        extractedWith: "extract-posting@1",
+        match: { items: [] },
+        matchedWith: "match-requirements@1",
+      },
+    });
+
+    await user.click(screen.getByRole("radio", { name: "Use a group resume" }));
+    expect(screen.getByText(/Reuses this shared resume with no extra AI call/)).toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("button", { name: "Create with group resume & write letter" })[0]);
+    expect(startWritingApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ groupResumeId: "grp-1" }),
+    );
+  });
 });
 

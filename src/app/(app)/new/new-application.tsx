@@ -408,7 +408,7 @@ export function NewApplication({
         postingUrl: draft.postingUrl,
         postingId: draft.postingId ?? null,
         startupId: draft.startupId ?? null,
-        groupResumeId: chosenGroup,
+        ...(chosenGroup ? { groupResumeId: chosenGroup } : {}),
       }),
     );
     if (!result.ok) return setStarting(false);
