@@ -18,8 +18,9 @@ import type { EventData } from "@/lib/notifications/events";
 import { emit } from "@/lib/notifications/notify";
 import { runPortals } from "@/lib/posting-searches";
 import { byBestFit, coverageOf, coversLine, passes } from "@/lib/posting-coverage";
+import { companyKey, sameJob } from "@/lib/dedupe";
 import { saveScore } from "@/lib/posting-scores";
-import { postingStates } from "@/lib/postings";
+import { canonicalFoundPosting, postingStates } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { levelsProblem, listProfiles, profileIdOr, type LevelsProblem } from "@/lib/profiles";
 import { breakdownOf, type PostingFit } from "@/lib/fit";
@@ -307,19 +308,26 @@ async function runSummary(results: readonly AgentSearchRun[], freshPages: readon
   };
 }
 
-/** Newest-first within each search; cycle searches, skipping shared identities. */
+/** Newest-first within each search; cycle searches, skipping shared identities and cross-portal duplicates. */
 export function roundRobinPostings(pages: readonly (readonly FoundPosting[])[]): FoundPosting[] {
   const queues = pages.map((page) => page.toSorted(newestFirst));
   const seen = new Set<string>();
+  const byCompany = new Map<string, FoundPosting[]>();
   const ordered: FoundPosting[] = [];
   while (queues.some((queue) => queue.length)) {
     for (const queue of queues) {
       while (queue.length) {
         const posting = queue.shift()!;
         const key = agentDedupeKey(posting);
-        if (seen.has(key) || seen.has(postingKey(posting))) continue;
+        const company = companyKey(posting.company);
+        const companyPeers = company ? byCompany.get(company) ?? [] : [];
+        if (seen.has(key) || seen.has(postingKey(posting)) || companyPeers.some((prior) => sameJob(posting, prior) !== null)) continue;
         seen.add(key);
         seen.add(postingKey(posting));
+        if (company) {
+          companyPeers.push(posting);
+          byCompany.set(company, companyPeers);
+        }
         ordered.push(posting);
         break;
       }
@@ -341,7 +349,20 @@ async function evaluateAgentPostings(
   /** The profile a posting is scored with (E24-6): its search's, "all" for every profile (E25-5); the first when none is given. */
   profileOf: (posting: FoundPosting) => string | null | "all" = () => null,
 ): Promise<AgentScanResult> {
-  const fresh = await newPostings(postings);
+  const rawFresh = await newPostings(postings);
+  const wantedByKey = new Map<string, string | null | "all">();
+  const fresh: FoundPosting[] = [];
+  const seenCanonical = new Set<string>();
+  for (const raw of rawFresh) {
+    const wanted = profileOf(raw);
+    const canonical = await canonicalFoundPosting(raw);
+    const key = postingKey(canonical);
+    if (seenCanonical.has(key)) continue;
+    seenCanonical.add(key);
+    wantedByKey.set(key, wanted);
+    fresh.push(canonical);
+  }
+  const resolveWanted = (posting: FoundPosting) => wantedByKey.get(postingKey(posting)) ?? profileOf(posting);
   const counts = { found: postings.length, fresh: fresh.length, skipped: postings.length - fresh.length, drafted: 0 };
   // The queue's cut-off (E32-2).
   const covers = agentCoversOf(settings);
@@ -361,11 +382,11 @@ async function evaluateAgentPostings(
   for (const { id } of all) levelsWait.set(id, await levelsProblem(id));
   const asked = new Map<string | null, string[]>();
   for (const posting of fresh) {
-    const wanted = profileOf(posting);
+    const wanted = resolveWanted(posting);
     if (!asked.has(wanted)) asked.set(wanted, wanted === "all" ? all.map((profile) => profile.id) : [await profileIdOr(wanted)]);
   }
   /** The profiles a posting is scored against: those asked for whose levels are chosen. */
-  const targetsOf = (posting: FoundPosting) => asked.get(profileOf(posting))!.filter((id) => !levelsWait.get(id));
+  const targetsOf = (posting: FoundPosting) => asked.get(resolveWanted(posting))!.filter((id) => !levelsWait.get(id));
   const unscored = fresh.filter((posting) => targetsOf(posting).some((id) => !known.has(scoreKey(posting, id))));
   // The cap counts postings, whatever number of profiles each is scored against (M1c).
   const toScore = new Set(unscored.slice(0, settings.agentMaxScores));
@@ -378,7 +399,7 @@ async function evaluateAgentPostings(
   let queued = 0;
   const kept: string[] = [];
   // A profile whose postings wait for its levels: the first asked for and left out.
-  const blockedId = fresh.flatMap((posting) => (targetsOf(posting).length === 0 ? asked.get(profileOf(posting))! : [])).find((id) => levelsWait.get(id));
+  const blockedId = fresh.flatMap((posting) => (targetsOf(posting).length === 0 ? asked.get(resolveWanted(posting))! : [])).find((id) => levelsWait.get(id));
   const blocked = blockedId ? levelsWait.get(blockedId)! : null;
   let problem: string | null = blocked ? `${blocked.message} Choose them in Profile → Jobs it's for.` : null;
   for (const posting of evaluated) {

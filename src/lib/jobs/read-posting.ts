@@ -9,6 +9,7 @@ import { extractedSchema, matchFromRequirements, matchSchema } from "@/lib/appli
 import { breakdownOf, breakdownSchema, type PostingFit } from "@/lib/fit";
 import { stringsOf } from "@/lib/agent/candidates";
 import { saveScore } from "@/lib/posting-scores";
+import { resolveCanonicalPosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { levelsProblem, profileIdOr } from "@/lib/profiles";
 import { loadPostingScorer, loadScoringProfile } from "@/lib/scoring";
@@ -57,7 +58,9 @@ export const readPostingJob = defineJob({
     const extraction = await extractPosting(provider, { posting }, { ...options, signal });
 
     await step(READ_POSTING_STEPS[2]);
-    const kept = scored ? await prisma.postingScore.findUnique({ where: { source_externalId_profileId: { ...scored, profileId } } }) : null;
+    const canonical = scored ? await resolveCanonicalPosting(scored) : null;
+    const scoreRef = canonical ? { source: canonical.source, externalId: canonical.externalId } : scored;
+    const kept = scoreRef ? await prisma.postingScore.findUnique({ where: { source_externalId_profileId: { ...scoreRef, profileId } } }) : null;
     const keptBreakdown = kept ? breakdownOf(kept.breakdown) : null;
     const waiting = kept && keptBreakdown ? null : await levelsProblem(profileId);
     if (waiting) {
@@ -83,7 +86,7 @@ export const readPostingJob = defineJob({
         profile,
         signal,
       ));
-      if (scored) await saveScore(scored, fit, scoredWith, profileId);
+      if (scoreRef) await saveScore(scoreRef, fit, scoredWith, profileId);
     }
 
     return {

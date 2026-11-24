@@ -16,7 +16,7 @@ import { scoreLevelsProblem, type LevelsProblem } from "@/lib/profiles";
 import { libraryIds, listLibrary, markAllSeen, markSeen, splitPosting } from "@/lib/library";
 import { COVERS } from "@/lib/posting-coverage";
 import { removeSearch, retryPortal, runSearch, showMoreFor } from "@/lib/posting-searches";
-import { dismissPosting, savePosting, storePosting, unmarkPosting } from "@/lib/postings";
+import { canonicalFoundPosting, dismissPosting, savePosting, storePosting, unmarkPosting } from "@/lib/postings";
 import { scoringProblem } from "@/lib/scoring";
 import { loadScoringConfig } from "@/lib/scoring/config";
 
@@ -53,6 +53,7 @@ const libraryFilters = z.object({
   fits: z.string().min(1).max(100).nullable().default(null),
   sort: z.enum(LIBRARY_SORTS).default("fit"),
   exclude: excludeKeywordsSchema.default([]),
+  showDuplicates: z.boolean().default(false),
 });
 
 /** "Show more" in the library: its next page through the same filters. */
@@ -145,8 +146,9 @@ export const dismissFoundPosting = action(z.object({ posting: foundPostingSchema
  * can be had, for New application to open from its id.
  */
 export const startApplicationFrom = action(z.object({ posting: foundPostingSchema }), async ({ posting }) => {
-  const text = await fullText(posting);
-  const stored = await storePosting(text ? { ...posting, description: text, complete: true } : posting);
+  const target = await canonicalFoundPosting(posting);
+  const text = await fullText(target);
+  const stored = await storePosting(text ? { ...target, description: text, complete: true } : target);
   return { postingId: stored.id };
 });
 
@@ -169,11 +171,12 @@ export const startScoringPosting = action(
     const waiting = await scoreLevelsProblem(profiles);
     if (waiting) return { setLevels: waiting };
     const scoring = await loadScoringConfig();
-    if (scoring.scorer === "AI" && (await handsOffToClaude(await isAiUsable()))) return { handoff: await handOffFoundPosting(posting, "score") };
+    const canonical = await canonicalFoundPosting(posting);
+    if (scoring.scorer === "AI" && (await handsOffToClaude(await isAiUsable()))) return { handoff: await handOffFoundPosting(canonical, "score") };
     const problem = await scoringProblem(scoring);
     if (problem) throw new ActionError(problem);
-    const key = scoreJobKey(posting);
+    const key = scoreJobKey(canonical);
     const [unfinished] = await findUnfinishedJobs(key);
-    return { jobId: unfinished?.id ?? (await startJob(scorePostingJob, { posting, profiles }, { key })) };
+    return { jobId: unfinished?.id ?? (await startJob(scorePostingJob, { posting: canonical, profiles }, { key })) };
   },
 );
