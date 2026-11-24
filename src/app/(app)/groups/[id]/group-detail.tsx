@@ -1,10 +1,12 @@
 "use client";
 
-import { History, Lock, Pencil, Plus, Sparkles, Trash2, Users } from "lucide-react";
+import { History, Lock, Pencil, Plus, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
+import { setAtsMode } from "@/app/(app)/actions";
+import { AtsReadinessPanel } from "@/components/ats-readiness-panel";
 import { plainUnit, type UnitRenderer } from "@/components/documents/document-page";
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
@@ -31,8 +33,9 @@ import type { Trimmed, Unit } from "@/lib/application-data";
 import type { SuggestedOfferMatch } from "@/lib/posting-groups";
 import type { ProfileData } from "@/lib/profile";
 import type { SectionLayout } from "@/lib/resume-sections";
+import { evaluateAtsReadiness, type AtsTarget } from "@/lib/ats-readiness";
 import { statusInfo } from "@/lib/status";
-import { FIT_LEVELS, hasSidebar, type ThemeData } from "@/lib/themes";
+import { effectiveResumeLayout, FIT_LEVELS, hasSidebar, type ThemeData } from "@/lib/themes";
 
 import { ThemeMenu } from "../../applications/[id]/theme-menu";
 import { TrimmedNotice } from "../../applications/[id]/trimmed-notice";
@@ -87,6 +90,8 @@ export function GroupDetail({
   availableDrafts,
   profile,
   paper,
+  atsMode: initialAtsMode = false,
+  atsTarget = null,
   sections,
   themes,
   versions,
@@ -113,6 +118,8 @@ export function GroupDetail({
   availableDrafts: { id: string; label: string }[];
   profile: ProfileData;
   paper: PaperSize;
+  atsMode?: boolean;
+  atsTarget?: AtsTarget | null;
   sections: SectionLayout;
   themes: ThemeData[];
   versions: VersionEntry[];
@@ -136,6 +143,9 @@ export function GroupDetail({
   const [followLayout, setFollowLayout] = useState(group.followThemeLayout);
   const [showPhoto, setShowPhoto] = useState(group.showPhoto);
   const [fitToPage, setFitToPage] = useState(group.fitToPage);
+  const [atsMode, setAtsModeState] = useState(initialAtsMode);
+  const [atsModeBusy, setAtsModeBusy] = useState(false);
+  const [atsOpen, setAtsOpen] = useState(false);
   const [fit, setFit] = useState(0);
   const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
   const [savingUnitId, setSavingUnitId] = useState<string | null>(null);
@@ -258,6 +268,31 @@ export function GroupDetail({
     if (!res.ok) setFitToPage(!next);
     else router.refresh();
   };
+
+  const toggleAtsMode = async (next: boolean) => {
+    const before = atsMode;
+    setAtsModeState(next);
+    setFit(0);
+    setAtsModeBusy(true);
+    try {
+      const res = toastResult(await setAtsMode({ enabled: next }));
+      if (!res.ok) setAtsModeState(before);
+    } finally {
+      setAtsModeBusy(false);
+    }
+  };
+
+  const atsReport = evaluateAtsReadiness({
+    profile,
+    units,
+    theme,
+    effectiveLayout: effectiveResumeLayout(theme.layout, { atsMode, followThemeLayout: followLayout }),
+    sections,
+    language: group.language,
+    includeReferences: sections.withReferences === true,
+    target: atsTarget,
+  });
+  const atsActionCount = atsReport.errorCount + atsReport.warningCount;
 
   const renderUnit: UnitRenderer = ({ id, className, head, children }) => {
     const unit = units.find((entry) => entry.id === id);
@@ -541,7 +576,22 @@ export function GroupDetail({
                 </DownloadPdfButton>
               </span>
             }
-            notice={trimmed?.length ? <TrimmedNotice items={trimmed} onPutBack={(idx) => void putBack(idx)} /> : undefined}
+            notice={
+              atsOpen || trimmed?.length ? (
+                <div className="flex flex-col gap-2">
+                  {atsOpen && (
+                    <AtsReadinessPanel
+                      report={atsReport}
+                      atsMode={atsMode}
+                      onAtsModeChange={(next) => void toggleAtsMode(next)}
+                      atsModeBusy={atsModeBusy}
+                      compact
+                    />
+                  )}
+                  {trimmed?.length ? <TrimmedNotice items={trimmed} onPutBack={(idx) => void putBack(idx)} /> : null}
+                </div>
+              ) : undefined
+            }
             label={
               <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="text-[13.5px] font-medium text-ink">Shared resume</span>
@@ -609,6 +659,10 @@ export function GroupDetail({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
+                <Button variant="text" size="sm" aria-expanded={atsOpen} onClick={() => setAtsOpen((open) => !open)}>
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  {atsActionCount > 0 ? `ATS · ${atsActionCount} check${atsActionCount === 1 ? "" : "s"}` : "ATS · Ready"}
+                </Button>
               </span>
             }
           >
@@ -617,6 +671,7 @@ export function GroupDetail({
               profile={profile}
               paper={paper}
               followThemeLayout={followLayout}
+              atsMode={atsMode}
               showPhoto={showPhoto}
               language={group.language}
               includeReferences={sections.withReferences === true}

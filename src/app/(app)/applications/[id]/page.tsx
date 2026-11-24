@@ -55,7 +55,7 @@ export async function generateMetadata({ params }: PageProps<"/applications/[id]
 
 /** One application (PRD §6.5): its status, tailored documents, email, posting and notes. */
 export default async function ApplicationPage({ params, searchParams }: PageProps<"/applications/[id]">) {
-  const [{ id }, { tab, start }] = await Promise.all([params, searchParams]);
+  const [{ id }, { tab, start, ats }] = await Promise.all([params, searchParams]);
   await pullCalendar(id);
   const [{ application, profile, liveProfile, sent, settings, baseThemeId, extracted, resume, resumeSource, letter, email, includeReferences, sections, ownSections, letterDate }, aiReady, unitJobs, refineJobs, emailJobs, timeZone, google, emails, themes, resumeJobs, letterJobs, checkJobs, prepareJobs, messageJobs, profiles, writingJobs] =
     await Promise.all([
@@ -226,6 +226,8 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
       }
       profile={profile}
       paper={settings.paper}
+      atsMode={settings.atsMode}
+      initialAtsOpen={ats === "1"}
       dateFormat={settings.dateFormat}
       includeReferences={includeReferences}
       sections={sections}

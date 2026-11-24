@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { Prisma } from "@/generated/prisma/client";
 import { isAiConfigured } from "@/lib/ai/config";
+import { atsTargetFromApplications } from "@/lib/ats-readiness";
 import { loadGroupResume, loadSuggestionsForGroup } from "@/lib/group-resumes";
 import { findUnfinishedJobs } from "@/lib/jobs/runner";
 import { tailorGroupJobKey } from "@/lib/jobs/tailor-group-resume";
@@ -59,6 +60,12 @@ export default async function GroupDetailPage({ params, searchParams }: PageProp
     select: { id: true, cause: true, detail: true, createdAt: true },
   });
 
+  const atsTarget = atsTargetFromApplications(
+    group.name,
+    group.applications,
+    [...new Set(suggestions.flatMap((s) => s.sharedSkills))],
+  );
+
   return (
     <GroupDetail
       group={{
@@ -96,6 +103,8 @@ export default async function GroupDetailPage({ params, searchParams }: PageProp
       }))}
       profile={profile}
       paper={settings.paper}
+      atsMode={settings.atsMode}
+      atsTarget={atsTarget}
       sections={sections}
       themes={themes}
       versions={versions.map((v) => ({ id: v.id, cause: v.cause, detail: v.detail, createdAt: v.createdAt.toISOString() }))}

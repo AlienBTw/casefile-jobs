@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { setAtsMode } from "@/app/(app)/actions";
+import { AtsReadinessPanel } from "@/components/ats-readiness-panel";
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { ResumeDocument } from "@/components/documents/resume-document";
@@ -13,13 +15,14 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
+import { evaluateAtsReadiness } from "@/lib/ats-readiness";
 import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
-import type { PaperSize } from "@/generated/prisma/enums";
+import { ThemeLayout, type PaperSize } from "@/generated/prisma/enums";
 import type { ProfileData } from "@/lib/profile";
 import { saveFile } from "@/lib/save-file";
 import type { SectionLayout } from "@/lib/resume-sections";
 import { parseThemeFile, themeFile, themeFileName } from "@/lib/theme-file";
-import { FIT_LEVELS, hasSidebar, PAPER_SIZES, type ThemeData } from "@/lib/themes";
+import { effectiveResumeLayout, FIT_LEVELS, hasSidebar, PAPER_SIZES, type ThemeData } from "@/lib/themes";
 
 import { ProfileIdProvider } from "../profile/profile-id";
 import { ProfileSwitcher, type ProfileChoice } from "../profile/profile-switcher";
@@ -45,11 +48,13 @@ export type ResumeWorkspaceProps = {
   sections: SectionLayout;
   /** "Fit to one page" (public issue 69). */
   fitToPage: boolean;
-  /** `/resume?panel=sections` opens the Sections tab. */
+  /** Opt-in ATS-safe single-column mode. */
+  atsMode?: boolean;
+  /** `/resume?panel=sections` or `?panel=ats` opens that tab. */
   initialPanel?: Panel;
 };
 
-export type Panel = "themes" | "customize" | "sections";
+export type Panel = "themes" | "customize" | "sections" | "ats";
 
 /**
  * The Base resume screen: the preview on the left and the theme panel on the
@@ -69,10 +74,13 @@ export function ResumeWorkspace({
   language: initialLanguage,
   sections: initialSections,
   fitToPage: initialFit,
+  atsMode: initialAtsMode = false,
   initialPanel = "themes",
 }: ResumeWorkspaceProps) {
   const [themes, setThemes] = useState(initialThemes);
   const [fitToPage, setFitToPage] = useState(initialFit);
+  const [atsMode, setAtsModeState] = useState(initialAtsMode);
+  const [atsModeBusy, setAtsModeBusy] = useState(false);
   const [language, setLanguage] = useState(initialLanguage);
   // How far the resume is squeezed to fit one page (public issue 69): the
   // preview measures itself, and goes a step tighter while it runs over.
@@ -95,7 +103,7 @@ export function ResumeWorkspace({
   const base = themes.find((entry) => entry.id === baseId) ?? themes[0];
   const theme: ThemeData = draft ? { ...draft, id: draft.id ?? "draft", builtIn: false } : base;
   // The squeeze starts over from the theme as it is whenever what's on the page changes.
-  const shown = [draft, base, profile, paper, includeReferences, language, sections, fitToPage] as const;
+  const shown = [draft, base, profile, paper, includeReferences, language, sections, fitToPage, atsMode] as const;
   const [squeezed, setSqueezed] = useState(shown);
   if (shown.some((input, index) => input !== squeezed[index])) {
     setSqueezed(shown);
@@ -115,12 +123,33 @@ export function ResumeWorkspace({
     setFitToPage(next);
     if (!toastResult(await setFitBaseResume({ profileId, fit: next })).ok) setFitToPage(!next);
   };
+  const toggleAtsMode = async (next: boolean) => {
+    const before = atsMode;
+    setAtsModeState(next);
+    setAtsModeBusy(true);
+    try {
+      const res = toastResult(await setAtsMode({ enabled: next }));
+      if (!res.ok) setAtsModeState(before);
+    } finally {
+      setAtsModeBusy(false);
+    }
+  };
   const empty =
     !profile.basics.name.trim() &&
     profile.experience.length === 0 &&
     profile.projects.length === 0 &&
     profile.education.length === 0 &&
     profile.skills.length === 0;
+  const atsReport = empty
+    ? null
+    : evaluateAtsReadiness({
+        profile,
+        theme,
+        effectiveLayout: effectiveResumeLayout(theme.layout, { atsMode }),
+        sections,
+        language,
+        includeReferences,
+      });
 
   // E11-3: opening or leaving the builder replaces the panel's controls, so
   // focus follows: to the theme's name, or back to the theme in use.
@@ -252,7 +281,16 @@ export function ResumeWorkspace({
             ) : null
           }
         >
-          <ResumeDocument theme={theme} profile={profile} paper={paper} includeReferences={includeReferences} language={language} sections={sections} fit={fitToPage ? fit : 0} />
+          <ResumeDocument
+            theme={theme}
+            profile={profile}
+            paper={paper}
+            layout={atsMode ? ThemeLayout.SINGLE : undefined}
+            includeReferences={includeReferences}
+            language={language}
+            sections={sections}
+            fit={fitToPage ? fit : 0}
+          />
         </DocumentPreview>
         <aside
           ref={panelArea}
@@ -273,6 +311,17 @@ export function ResumeWorkspace({
             checked={fitToPage}
             onCheckedChange={(next) => void toggleFit(next)}
           />
+          <Toggle
+            label="ATS-safe single-column mode"
+            description={
+              atsMode
+                ? "On. Resumes and PDFs render linearly in one column; margins and Fit to one page stay intact."
+                : "Off. Themes use their own layout."
+            }
+            checked={atsMode}
+            disabled={atsModeBusy}
+            onCheckedChange={(next) => void toggleAtsMode(next)}
+          />
           <Select
             label="Language"
             hint="For its headings and dates. Tailored documents use their application's language."
@@ -290,6 +339,7 @@ export function ResumeWorkspace({
               <TabsTrigger value="themes">Themes</TabsTrigger>
               <TabsTrigger value="customize">Customize</TabsTrigger>
               <TabsTrigger value="sections">Sections</TabsTrigger>
+              <TabsTrigger value="ats">ATS</TabsTrigger>
             </TabsList>
             <TabsContent value="themes">
               <ThemePicker
@@ -324,6 +374,18 @@ export function ResumeWorkspace({
                 sections={sections}
                 sidebar={hasSidebar(theme.layout)}
                 onChange={(next) => void changeSections(next)}
+              />
+            </TabsContent>
+            <TabsContent value="ats">
+              <AtsReadinessPanel
+                report={atsReport}
+                empty={empty}
+                emptyActionHref={`/profile?profile=${profileId}`}
+                emptyActionLabel="Go to your profile"
+                atsMode={atsMode}
+                onAtsModeChange={(next) => void toggleAtsMode(next)}
+                atsModeBusy={atsModeBusy}
+                compact
               />
             </TabsContent>
           </Tabs>
