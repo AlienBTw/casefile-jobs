@@ -59,6 +59,7 @@ model Profile {
   agentSearches   AgentSearch[]
   startups        Startup[]
   postingScores   PostingScore[]
+  groupResumes    GroupResume[]
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 }
@@ -465,6 +466,7 @@ model Theme {
   photoPosition PhotoPosition @default(HEADER_END)
   linkStyle     LinkStyle     @default(LABEL)
   documents     Document[]
+  groupResumes  GroupResume[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 }
@@ -624,6 +626,11 @@ model Application {
   sections            Json?
   /// What it was sent with, kept from its first send on (frozenCopySchema, #299): it's drawn from this, not the profile.
   frozen              Json?
+  /// Shared resume group used by this application (null for individual tailoring).
+  groupResumeId       String?
+  groupResume         GroupResume?      @relation(fields: [groupResumeId], references: [id], onDelete: SetNull)
+  /// Immutable snapshot of the shared resume captured on first send.
+  frozenGroupResume   Json?
   archivedAt          DateTime?
   /// The Gmail thread the application was sent in, when it went out through Gmail (E15-2).
   emailThreadId       String?
@@ -662,6 +669,7 @@ model Application {
 
   @@index([status])
   @@index([updatedAt])
+  @@index([groupResumeId])
 }
 
 /// One status change. Keeps the application's furthestStage and sentAt from
@@ -739,6 +747,44 @@ model DocumentVersion {
   createdAt  DateTime     @default(now())
 
   @@index([documentId, createdAt])
+}
+
+/// A shared tailored resume reused across comparable applications (across different companies).
+model GroupResume {
+  id                String               @id @default(cuid())
+  name              String
+  profileId         String?
+  profile           Profile?             @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  units             Json
+  themeId           String?
+  theme             Theme?               @relation(fields: [themeId], references: [id], onDelete: SetNull)
+  writtenWith       String?
+  trimmed           Json?
+  language          String               @default("")
+  followThemeLayout Boolean              @default(false)
+  showPhoto         Boolean?
+  fitToPage         Boolean              @default(false)
+  sections          Json?
+  versions          GroupResumeVersion[]
+  applications      Application[]
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([profileId])
+  @@index([updatedAt])
+}
+
+/// Version history for a shared GroupResume.
+model GroupResumeVersion {
+  id            String       @id @default(cuid())
+  groupResumeId String
+  groupResume   GroupResume  @relation(fields: [groupResumeId], references: [id], onDelete: Cascade)
+  units         Json
+  cause         VersionCause
+  detail        String       @default("")
+  createdAt     DateTime     @default(now())
+
+  @@index([groupResumeId, createdAt])
 }
 
 enum ChatRole {
