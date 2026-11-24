@@ -175,6 +175,15 @@ export function truthfulness(strict: boolean): string {
     : "Stay truthful to the candidate's profile and what they tell you. You may draw reasonable conclusions from it, but never invent employers, job titles, dates or credentials.";
 }
 
+/** Truthful ATS terminology alignment without fabrication, keyword stuffing, or hidden text. */
+export const ATS_TERMINOLOGY_RULE =
+  "Mirror the job posting's exact terminology (skill names, tools, standard phrases, and acronym/long-form pairs) only where the candidate's profile genuinely supports that skill or experience. Never fabricate skills, roles, credentials, or numbers; never repeat or stuff keywords unnaturally; and never emit hidden text, invisible tags, zero-width characters, or keyword-dump blocks.";
+
+/** Strips invisible zero-width stealth characters that must never appear in tailored output. */
+export function stripHiddenCharacters(text: string): string {
+  return text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
+}
+
 /** House style for everything the model writes. */
 export const NO_EM_DASHES = "Never use em-dashes (\u2014). Use a comma, colon, full stop or parentheses instead.";
 
