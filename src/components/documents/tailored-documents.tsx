@@ -20,6 +20,7 @@ export function TailoredResume({
   language,
   includeReferences,
   sections,
+  fit = 0,
   renderUnit,
 }: {
   resume: DocumentData;
@@ -33,6 +34,8 @@ export function TailoredResume({
   includeReferences: boolean;
   /** Its sections' order and which are off (#297). */
   sections: SectionLayout;
+  /** Fit-to-one-page squeeze level (0..FIT_LEVELS). */
+  fit?: number;
   renderUnit?: UnitRenderer;
 }) {
   return (
@@ -46,6 +49,7 @@ export function TailoredResume({
       language={language}
       includeReferences={includeReferences}
       sections={sections}
+      fit={fit}
       renderUnit={renderUnit}
     />
   );

@@ -53,7 +53,10 @@ export async function sendApplicationEmail(applicationId: string): Promise<SentA
   const [name, settings] = await Promise.all([loadProfileName(), loadSettings()]);
   const attachments: Attachment[] = [];
   for (const { kind, path } of PRINTED) {
-    if (!application.documents.some((document) => document.kind === kind)) continue;
+    const hasDoc =
+      application.documents.some((document) => document.kind === kind) ||
+      (kind === DocumentKind.RESUME && (Boolean(application.groupResumeId) || application.frozenGroupResume !== null));
+    if (!hasDoc) continue;
     attachments.push({
       fileName: resolveFileName(settings.fileNamePattern, { name, company: application.company, role: application.role, doc: kind, date: new Date() }),
       contentType: "application/pdf",

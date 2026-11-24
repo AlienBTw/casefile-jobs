@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { DocumentKind } from "@/generated/prisma/enums";
 import { resolveFileName } from "@/lib/file-name";
+import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { holdPdf, pdfDownload } from "@/lib/pdf/downloads";
 import { countPdfPages, printBasePath } from "@/lib/pdf/pages";
 import { renderPdf } from "@/lib/pdf/render";
@@ -59,21 +60,49 @@ async function renderRequested(request: NextRequest): Promise<{ pdf: Uint8Array;
     return { pdf, fileName: resolveFileName(settings.fileNamePattern, { name, doc: DocumentKind.RESUME, date }) };
   }
 
+  if (doc === "group") {
+    const groupId = params.get("group") ?? "";
+    const group = APPLICATION_ID.test(groupId)
+      ? await prisma.groupResume.findUnique({ where: { id: groupId }, select: { id: true, name: true, fitToPage: true } })
+      : null;
+    if (!group) return notFound("That group resume no longer exists.");
+    let pdf = await renderPdf(`/print/group/${group.id}`);
+    for (let fit = 1; group.fitToPage && fit <= FIT_LEVELS && countPdfPages(pdf) > 1; fit++) {
+      pdf = await renderPdf(`/print/group/${group.id}?fit=${fit}`);
+    }
+    return { pdf, fileName: resolveFileName(settings.fileNamePattern, { name, role: group.name, doc: DocumentKind.RESUME, date }) };
+  }
+
   if (doc !== "resume" && doc !== "letter") return notFound("There's no such document to download.");
   const id = params.get("application") ?? "";
   const application = APPLICATION_ID.test(id)
     ? await prisma.application.findUnique({
         where: { id },
-        select: { company: true, role: true, documents: { where: { kind: TAILORED[doc] }, select: { id: true } } },
+        select: {
+          company: true,
+          role: true,
+          groupResumeId: true,
+          frozenGroupResume: true,
+          groupResume: { select: { fitToPage: true } },
+          documents: { where: { kind: TAILORED[doc] }, select: { id: true } },
+        },
       })
     : null;
   if (!application) return notFound("That application no longer exists.");
-  if (application.documents.length === 0) {
+  const hasGroupResume = doc === "resume" && (Boolean(application.groupResumeId) || application.frozenGroupResume !== null);
+  if (application.documents.length === 0 && !hasGroupResume) {
     return notFound(doc === "resume" ? "This application has no tailored resume." : "This application has no cover letter.");
   }
 
+  let pdf = await renderPdf(`/print/${doc}/${id}`);
+  if (doc === "resume") {
+    const fitToPage = readFrozenGroupResume(application.frozenGroupResume)?.fitToPage ?? application.groupResume?.fitToPage ?? false;
+    for (let fit = 1; fitToPage && fit <= FIT_LEVELS && countPdfPages(pdf) > 1; fit++) {
+      pdf = await renderPdf(`/print/resume/${id}?fit=${fit}`);
+    }
+  }
   return {
-    pdf: await renderPdf(`/print/${doc}/${id}`),
+    pdf,
     fileName: resolveFileName(settings.fileNamePattern, { name, company: application.company, role: application.role, doc: TAILORED[doc], date }),
   };
 }

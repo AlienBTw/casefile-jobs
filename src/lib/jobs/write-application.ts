@@ -73,7 +73,10 @@ export const writeApplicationJob = defineJob({
   result: z.object({ applicationId: z.string() }),
   async run({ applicationId, write }, { step, signal }) {
     await step(WRITE_APPLICATION_STEPS[0]);
-    const application = await prisma.application.findUniqueOrThrow({ where: { id: applicationId }, include: { documents: { select: { kind: true, units: true } } } });
+    const application = await prisma.application.findUniqueOrThrow({
+      where: { id: applicationId },
+      include: { documents: { select: { kind: true, units: true } }, groupResume: { select: { id: true, units: true } } },
+    });
     const [provider, options, settings, fullProfile, own, facts] = await Promise.all([
       getAiProvider(),
       loadTaskOptions(),
@@ -98,10 +101,11 @@ export const writeApplicationJob = defineJob({
       return units?.success ? units.data : null;
     };
     const has = (kind: DocumentKind) => application.documents.some((document) => document.kind === kind);
-    let resume: Unit[] = before(DocumentKind.RESUME) ?? [];
+    const groupUnits = application.groupResume ? unitsSchema.safeParse(application.groupResume.units) : null;
+    let resume: Unit[] = (groupUnits?.success ? groupUnits.data : null) ?? before(DocumentKind.RESUME) ?? [];
     let letter: Unit[] = before(DocumentKind.COVER_LETTER) ?? [];
 
-    if (write !== "letter") {
+    if (write !== "letter" && !application.groupResumeId) {
       await step(WRITE_APPLICATION_STEPS[2]);
       if (!has(DocumentKind.RESUME)) {
         // Skills in the user's own order once they set one (public issue 62).

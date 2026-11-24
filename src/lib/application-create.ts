@@ -216,6 +216,7 @@ export type DraftApplicationInput = {
   postingId: string | null;
   startupId: string | null;
   profileId?: string | null;
+  groupResumeId?: string | null;
 };
 
 /**
@@ -238,9 +239,17 @@ export async function createDraftApplication(input: DraftApplicationInput): Prom
       if (claimed.key?.startsWith(CLAIMED) && claimed.key !== `${CLAIMED}pending`) return { id: claimed.key.slice(CLAIMED.length), isNew: false };
       throw new ActionError("This application is already being created.");
     }
+    const groupResume = input.groupResumeId
+      ? await tx.groupResume.findUnique({ where: { id: input.groupResumeId }, select: { id: true, profileId: true } })
+      : null;
+    if (input.groupResumeId && !groupResume) throw new ActionError("That group resume no longer exists.");
+    if (groupResume?.profileId && groupResume.profileId !== profileId) {
+      throw new ActionError("That group resume belongs to a different profile.");
+    }
     const application = await tx.application.create({
       data: {
         profileId,
+        ...(groupResume ? { groupResumeId: groupResume.id } : {}),
         title: details.title || [details.role, details.company].filter(Boolean).join(" · ") || "Untitled application",
         company: details.company,
         role: details.role,

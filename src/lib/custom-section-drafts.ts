@@ -5,6 +5,7 @@ import { DocumentKind } from "@/generated/prisma/enums";
 import { trimmedSchema, unitsSchema } from "@/lib/application-data";
 import { customSectionUnitIds, customSectionUnits } from "@/lib/custom-section-units";
 import { updateDocuments } from "@/lib/document-units";
+import { updateGroupResumeUnits } from "@/lib/group-resumes";
 import { prisma } from "@/lib/prisma";
 import { resumeCustomSections, type CustomSection } from "@/lib/profile";
 
@@ -39,6 +40,27 @@ export async function rewriteSectionOnDrafts(section: CustomSection): Promise<vo
       const rest = trimmed.data.filter((cut) => !(cut.kind === "unit" ? ids.has(cut.unit.id) : ids.has(cut.unitId)));
       if (rest.length !== trimmed.data.length) {
         await prisma.document.update({ where: { id: row.id }, data: { trimmed: rest.length > 0 ? rest : Prisma.DbNull } });
+      }
+    }
+  }
+
+  const groupRows = await prisma.groupResume.findMany({ select: { id: true, units: true, trimmed: true } });
+  for (const group of groupRows) {
+    const held = unitsSchema.safeParse(group.units);
+    if (held.success && held.data.some((unit) => ids.has(unit.id))) {
+      await updateGroupResumeUnits(group.id, async (units) => {
+        const at = units.findIndex((unit) => ids.has(unit.id));
+        if (at < 0) return;
+        const rest = units.filter((unit) => !ids.has(unit.id));
+        rest.splice(at, 0, ...parts);
+        units.splice(0, units.length, ...rest);
+      });
+    }
+    const trimmed = trimmedSchema.safeParse(group.trimmed);
+    if (trimmed.success) {
+      const rest = trimmed.data.filter((cut) => !(cut.kind === "unit" ? ids.has(cut.unit.id) : ids.has(cut.unitId)));
+      if (rest.length !== trimmed.data.length) {
+        await prisma.groupResume.update({ where: { id: group.id }, data: { trimmed: rest.length > 0 ? rest : Prisma.DbNull } });
       }
     }
   }

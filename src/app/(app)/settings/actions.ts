@@ -472,6 +472,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
     await tx.emailMessage.deleteMany();
     // Applications take their history, documents, chat and notes along.
     await tx.application.deleteMany();
+    await tx.groupResume.deleteMany();
     await tx.experience.deleteMany();
     await tx.project.deleteMany();
     await tx.skill.deleteMany();
