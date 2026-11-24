@@ -170,6 +170,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       // Mail from Gmail belongs to the applications being replaced; the next check fetches what's still relevant.
       await tx.emailMessage.deleteMany();
       await tx.application.deleteMany();
+      await tx.groupResume.deleteMany();
       // Every profile, and with it its own rows (E24-1).
       await tx.profile.deleteMany();
       await tx.experience.deleteMany();
@@ -228,11 +229,34 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await moveJobSettings(tx);
 
       const themeIds = new Set((await tx.theme.findMany({ select: { id: true } })).map((theme) => theme.id));
+      const groupResumes = data.groupResumes ?? [];
+      await tx.groupResume.createMany({
+        data: groupResumes.map((group) => ({
+          ...omit(group, "versions"),
+          profileId: group.profileId && known.has(group.profileId) ? group.profileId : null,
+          themeId: group.themeId && themeIds.has(group.themeId) ? group.themeId : null,
+          units: (group.units ?? []) as Prisma.InputJsonValue,
+          trimmed: json(group.trimmed),
+          sections: json(group.sections),
+        })),
+      });
+      await tx.groupResumeVersion.createMany({
+        data: groupResumes.flatMap((group) =>
+          (group.versions ?? []).map((version) => ({
+            ...version,
+            groupResumeId: group.id,
+            units: (version.units ?? []) as Prisma.InputJsonValue,
+          })),
+        ),
+      });
+      const groupIds = new Set(groupResumes.map((group) => group.id));
       await tx.application.createMany({
         data: applications.map((application) => ({
           ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote"),
           // Its profile is one of the file's, or the first (E24-6).
           profileId: application.profileId && known.has(application.profileId) ? application.profileId : null,
+          groupResumeId: application.groupResumeId && groupIds.has(application.groupResumeId) ? application.groupResumeId : null,
+          frozenGroupResume: json(application.frozenGroupResume),
           extracted: json(application.extracted),
           match: json(application.match),
           sections: json(application.sections),
