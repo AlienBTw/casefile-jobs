@@ -24,10 +24,10 @@ import { workplaceFrom } from "@/lib/profile-workplace";
 // behind: they belong to the server or the mailbox, not the user's data.
 
 export const EXPORT_FORMAT = "dossier-export";
-/** Bump when the file's shape changes; imports refuse versions they don't know. 2 added Find jobs' postings and keys (E14-9), 3 projects (PRO-13) and the job agent (E16), 4 facts (PRO-14, APP-15), 5 publications (#218), the profile photo's theme and application options (#224) and Startups (#222), 6 the line about a role's company (#257), 7 skill groups (#280), 8 certifications (#293) and volunteering (#294), 9 resume section order (#297), custom sections (#298) and what sent applications were sent with (#299), and the board's order (public issue 60), 10 the tailored resume's score (#370), 11 the job agent's recurring searches and which found each candidate (public PR 61), 12 the positions library and the portals (E22, E23), 13 several profiles (E24-1), 14 the gaps the user doesn't have (E30-5), 15 interview rounds, offers and drafted messages (E30-6, E30-7, E30-8), 16 the job agent's coverage per candidate and why it skipped one (E32-2, E32-5), 17 labelled profile links (#87, #140) and theme link style. */
-export const EXPORT_SCHEMA_VERSION = 17;
+/** Bump when the file's shape changes; imports refuse versions they don't know. 2 added Find jobs' postings and keys (E14-9), 3 projects (PRO-13) and the job agent (E16), 4 facts (PRO-14, APP-15), 5 publications (#218), the profile photo's theme and application options (#224) and Startups (#222), 6 the line about a role's company (#257), 7 skill groups (#280), 8 certifications (#293) and volunteering (#294), 9 resume section order (#297), custom sections (#298) and what sent applications were sent with (#299), and the board's order (public issue 60), 10 the tailored resume's score (#370), 11 the job agent's recurring searches and which found each candidate (public PR 61), 12 the positions library and the portals (E22, E23), 13 several profiles (E24-1), 14 the gaps the user doesn't have (E30-5), 15 interview rounds, offers and drafted messages (E30-6, E30-7, E30-8), 16 the job agent's coverage per candidate and why it skipped one (E32-2, E32-5), 17 labelled profile links (#87, #140) and theme link style, 18 shared group resumes, versions, assignments and frozen group snapshots. */
+export const EXPORT_SCHEMA_VERSION = 18;
 /** The versions imports can read. */
-export const EXPORT_SCHEMA_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+export const EXPORT_SCHEMA_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
 /** The setting that holds the encrypted API key, which only this server can read. */
 const API_KEY_SETTING = "apiKeyEnc";
@@ -294,6 +294,9 @@ const application = z.object({
   sections: z.unknown().nullable().optional(),
   /** What it was sent with (#299); absent in files before version 9, and made after importing them. */
   frozen: z.unknown().nullable().optional(),
+  /** Shared group resume pointer and frozen snapshot (version 18). */
+  groupResumeId: text.nullable().optional(),
+  frozenGroupResume: z.unknown().nullable().optional(),
   /** The job agent's (E16); absent in older files, which hold only the user's own. */
   origin: z.enum(ApplicationOrigin).optional(),
   agentScore: int.nullable().optional(),
@@ -463,10 +466,36 @@ const postingSearch = z.object({
   updatedAt: date,
 });
 
+/** A shared group resume and its version history (version 18). */
+const groupResumeVersion = z.object({
+  id: text,
+  units: z.unknown(),
+  cause: z.enum(VersionCause),
+  detail: text,
+  createdAt: date,
+});
+const groupResume = z.object({
+  id: text,
+  name: text,
+  profileId: text.nullable().optional(),
+  units: z.unknown(),
+  themeId: text.nullable().optional(),
+  writtenWith: text.nullable().optional(),
+  trimmed: z.unknown().nullable().optional(),
+  language: text.default(""),
+  followThemeLayout: z.boolean().default(false),
+  showPhoto: z.boolean().nullable().optional(),
+  fitToPage: z.boolean().default(false),
+  sections: z.unknown().nullable().optional(),
+  versions: z.array(groupResumeVersion).default([]),
+  createdAt: date,
+  updatedAt: date,
+});
+
 /** An export file as read back (E10-6). */
 export const exportSchema = z.object({
   format: z.literal(EXPORT_FORMAT),
-  schemaVersion: z.literal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]),
+  schemaVersion: z.literal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
   appVersion: text,
   exportedAt: date,
   /** From version 13 (E24-1): every profile; the rows below say whose they are. Before, one profile, made from the headline, summary and Base resume settings. */
@@ -501,6 +530,8 @@ export const exportSchema = z.object({
   jobSourceKeys: z.object({ jsearch: text.optional(), adzuna: text.optional() }).optional(),
   /** From version 12 (E22-3): each portal's secret fields, by portal and field, when keys are included. */
   portalKeys: z.record(z.string().max(40), z.record(z.string().max(40), text)).optional(),
+  /** Shared group resumes and their versions; absent before version 18. */
+  groupResumes: z.array(groupResume).default([]),
   applications: z.array(application),
   /** Saved and dismissed postings (E14-9); absent in version 1 files. */
   postings: z.array(posting).default([]),
@@ -556,7 +587,7 @@ export async function buildExport(
   { includeApiKey = false, now = new Date() }: { includeApiKey?: boolean; now?: Date } = {},
 ): Promise<DossierExport> {
   return db.$transaction(async (tx) => {
-    const [profiles, fields, links, skills, languages, experience, projects, education, certifications, customSections, publications, references, facts, themes, settings, applications, postings, searches, postingFinds, agentCandidates, agentSearches, agentCandidateSearches, startups, startupBlocks] = await Promise.all([
+    const [profiles, fields, links, skills, languages, experience, projects, education, certifications, customSections, publications, references, facts, themes, settings, groupResumes, applications, postings, searches, postingFinds, agentCandidates, agentSearches, agentCandidateSearches, startups, startupBlocks] = await Promise.all([
       tx.profile.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
       tx.profileField.findMany({ select: { key: true, value: true }, orderBy: { key: "asc" } }),
       tx.profileLink.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
@@ -572,6 +603,10 @@ export async function buildExport(
       tx.fact.findMany({ where: { applicationId: null }, omit: { applicationId: true }, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
       tx.theme.findMany({ where: { builtIn: false }, omit: { builtIn: true }, orderBy: { createdAt: "asc" } }),
       tx.setting.findMany({ select: { key: true, value: true }, orderBy: { key: "asc" } }),
+      tx.groupResume.findMany({
+        orderBy: { createdAt: "asc" },
+        include: { versions: { omit: { groupResumeId: true }, orderBy: { createdAt: "asc" } } },
+      }),
       tx.application.findMany({
         orderBy: { createdAt: "asc" },
         // The Gmail thread belongs to the mailbox, not the data (E15-2).
@@ -656,6 +691,7 @@ export async function buildExport(
       settings: settings.filter((setting) => setting.key !== "agentQuery" && !SECRET_SETTINGS.includes(setting.key) && !INSTALL_SETTINGS.includes(setting.key)),
       ...(apiKey ? { apiKey } : {}),
       ...(Object.keys(portalKeys).length > 0 ? { portalKeys } : {}),
+      groupResumes,
       applications,
       postings,
       searches,

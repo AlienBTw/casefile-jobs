@@ -9,6 +9,7 @@ import { isAiUsable } from "@/lib/ai/config";
 import { profileForPrompt } from "@/lib/ai/tasks/prompt-parts";
 import { unitsSchema } from "@/lib/application-data";
 import { fitBand, fitFrom } from "@/lib/fit";
+import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { countryCodeFor, countryName } from "@/lib/job-search/countries";
 import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { fullText } from "@/lib/job-search/find";
@@ -404,7 +405,18 @@ export function createDossierServer(origin: string): McpServer {
         where: { awaitingReview: false, ...(status ? { status } : {}), ...(include_archived ? {} : { archivedAt: null }) },
         orderBy: { updatedAt: "desc" },
         take: limit ?? 30,
-        select: { id: true, title: true, company: true, role: true, location: true, status: true, updatedAt: true, postingUrl: true },
+        select: {
+          id: true,
+          title: true,
+          company: true,
+          role: true,
+          location: true,
+          status: true,
+          updatedAt: true,
+          postingUrl: true,
+          groupResumeId: true,
+          groupResume: { select: { name: true } },
+        },
       });
       return text(
         rows.map((row) => ({
@@ -416,6 +428,7 @@ export function createDossierServer(origin: string): McpServer {
           status: statusInfo(row.status).label,
           updated: row.updatedAt.toISOString().slice(0, 10),
           posting: row.postingUrl || undefined,
+          ...(row.groupResumeId ? { group_resume_id: row.groupResumeId, group_resume_name: row.groupResume?.name } : {}),
           link: linkTo(`/applications/${row.id}`),
         })),
       );
@@ -442,14 +455,38 @@ export function createDossierServer(origin: string): McpServer {
           mode: true,
           salary: true,
           status: true,
+          sentAt: true,
           postingUrl: true,
           postingText: true,
           match: true,
+          groupResumeId: true,
+          frozenGroupResume: true,
+          groupResume: { select: { id: true, name: true, units: true } },
           documents: { select: { kind: true, units: true } },
         },
       });
       if (!application) return failure("That application no longer exists.");
-      const doc = (kind: DocumentKind) => documentText(application.documents.find((document) => document.kind === kind)?.units);
+      const frozenGroup = readFrozenGroupResume(application.frozenGroupResume);
+      const doc = (kind: DocumentKind) => {
+        if (kind === DocumentKind.RESUME) {
+          if (frozenGroup) return documentText(frozenGroup.units);
+          if (application.groupResume && application.sentAt === null) return documentText(application.groupResume.units);
+        }
+        return documentText(application.documents.find((document) => document.kind === kind)?.units);
+      };
+      const groupFields = frozenGroup
+        ? {
+            group_resume_id: application.groupResumeId ?? frozenGroup.groupResumeId,
+            group_resume_name: frozenGroup.groupName,
+            group_resume_frozen: true,
+          }
+        : application.groupResume
+          ? {
+              group_resume_id: application.groupResume.id,
+              group_resume_name: application.groupResume.name,
+              group_resume_frozen: false,
+            }
+          : {};
       return text({
         id: application.id,
         title: application.title,
@@ -462,6 +499,7 @@ export function createDossierServer(origin: string): McpServer {
         posting_url: application.postingUrl || undefined,
         posting: application.postingText.slice(0, 20_000),
         match: application.match,
+        ...groupFields,
         resume: doc(DocumentKind.RESUME),
         cover_letter: doc(DocumentKind.COVER_LETTER),
         link: linkTo(`/applications/${application.id}`),
