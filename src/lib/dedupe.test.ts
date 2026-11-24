@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cityKey, companyKey, isBoardLink, sameJob, textOverlap, titleKey, type Comparable } from "./dedupe";
+import { cityKey, companyKey, isBoardLink, sameJob, textOverlap, titleKey, wordJaccard, type Comparable } from "./dedupe";
 
 const text = (topic: string) =>
   `We are looking for someone to build ${topic} with us. You will work in a small team, ship often and talk to the people who use what we make. ` +
@@ -50,6 +50,9 @@ describe("what postings are compared by (E22-6)", () => {
   it("measures how much two texts share", () => {
     expect(textOverlap(text("our shop"), text("our shop"))).toBe(1);
     expect(textOverlap(text("our shop"), "Something else entirely, about bread and baking.")).toBe(0);
+    expect(wordJaccard("TypeScript React team shop", "React TypeScript shop team")).toBe(1);
+    expect(wordJaccard("", "something")).toBe(0);
+    expect(wordJaccard("alpha beta", "gamma delta")).toBe(0);
   });
 });
 
@@ -57,33 +60,69 @@ describe("the same job (E22-6)", () => {
   it("is the same apply link, tracking aside, for a title alike (layer 2)", () => {
     expect(sameJob(posting(), posting({ url: "https://careers.northwind.example/jobs/123?utm_source=linkedin", title: "Frontend Engineer, Senior", description: "" }))).toBe(2);
     expect(sameJob(posting(), posting({ title: "Senior Frontend Engineer (React)", description: "" }))).toBe(2);
+    expect(
+      sameJob(
+        posting({ url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=42&gh_src=linkedin", title: "Senior Frontend Engineer" }),
+        posting({ url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=42&utm_source=indeed", title: "Senior Frontend Engineer (React)", description: "" }),
+      ),
+    ).toBe(2);
   });
 
   it("isn't one careers page for every job", () => {
     expect(sameJob(posting({ url: "https://northwind.example/careers" }), posting({ url: "https://northwind.example/careers", title: "Senior Backend Engineer", description: text("payments") }))).toBeNull();
   });
 
-  it("is the same title in the same city (layer 3)", () => {
+  it("is the same title in the same city or both remote (layer 3)", () => {
     expect(sameJob(posting(), posting({ url: "https://www.adzuna.de/details/1", company: "Northwind", title: "Senior Frontend Engineer", place: "Berlin", description: "Short." }))).toBe(3);
     const remote = { place: "", remote: true };
     expect(sameJob(posting({ ...remote }), posting({ ...remote, url: "" }))).toBe(3);
+    expect(sameJob(posting({ url: "", place: "Remote", remote: true }), posting({ url: "https://adzuna.de/1", place: "", remote: true }))).toBe(3);
   });
 
-  it("is a similar title with mostly the same text in the same city (layer 4)", () => {
-    expect(sameJob(posting({ url: "" }), posting({ url: "", title: "Senior Frontend Engineer – React" }))).toBe(4);
+  it("merges short portal snippets when title, company, city, and level match (layer 4)", () => {
+    const full = text("our shop");
+    const snippet = "We are looking for someone to build our shop with us. You will work in a small team, ship often";
+    expect(sameJob(posting({ url: "", description: full }), posting({ url: "https://adzuna.de/1", title: "Senior Frontend Engineer – React", description: snippet }))).toBe(4);
     // Too little text to tell.
     expect(sameJob(posting({ url: "", description: "Join us." }), posting({ url: "", title: "Senior Frontend Engineer – React", description: "Join us." }))).toBeNull();
   });
 
-  it("isn't one company's template for another role", () => {
-    expect(sameJob(posting({ url: "" }), posting({ url: "", title: "Senior Backend Engineer (m/w/d)" }))).toBeNull();
+  it("merges lightly reordered descriptions via word-Jaccard when guards match (layer 5)", () => {
+    const a = "Build our storefront web application with TypeScript React GraphQL automated testing accessibility reviews and product design collaboration in Berlin";
+    const b = "In Berlin build our storefront web application with React TypeScript automated testing GraphQL product design collaboration and accessibility reviews";
+    expect(textOverlap(a, b)).toBeLessThan(0.6);
+    expect(wordJaccard(a, b)).toBeGreaterThanOrEqual(0.7);
+    expect(sameJob(posting({ url: "", description: a }), posting({ url: "https://adzuna.de/2", title: "Senior Frontend Engineer – React", description: b }))).toBe(5);
   });
 
-  it("is never across companies, cities or levels", () => {
-    expect(sameJob(posting(), posting({ company: "Contoso GmbH" }))).toBeNull();
-    expect(sameJob(posting(), posting({ place: "Hamburg" }))).toBeNull();
-    expect(sameJob(posting(), posting({ title: "Junior Frontend Engineer (m/w/d)" }))).toBeNull();
-    expect(sameJob(posting(), posting({ title: "Frontend Engineer (m/w/d)" }))).toBeNull();
+  it("never collapses distinct roles, levels, cities, or job-ID URLs at the same company", () => {
+    const boilerplate = text("our platform");
+    expect(sameJob(posting({ url: "", description: boilerplate }), posting({ url: "", title: "Senior Backend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Frontend Engineer", description: boilerplate }), posting({ url: "", title: "Backend Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ description: boilerplate }), posting({ company: "Contoso GmbH", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ description: boilerplate }), posting({ place: "Hamburg", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", place: "Berlin", remote: false }), posting({ url: "", place: "Remote", remote: true }))).toBeNull();
+    expect(sameJob(posting({ description: boilerplate }), posting({ title: "Junior Frontend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ description: boilerplate }), posting({ title: "Frontend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
+    // Different job-ID params on the same host must NOT collide via Layer 2 when descriptions or cities/titles differ.
+    expect(
+      sameJob(
+        posting({ url: "https://de.indeed.com/viewjob?jk=111", title: "Frontend Engineer", description: "Build checkout interfaces and payment widgets for our German storefront." }),
+        posting({ url: "https://de.indeed.com/viewjob?jk=222", title: "Frontend Engineer React", description: "Maintain internal warehouse reporting dashboards and logistics tables." }),
+      ),
+    ).toBeNull();
+    expect(
+      sameJob(
+        posting({ url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=1", place: "Berlin" }),
+        posting({ url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=2", place: "Munich" }),
+      ),
+    ).toBeNull();
+    expect(
+      sameJob(
+        posting({ url: "https://careers.northwind.example/apply?jobId=a", title: "Senior Frontend Engineer" }),
+        posting({ url: "https://careers.northwind.example/apply?jobId=b", title: "Senior Backend Engineer" }),
+      ),
+    ).toBeNull();
     // A different spelling of the city is a different city: better shown twice than hidden.
     expect(sameJob(posting({ place: "München" }), posting({ place: "Munich", url: "" }))).toBeNull();
   });
