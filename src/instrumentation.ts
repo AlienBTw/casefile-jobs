@@ -56,10 +56,13 @@ export async function register() {
       await loadInstalledPortals();
       if (await moveJobSettings()) console.log("Job search: moved the saved source and keys into Settings → Job search's portals.");
       // And what past searches kept as JSON, into the positions library (E22-5).
-      const { fillMatchKeys, movePastSearches } = await import("@/lib/library");
+      const { fillMatchKeys, movePastSearches, rescanMerges } = await import("@/lib/library");
       const moved = await movePastSearches();
       // And postings from before E22-6 get the company key a new one is compared by.
       await fillMatchKeys();
+      // Merge any existing unmerged duplicate postings across portals, respecting manual splits.
+      const merged = await rescanMerges();
+      if (merged > 0) console.log(`Job search: merged ${merged} duplicate ${merged === 1 ? "posting" : "postings"} across portals.`);
       // Agent candidates kept before coverage get theirs (E32-2).
       const { fillCandidateCoverage } = await import("@/lib/agent/fill-coverage");
       await fillCandidateCoverage();

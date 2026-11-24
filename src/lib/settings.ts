@@ -324,6 +324,8 @@ const settingsSchema = z.object({
   portalNotices: json(z.record(z.string(), z.string())).catch({}),
   notificationsDay: z.string().nullable().catch(null),
   notifiedVersion: z.string().nullable().catch(null),
+  /** Pairs of posting keys ("SOURCE:externalId") manually split with "Not the same job", so scans and backfills never re-merge them. */
+  splitPostingPairs: json(z.array(z.tuple([z.string(), z.string()]))).catch([]),
 });
 export type SettingsData = z.output<typeof settingsSchema>;
 
