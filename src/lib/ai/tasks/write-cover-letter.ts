@@ -21,13 +21,15 @@ import {
   requirementTexts,
   servedRequirements,
   SERVES_RULE,
+  ATS_TERMINOLOGY_RULE,
+  stripHiddenCharacters,
   system,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const WRITE_COVER_LETTER_VERSION = "write-cover-letter@7";
+const WRITE_COVER_LETTER_VERSION = "write-cover-letter@8";
 
 const answerSchema = z.object({
   recipient: z.string(),
@@ -74,6 +76,7 @@ export const writeCoverLetter: Task<CoverLetterInput, Unit[]> = async (provider,
       COVER_LETTER_APPROACH,
       `Tone: ${TONES[tone].label}. ${TONES[tone].description}`,
       truthfulness(options.strict),
+      ATS_TERMINOLOGY_RULE,
       candidateFacts(profile, facts),
       CREATIVITY[options.creativity],
       languageRule(options.language),
@@ -107,13 +110,14 @@ export const writeCoverLetter: Task<CoverLetterInput, Unit[]> = async (provider,
     ...(answer.recipient.trim() ? [{ id: "recipient", label: FRAME_LABELS.recipient, text: recipientFromJob(answer.recipient, extracted, posting) }] : []),
     ...(answer.greeting.trim() ? [{ id: "greeting", label: FRAME_LABELS.greeting, text: answer.greeting.trim() }] : []),
     ...withoutFrame(answer.paragraphs, signOff)
-      .filter((paragraph) => paragraph.text.trim())
+      .map((paragraph) => ({ ...paragraph, text: stripHiddenCharacters(paragraph.text).trim() }))
+      .filter((paragraph) => paragraph.text)
       .map((paragraph, index) => {
         const served = servedRequirements(paragraph.serves, requirements);
         return {
           id: `paragraph:${index + 1}`,
           label: paragraph.label.trim() || `Paragraph ${index + 1}`,
-          text: paragraph.text.trim(),
+          text: paragraph.text,
           ...(served.length > 0 ? { serves: [{ line: lineText(paragraph.text), requirements: served }] } : {}),
         };
       }),

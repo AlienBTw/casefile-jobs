@@ -21,13 +21,15 @@ import {
   requirementTexts,
   servedRequirements,
   SERVES_RULE,
+  ATS_TERMINOLOGY_RULE,
+  stripHiddenCharacters,
   system,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const TAILOR_RESUME_VERSION = "tailor-resume@10";
+const TAILOR_RESUME_VERSION = "tailor-resume@11";
 
 /** A bullet, and which requirements it serves (E30-4); a plain line from a model that leaves them out. */
 // Nullable as well as optional: strict JSON schemas (zodResponseFormat) refuse a field that's only optional.
@@ -74,6 +76,7 @@ export const tailorResume: Task<TailorInput, Unit[]> = async (provider, { profil
       INSTRUCTIONS,
       SERVES_RULE,
       truthfulness(options.strict),
+      ATS_TERMINOLOGY_RULE,
       candidateFacts(profile, facts),
       CREATIVITY[options.creativity],
       languageRule(options.language),
@@ -123,15 +126,22 @@ export function resumeUnits(
   const projects = new Map(answer.projects.map((project) => [project.id, project.bullets]));
   // A role's or project's lines, and which requirements each serves (E30-4).
   const lines = (bullets: z.infer<typeof bulletSchema>[] | undefined, fallback: string) => {
-    const kept = (bullets ?? fallback.split("\n")).map((bullet) => (typeof bullet === "string" ? { text: bullet.trim() } : { text: bullet.text.trim(), serves: bullet.serves })).filter((bullet) => bullet.text);
+    const kept = (bullets ?? fallback.split("\n"))
+      .map((bullet) =>
+        typeof bullet === "string"
+          ? { text: stripHiddenCharacters(bullet).trim() }
+          : { text: stripHiddenCharacters(bullet.text).trim(), serves: bullet.serves },
+      )
+      .filter((bullet) => bullet.text);
     const serves = kept.flatMap((bullet) => {
       const served = servedRequirements("serves" in bullet ? bullet.serves : undefined, requirements);
       return served.length > 0 ? [{ line: lineText(bullet.text), requirements: served }] : [];
     });
     return { text: kept.map((bullet) => bullet.text).join("\n"), ...(serves.length > 0 ? { serves } : {}) };
   };
+  const summaryText = stripHiddenCharacters(answer.summary).trim();
   const summaryServes = servedRequirements(answer.summaryServes, requirements);
-  const notes = new Map(answer.education.map((entry) => [entry.id, entry.notes]));
+  const notes = new Map(answer.education.map((entry) => [entry.id, stripHiddenCharacters(entry.notes)]));
   const MAX_TAILORED_SKILLS = 16;
   const kept = [...new Set(answer.skills.flatMap((name) => profile.skills.find((skill) => sameName(skill.name, name)) ?? []))].slice(0, MAX_TAILORED_SKILLS);
   // In the profile's order when the user set one (public issue 62), else as the model ranked them.
@@ -140,8 +150,8 @@ export function resumeUnits(
     {
       id: "summary",
       label: "Summary",
-      text: answer.summary.trim(),
-      ...(summaryServes.length > 0 ? { serves: [{ line: lineText(answer.summary), requirements: summaryServes }] } : {}),
+      text: summaryText,
+      ...(summaryServes.length > 0 ? { serves: [{ line: lineText(summaryText), requirements: summaryServes }] } : {}),
     },
     ...profile.experience.map((entry) => ({
       id: `experience:${entry.id}`,
