@@ -10,9 +10,11 @@ import { BUILT_IN_THEMES } from "@/lib/themes";
 
 import { themeFile } from "@/lib/theme-file";
 
+import { setAtsMode } from "@/app/(app)/actions";
 import { deleteTheme, duplicateTheme, importTheme, saveResumeSections, saveTheme, setBaseResumeLanguage, setBaseTheme, setFitBaseResume } from "./actions";
 import { ResumeWorkspace, type ResumeWorkspaceProps } from "./resume-workspace";
 
+vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
 vi.mock("./actions", () => ({ setBaseTheme: vi.fn(), saveTheme: vi.fn(), duplicateTheme: vi.fn(), deleteTheme: vi.fn(), importTheme: vi.fn(), saveResumeSections: vi.fn(), setFitBaseResume: vi.fn(), setBaseResumeLanguage: vi.fn() }));
 vi.mock("../profile/profiles-actions", () => ({ newProfile: vi.fn(), renameProfileAction: vi.fn(), deleteProfileAction: vi.fn() }));
 vi.mock("next/navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/navigation")>()), useRouter: () => ({ push: vi.fn() }) }));
@@ -285,5 +287,30 @@ describe("Fit to one page (public issue 69)", () => {
     render(<ResumeWorkspace {...props} />);
     await user.click(screen.getByRole("switch", { name: "Fit to one page" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Fit to one page" })).toHaveAttribute("aria-checked", "false"));
+  });
+});
+
+describe("ATS readiness & single-column mode on Base resume", () => {
+  it("shows ATS findings on the ATS tab and resolves layout warning when ATS-safe mode is toggled on", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setAtsMode).mockResolvedValue({ ok: true, data: null });
+    render(<ResumeWorkspace {...props} initialPanel="ats" />);
+
+    expect(screen.getByText("Multi-column sidebar layout")).toBeInTheDocument();
+    const sidebarHeadings = within(screen.getByRole("article", { name: "Resume" }))
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    expect(sidebarHeadings[0]).toBe("Contact");
+
+    const toggle = screen.getAllByRole("switch", { name: "ATS-safe single-column mode" })[0];
+    await user.click(toggle);
+    expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
+
+    expect(screen.getByText("Linear single-column layout")).toBeInTheDocument();
+    expect(screen.queryByText("Multi-column sidebar layout")).not.toBeInTheDocument();
+    const linearHeadings = within(screen.getByRole("article", { name: "Resume" }))
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    expect(linearHeadings[0]).toBe("Profile");
   });
 });

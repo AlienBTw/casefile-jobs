@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setAtsMode } from "@/app/(app)/actions";
 import { toast } from "@/components/toast";
 import { copyText } from "@/lib/copy-text";
 import { demoLetterUnits, demoProfile, demoResumeUnits } from "@/lib/demo-profile";
@@ -44,6 +45,7 @@ import {
 } from "./actions";
 import { ApplicationView, letterPlaces, type ApplicationViewProps } from "./application-view";
 
+vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
 vi.mock("./actions", () => ({
   setApplicationTheme: vi.fn(async () => ({ ok: true, data: null })),
   setFollowThemeLayout: vi.fn(async () => ({ ok: true, data: null })),
@@ -1544,5 +1546,45 @@ describe("group resume indicators on ApplicationView", () => {
     expect(screen.getByText("Tailored resume · Frozen snapshot")).toBeInTheDocument();
     expect(screen.getByText(/captured 2026-11-24/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Edit/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("ATS readiness panel on ApplicationView", () => {
+  it("opens the ATS readiness panel with keyword coverage and toggles ATS-safe single-column mode", async () => {
+    const user = userEvent.setup();
+    const match: ApplicationViewProps["match"] = {
+      items: [
+        { requirement: "Figma", result: "covered", skill: "Figma", experienceIds: ["e2"], note: "Used at Fieldnote" },
+        { requirement: "Kubernetes", result: "gap", skill: null, experienceIds: [], note: null, addable: "Kubernetes" },
+      ],
+    };
+    const requirements: ApplicationViewProps["requirements"] = [
+      { text: "Strong Figma skills", kind: "skill", skill: "Figma", years: null, language: null },
+      { text: "Kubernetes", kind: "skill", skill: "Kubernetes", years: null, language: null },
+    ];
+    render(
+      <ApplicationView
+        {...props}
+        application={{ ...props.application, followThemeLayout: true }}
+        resume={{ ...props.resume!, theme: theme("modern") }}
+        match={match}
+        requirements={requirements}
+      />,
+    );
+
+    const atsBtn = screen.getByRole("button", { name: /ATS ·/ });
+    expect(atsBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(atsBtn);
+    expect(atsBtn).toHaveAttribute("aria-expanded", "true");
+
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
+    expect(screen.getByText(/Keyword coverage/)).toBeInTheDocument();
+    expect(screen.getByText("Matched in resume (1)")).toBeInTheDocument();
+    expect(screen.getByText("Not in your profile (1 gap)")).toBeInTheDocument();
+
+    const toggle = screen.getByRole("switch", { name: "ATS-safe single-column mode" });
+    await user.click(toggle);
+    expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
+    expect(screen.getByText("Linear single-column layout")).toBeInTheDocument();
   });
 });

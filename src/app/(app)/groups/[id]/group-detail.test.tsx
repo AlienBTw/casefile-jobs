@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setAtsMode } from "@/app/(app)/actions";
 import { toast } from "@/components/toast";
 import { demoProfile, demoResumeUnits } from "@/lib/demo-profile";
 import { DEFAULT_SECTION_LAYOUT } from "@/lib/resume-sections";
@@ -10,6 +11,7 @@ import { BUILT_IN_THEMES } from "@/lib/themes";
 import { addMemberToGroup, removeMemberFromGroup, setGroupFitToPage } from "../actions";
 import { GroupDetail } from "./group-detail";
 
+vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
 vi.mock("../actions", () => ({
   addMemberToGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: null } })),
   deleteGroup: vi.fn(async () => ({ ok: true, data: { detachedDrafts: 1, preservedSent: 1 } })),
@@ -103,5 +105,22 @@ describe("GroupDetail", () => {
     const toggle = screen.getByRole("switch", { name: "Fit to one page" });
     await user.click(toggle);
     expect(setGroupFitToPage).toHaveBeenCalledWith({ id: "grp-1", fit: true });
+  });
+
+  it("toggles ATS readiness panel with group keyword coverage and ATS-safe mode", async () => {
+    const user = userEvent.setup();
+    render(
+      <GroupDetail
+        {...props}
+        initialTab="resume"
+        atsTarget={{ label: "Junior AI Engineer", terms: ["Figma", "Python"] }}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: /ATS ·/ });
+    await user.click(btn);
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
+    expect(screen.getByText("Keyword coverage · Junior AI Engineer")).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "ATS-safe single-column mode" }));
+    expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
   });
 });

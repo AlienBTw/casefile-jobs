@@ -36,7 +36,8 @@ export default async function BaseResumePage({ searchParams }: PageProps<"/resum
       language={own.resumeLanguage}
       sections={own.resumeSections}
       fitToPage={own.fitBaseResume}
-      initialPanel={panel === "sections" ? "sections" : "themes"}
+      atsMode={settings.atsMode}
+      initialPanel={panel === "sections" ? "sections" : panel === "ats" ? "ats" : "themes"}
     />
   );
 }

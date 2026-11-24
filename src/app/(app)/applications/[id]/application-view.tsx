@@ -1,10 +1,12 @@
 "use client";
 
-import { Download, FileCheck, FileText, Layers, Lock, NotebookPen, Reply, Send, type LucideIcon } from "lucide-react";
+import { Download, FileCheck, FileText, Layers, Lock, NotebookPen, Reply, Send, ShieldCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 
+import { setAtsMode } from "@/app/(app)/actions";
+import { AtsReadinessPanel } from "@/components/ats-readiness-panel";
 import { plainUnit, type UnitRenderer } from "@/components/documents/document-page";
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
@@ -52,7 +54,8 @@ import type { FactItem, ProfileData } from "@/lib/profile";
 import type { RefineSuggestions } from "@/lib/refine-suggestions";
 import { resumeContent, sectionsWithContent } from "@/lib/resume-content";
 import { inSidebar, sectionName, type SectionLayout } from "@/lib/resume-sections";
-import { FIT_LEVELS, hasSidebar, type ThemeData } from "@/lib/themes";
+import { evaluateAtsReadiness } from "@/lib/ats-readiness";
+import { FIT_LEVELS, effectiveResumeLayout, hasSidebar, type ThemeData } from "@/lib/themes";
 import { TONES } from "@/lib/tones";
 import { cleanUnitText, isVerbatimUnit, unitName } from "@/lib/unit-text";
 
@@ -266,6 +269,10 @@ export type ApplicationViewProps = {
   gmail?: { sender: GmailSender; sentBefore: boolean; emails: EmailView[]; moveTo: { id: string; label: string }[]; reading: boolean };
   profile: ProfileData;
   paper: PaperSize;
+  /** Opt-in ATS-safe single-column mode. */
+  atsMode?: boolean;
+  /** Expand the ATS readiness panel initially (`?ats=1`). */
+  initialAtsOpen?: boolean;
   dateFormat: DateFormat;
   /** Settings → "Include references", when the posting asks for them (SET-9). */
   includeReferences: boolean;
@@ -332,6 +339,8 @@ export function ApplicationView({
   gmail,
   profile,
   paper,
+  atsMode = false,
+  initialAtsOpen = false,
   dateFormat,
   includeReferences,
   letterDate,
@@ -359,8 +368,10 @@ export function ApplicationView({
   const isFrozenGroup = resumeSource.kind === "group-frozen";
   const [fit, setFit] = useState(0);
   const [fitToPageChoice, showFitToPageChoice] = useOptimistic(resume?.fitToPage ?? false);
-  const [lastResumeKey, setLastResumeKey] = useState(`${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}`);
-  const currentResumeKey = `${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}`;
+  const [atsModeChoice, showAtsModeChoice] = useOptimistic(atsMode);
+  const [atsOpen, setAtsOpen] = useState(initialAtsOpen);
+  const [lastResumeKey, setLastResumeKey] = useState(`${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}:${atsModeChoice}`);
+  const currentResumeKey = `${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}:${atsModeChoice}`;
   if (currentResumeKey !== lastResumeKey) {
     setLastResumeKey(currentResumeKey);
     setFit(0);
@@ -565,6 +576,13 @@ export function ApplicationView({
       showFitToPageChoice(next);
       setFit(0);
       toastResult(await setApplicationFitToPage({ id: application.id, fit: next }));
+    });
+
+  const toggleAtsMode = (enabled: boolean) =>
+    startTransition(async () => {
+      showAtsModeChoice(enabled);
+      setFit(0);
+      toastResult(await setAtsMode({ enabled }));
     });
 
   const save = (kind: DocumentKind, unit: Unit, text: string) => {
@@ -1081,6 +1099,23 @@ export function ApplicationView({
     };
 
   const resumeUnits = resume && shown(DocumentKind.RESUME, resume.units);
+  const atsReport =
+    resume && resumeTheme && resumeUnits
+      ? evaluateAtsReadiness({
+          profile,
+          units: resumeUnits,
+          theme: resumeTheme,
+          effectiveLayout: effectiveResumeLayout(resumeTheme.layout, { atsMode: atsModeChoice, followThemeLayout: followLayout }),
+          sections: sectionsChoice,
+          language: application.language,
+          includeReferences,
+          target:
+            requirements.length > 0 || (match && match.items.length > 0)
+              ? { label: application.role || application.title || "Target role", requirements, match }
+              : null,
+        })
+      : null;
+  const atsActionCount = atsReport ? atsReport.errorCount + atsReport.warningCount : 0;
   // Every part of the letter, those it doesn't store yet as they've always been drawn (E8-11).
   const letterFrame = defaultFrame({
     basics: profile.basics,
@@ -1316,9 +1351,18 @@ export function ApplicationView({
                 writingStrip ||
                 isLiveGroup ||
                 isFrozenGroup ||
+                atsOpen ||
                 resume.trimmed?.length ? (
                   <div className="flex flex-col gap-2">
                     {writingStrip}
+                    {atsOpen && atsReport && (
+                      <AtsReadinessPanel
+                        report={atsReport}
+                        atsMode={atsModeChoice}
+                        onAtsModeChange={isFrozenGroup ? undefined : toggleAtsMode}
+                        compact
+                      />
+                    )}
                     {resumeSource.kind === "group-live" && (
                       <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-card bg-card px-4 py-3 text-meta">
                         <div className="flex items-center gap-2 text-ink">
@@ -1395,6 +1439,12 @@ export function ApplicationView({
                         onFollowBase={followBase}
                       />
                       {historyButton(DocumentKind.RESUME)}
+                      {atsReport && (
+                        <Button variant="text" size="sm" aria-expanded={atsOpen} onClick={() => setAtsOpen((open) => !open)}>
+                          <ShieldCheck size={13} aria-hidden="true" />
+                          {atsActionCount > 0 ? `ATS · ${atsActionCount} check${atsActionCount === 1 ? "" : "s"}` : "ATS · Ready"}
+                        </Button>
+                      )}
                       {resumeSource.kind === "own" && !sent && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -1429,6 +1479,7 @@ export function ApplicationView({
                 profile={profile}
                 paper={paper}
                 followThemeLayout={followLayout}
+                atsMode={atsModeChoice}
                 showPhoto={photoChoice}
                 language={application.language}
                 includeReferences={includeReferences}
