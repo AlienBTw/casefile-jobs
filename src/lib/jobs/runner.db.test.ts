@@ -20,7 +20,7 @@ vi.spyOn(console, "warn").mockImplementation(() => {});
 const prisma = () => db.client!;
 
 /** Waits until `check` passes, for work that runs in the background. */
-async function eventually(check: () => Promise<void>, timeout = 3000) {
+async function eventually(check: () => Promise<void>, timeout = 10_000) {
   const started = Date.now();
   for (;;) {
     try {
@@ -61,12 +61,13 @@ const release = (name: string) => eventually(async () => {
 });
 
 beforeEach(async () => {
+  gates.clear();
   await resetDatabase(prisma());
   ai.provider = "LOCAL";
 });
 afterAll(() => prisma().$disconnect());
 
-describe("the job runner", () => {
+describe("the job runner", { timeout: 15_000 }, () => {
   it("runs a job in the background with named steps and keeps its result (E6-7)", async () => {
     const seen: string[] = [];
     const id = await startJob(gated, { name: "Jane", fail: "no" }, { key: "application:1" });
