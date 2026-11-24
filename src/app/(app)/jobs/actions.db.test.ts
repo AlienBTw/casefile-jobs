@@ -164,4 +164,27 @@ describe("Score (#208)", () => {
     expect(await startScoringPosting({ posting })).toEqual({ ok: true, data: { jobId: "score-job" } });
     expect(startJob).toHaveBeenLastCalledWith(expect.objectContaining({ type: "posting-score" }), { posting }, { key: "posting-score:JSEARCH:job-1" });
   });
+
+  it("resolves merged duplicates to the canonical posting for scoring and starting applications", async () => {
+    const { startJob } = await import("@/lib/jobs/runner");
+    const canonical = await prisma().posting.create({
+      data: { source: "FREEHIRE", externalId: "fh-1", title: "UX Researcher", company: "Northwind Studio", place: "Berlin", description: "Canonical text.", complete: true },
+    });
+    await prisma().posting.create({
+      data: { source: "JSEARCH", externalId: "job-1", title: "UX Researcher", company: "Northwind Studio", place: "Berlin", description: "Duplicate text.", complete: true, mergedIntoId: canonical.id },
+    });
+
+    const running = await prisma().job.create({ data: { type: "posting-score", key: "posting-score:FREEHIRE:fh-1", status: "RUNNING", input: { posting } } });
+    expect(await startScoringPosting({ posting })).toEqual({ ok: true, data: { jobId: running.id } });
+
+    await prisma().job.delete({ where: { id: running.id } });
+    expect(await startScoringPosting({ posting })).toEqual({ ok: true, data: { jobId: "score-job" } });
+    expect(startJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "posting-score" }),
+      { posting: expect.objectContaining({ source: "FREEHIRE", externalId: "fh-1" }) },
+      { key: "posting-score:FREEHIRE:fh-1" },
+    );
+
+    expect(await startApplicationFrom({ posting })).toEqual({ ok: true, data: { postingId: canonical.id } });
+  });
 });

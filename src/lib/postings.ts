@@ -171,6 +171,7 @@ export async function postingStates(found: readonly (PostingRef & { url: string 
             title: true,
             savedAt: true,
             dismissedAt: true,
+            seenAt: true,
             applicationId: true,
             archivedAt: true,
             lastFoundAt: true,
@@ -220,7 +221,7 @@ export async function postingStates(found: readonly (PostingRef & { url: string 
         postingKey(posting),
         {
           postingId: row?.id ?? null,
-          new: Boolean(row && !row.seenAt && !row.dismissedAt && !parent?.dismissedAt),
+          new: Boolean(row && !row.seenAt && !row.dismissedAt && !parent?.seenAt && !parent?.dismissedAt),
           saved: Boolean(row?.savedAt || parent?.savedAt),
           dismissed: Boolean(row?.dismissedAt || parent?.dismissedAt),
           applicationId: row?.applicationId ?? parent?.applicationId ?? ((link && byLink.get(link)) || null),
