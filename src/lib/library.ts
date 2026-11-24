@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Posting, Prisma } from "@/generated/prisma/client";
+import { Prisma, type Posting } from "@/generated/prisma/client";
 import {
   DEFAULT_FILTERS,
   FOUND_BY_AGENT,
@@ -107,22 +107,77 @@ async function keep(
   }
 }
 
+const SPLIT_PAIRS_SETTING = "splitPostingPairs";
+const MAX_SPLIT_PAIRS = 5000;
+const RESCAN_BUCKET_CAP = 200;
+
+const canonicalPair = (a: string, b: string): [string, string] => (a <= b ? [a, b] : [b, a]);
+const pairId = (a: string, b: string): string => JSON.stringify(canonicalPair(a, b));
+
+function parseSplitPairs(raw: string | null | undefined): [string, string][] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is [string, string] =>
+        Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function loadSplitPairs(db: Db): Promise<Set<string>> {
+  const row = await db.setting.findUnique({ where: { key: SPLIT_PAIRS_SETTING }, select: { value: true } });
+  return new Set(parseSplitPairs(row?.value).map(([a, b]) => pairId(a, b)));
+}
+
+async function recordSplitPairs(pairs: readonly [string, string][], db: Db): Promise<void> {
+  if (pairs.length === 0) return;
+  const row = await db.setting.findUnique({ where: { key: SPLIT_PAIRS_SETTING }, select: { value: true } });
+  const merged = new Map<string, [string, string]>();
+  for (const [a, b] of parseSplitPairs(row?.value)) {
+    const pair = canonicalPair(a, b);
+    merged.set(JSON.stringify(pair), pair);
+  }
+  for (const [a, b] of pairs) {
+    if (a === b) continue;
+    const pair = canonicalPair(a, b);
+    const key = JSON.stringify(pair);
+    merged.delete(key);
+    merged.set(key, pair);
+  }
+  const capped = [...merged.values()].slice(-MAX_SPLIT_PAIRS);
+  await db.setting.upsert({
+    where: { key: SPLIT_PAIRS_SETTING },
+    create: { key: SPLIT_PAIRS_SETTING, value: JSON.stringify(capped) },
+    update: { value: JSON.stringify(capped) },
+  });
+}
+
 /**
  * The posting a new one is the same job as (E22-6), or null: the first of
  * those that show (not merged into another) at the same company that the
- * layers in src/lib/dedupe.ts match. One split from it ("Not the same job")
- * already has a row, so it's never compared again.
+ * layers in src/lib/dedupe.ts match. Pairs split with "Not the same job" are
+ * skipped so they are never merged again.
  */
 async function sameJobAs(posting: FoundPosting, db: Db): Promise<string | null> {
   const company = companyKey(posting.company);
   if (!company) return null;
-  const candidates = await db.posting.findMany({
-    where: { matchCompany: company, mergedIntoId: null },
-    select: { id: true, url: true, company: true, title: true, place: true, remote: true, description: true },
-    orderBy: { createdAt: "asc" },
-    take: 200,
-  });
-  return candidates.find((candidate) => sameJob(posting, candidate) !== null)?.id ?? null;
+  const [candidates, splitPairs] = await Promise.all([
+    db.posting.findMany({
+      where: { matchCompany: company, mergedIntoId: null },
+      select: { id: true, source: true, externalId: true, url: true, company: true, title: true, place: true, remote: true, description: true },
+      orderBy: { createdAt: "asc" },
+      take: RESCAN_BUCKET_CAP,
+    }),
+    loadSplitPairs(db),
+  ]);
+  const key = postingKey(posting);
+  return (
+    candidates.find((candidate) => !splitPairs.has(pairId(key, postingKey(candidate))) && sameJob(posting, candidate) !== null)?.id ?? null
+  );
 }
 
 /**
@@ -145,8 +200,7 @@ async function fillIn(shownId: string, other: FoundPosting, now: Date, db: Db): 
 
 /**
  * Gives postings stored before E22-6 the keys they're compared by, once; at
- * start and after an import. They aren't merged after the fact: only what's
- * found from now on is.
+ * start and after an import.
  */
 export async function fillMatchKeys(db: Db = prisma): Promise<number> {
   const rows = await db.posting.findMany({ where: { matchCompany: "", company: { not: "" } }, select: { id: true, company: true } });
@@ -160,15 +214,173 @@ export async function fillMatchKeys(db: Db = prisma): Promise<number> {
   return filled;
 }
 
+/** Canonical priority for choosing which posting represents a merged group during rescanMerges. */
+function canonicalRank(row: { applicationId: string | null; savedAt: Date | null; dismissedAt: Date | null; _count: { merged: number } }): number {
+  if (row.applicationId) return 0;
+  if (row.savedAt && !row.dismissedAt) return 1;
+  if (row.dismissedAt) return 2;
+  if (row._count.merged > 0) return 3;
+  return 4;
+}
+
 /**
- * "Not the same job": the postings merged into this one show on their own
- * again, new, each with the searches that found it on its portal. Each has
- * a row of its own, so it's never merged again. Gives how many.
+ * Backfills duplicate merges across existing unmerged postings, blocked by
+ * normalized company (`matchCompany`) so work stays bounded and deterministic.
+ * Idempotent, safe at startup/after import, and respects manual ungroups.
+ */
+export async function rescanMerges(db: Db = prisma): Promise<number> {
+  const [splitPairs, rows] = await Promise.all([
+    loadSplitPairs(db),
+    db.posting.findMany({
+      where: { mergedIntoId: null, removedAt: null, matchCompany: { not: "" } },
+      select: {
+        id: true,
+        source: true,
+        externalId: true,
+        title: true,
+        company: true,
+        place: true,
+        remote: true,
+        salary: true,
+        postedAt: true,
+        url: true,
+        via: true,
+        description: true,
+        complete: true,
+        lastFoundAt: true,
+        savedAt: true,
+        dismissedAt: true,
+        applicationId: true,
+        matchCompany: true,
+        createdAt: true,
+        _count: { select: { merged: true } },
+      },
+      orderBy: [{ matchCompany: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    }),
+  ]);
+  const buckets = new Map<string, (typeof rows)[number][]>();
+  for (const row of rows) {
+    const list = buckets.get(row.matchCompany);
+    if (list) list.push(row);
+    else buckets.set(row.matchCompany, [row]);
+  }
+  let mergedCount = 0;
+  for (const bucket of buckets.values()) {
+    if (bucket.length < 2) continue;
+    bucket.sort(
+      (a, b) =>
+        canonicalRank(a) - canonicalRank(b) ||
+        a.createdAt.getTime() - b.createdAt.getTime() ||
+        a.id.localeCompare(b.id),
+    );
+    const kept: (typeof rows)[number][] = [];
+    for (const posting of bucket) {
+      const key = postingKey(posting);
+      const target = kept.find(
+        (candidate) =>
+          !(posting.applicationId && candidate.applicationId) &&
+          !splitPairs.has(pairId(key, postingKey(candidate))) &&
+          sameJob(posting, candidate) !== null,
+      );
+      if (!target) {
+        if (kept.length < RESCAN_BUCKET_CAP) kept.push(posting);
+        continue;
+      }
+      await db.posting.update({ where: { id: posting.id }, data: { mergedIntoId: target.id } });
+      if (posting._count.merged > 0) {
+        await db.posting.updateMany({ where: { mergedIntoId: posting.id }, data: { mergedIntoId: target.id } });
+      }
+      await fillIn(
+        target.id,
+        {
+          source: posting.source,
+          externalId: posting.externalId,
+          title: posting.title,
+          company: posting.company,
+          place: posting.place,
+          remote: posting.remote,
+          salary: posting.salary,
+          postedAt: posting.postedAt?.toISOString() ?? null,
+          url: posting.url,
+          via: posting.via,
+          description: posting.description,
+          complete: posting.complete,
+        },
+        posting.lastFoundAt,
+        db,
+      );
+      if (!target.dismissedAt && !target.complete && (posting.complete || posting.description.length > target.description.length)) {
+        target.description = posting.description;
+        target.complete = posting.complete;
+      }
+      const finds = await db.postingFind.findMany({ where: { postingId: posting.id } });
+      for (const find of finds) {
+        await db.postingFind.upsert({
+          where: { postingId_searchId: { postingId: target.id, searchId: find.searchId } },
+          create: { postingId: target.id, searchId: find.searchId, portal: find.portal, foundAt: find.foundAt },
+          update: {},
+        });
+        await db.postingFind.delete({ where: { id: find.id } });
+      }
+      const dupScores = await db.postingScore.findMany({ where: { source: posting.source, externalId: posting.externalId } });
+      if (dupScores.length > 0) {
+        const targetScores = await db.postingScore.findMany({
+          where: { source: target.source, externalId: target.externalId },
+          select: { profileId: true },
+        });
+        const existingProfiles = new Set(targetScores.map((score) => score.profileId));
+        for (const score of dupScores) {
+          if (existingProfiles.has(score.profileId)) continue;
+          await db.postingScore.create({
+            data: {
+              source: target.source,
+              externalId: target.externalId,
+              profileId: score.profileId,
+              score: score.score,
+              reasons: score.reasons as Prisma.InputJsonValue,
+              redFlags: score.redFlags as Prisma.InputJsonValue,
+              scoredWith: score.scoredWith,
+              breakdown: score.breakdown === null ? Prisma.DbNull : (score.breakdown as Prisma.InputJsonValue),
+            },
+          });
+          existingProfiles.add(score.profileId);
+        }
+      }
+      mergedCount++;
+    }
+  }
+  return mergedCount;
+}
+
+/**
+ * "Not the same job": the postings merged into this one (or this posting when
+ * it is itself a merged duplicate) show on their own again, new, each with the
+ * searches that found it on its portal. Records the split pairs so later scans
+ * and backfills never re-merge them. Gives how many.
  */
 export async function splitPosting(postingId: string, db: Db = prisma): Promise<number> {
-  const shown = await db.posting.findUnique({ where: { id: postingId }, select: { id: true, source: true, merged: { select: { id: true, source: true } } } });
-  if (!shown || shown.merged.length === 0) return 0;
-  for (const other of shown.merged) {
+  const row = await db.posting.findUnique({
+    where: { id: postingId },
+    select: {
+      id: true,
+      source: true,
+      externalId: true,
+      mergedInto: { select: { id: true, source: true, externalId: true } },
+      merged: { select: { id: true, source: true, externalId: true } },
+    },
+  });
+  if (!row) return 0;
+  // Splitting a merged duplicate row itself separates it from its canonical parent.
+  const shown = row.mergedInto ?? (row.merged.length > 0 ? row : null);
+  const children = row.mergedInto ? [{ id: row.id, source: row.source, externalId: row.externalId }] : row.merged;
+  if (!shown || children.length === 0) return 0;
+  const separatedKeys = [postingKey(shown), ...children.map((other) => postingKey(other))];
+  const pairs: [string, string][] = [];
+  for (let i = 0; i < separatedKeys.length; i++) {
+    for (let j = i + 1; j < separatedKeys.length; j++) pairs.push([separatedKeys[i], separatedKeys[j]]);
+  }
+  await recordSplitPairs(pairs, db);
+  for (const other of children) {
     await db.posting.update({ where: { id: other.id }, data: { mergedIntoId: null, seenAt: null } });
     // What the other's portal found goes with it; when both are from one portal, its searches found both.
     const finds = await db.postingFind.findMany({ where: { postingId: shown.id, portal: other.source } });
@@ -181,7 +393,7 @@ export async function splitPosting(postingId: string, db: Db = prisma): Promise<
       });
     }
   }
-  return shown.merged.length;
+  return children.length;
 }
 
 /** The portals a search asked, read back; an entry that no longer fits is left out. */
@@ -212,28 +424,67 @@ export async function withStates(postings: readonly FoundPosting[], db: Db = pri
 /** What every list leaves out: one merged into another shows as that one (E22-6), and one removed from the Archive nowhere (E22-7). */
 const SHOWN = { mergedIntoId: null, removedAt: null } satisfies Prisma.PostingWhereInput;
 
-function whereOf(filters: LibraryFilters, now: Date): Prisma.PostingWhereInput {
-  const days = POSTED_WITHIN.find((option) => option.value === filters.age)?.days;
-  const show: Prisma.PostingWhereInput =
-    filters.show === "saved"
+function stateFilterOf(tab: LibraryFilters["tab"], show: LibraryFilters["show"]): Prisma.PostingWhereInput {
+  if (tab === "archive") return { archivedAt: { not: null } };
+  const status: Prisma.PostingWhereInput =
+    show === "saved"
       ? { savedAt: { not: null } }
-      : filters.show === "dismissed"
+      : show === "dismissed"
         ? { dismissedAt: { not: null } }
-        : filters.show === "new"
+        : show === "new"
           ? { dismissedAt: null, seenAt: null }
           : { dismissedAt: null };
+  return { archivedAt: null, ...status };
+}
+
+function visibilityWhere(tab: LibraryFilters["tab"], show: LibraryFilters["show"], showDuplicates = false): Prisma.PostingWhereInput {
+  const state = stateFilterOf(tab, show);
+  if (!showDuplicates) return { ...SHOWN, ...state };
   return {
-    ...SHOWN,
-    // The Archive holds only untouched postings, so Show doesn't apply there (E22-7).
-    ...(filters.tab === "archive" ? { archivedAt: { not: null } } : { archivedAt: null, ...show }),
-    ...(filters.portal ? { OR: [{ source: filters.portal }, { merged: { some: { source: filters.portal } } }] } : {}),
-    ...(filters.found === FOUND_BY_AGENT
-      ? { finds: { some: { search: { agentSearchName: { not: null } } } } }
-      : filters.found
-        ? { finds: { some: { searchId: { in: foundSearchIds(filters.found) ?? [] } } } }
-        : {}),
-    ...(days ? { postedAt: { gte: new Date(now.getTime() - days * 86_400_000) } } : {}),
+    removedAt: null,
+    OR: [
+      { mergedIntoId: null, ...state },
+      { mergedIntoId: { not: null }, mergedInto: { removedAt: null, ...state } },
+    ],
   };
+}
+
+function whereOf(filters: LibraryFilters, now: Date): Prisma.PostingWhereInput {
+  const days = POSTED_WITHIN.find((option) => option.value === filters.age)?.days;
+  const clauses: Prisma.PostingWhereInput[] = [visibilityWhere(filters.tab, filters.show, filters.showDuplicates)];
+  if (filters.portal) {
+    clauses.push(
+      filters.showDuplicates
+        ? { source: filters.portal }
+        : { OR: [{ source: filters.portal }, { merged: { some: { source: filters.portal } } }] },
+    );
+  }
+  if (filters.found === FOUND_BY_AGENT) {
+    clauses.push(
+      filters.showDuplicates
+        ? {
+            OR: [
+              { finds: { some: { search: { agentSearchName: { not: null } } } } },
+              { mergedInto: { finds: { some: { search: { agentSearchName: { not: null } } } } } },
+            ],
+          }
+        : { finds: { some: { search: { agentSearchName: { not: null } } } } },
+    );
+  } else if (filters.found) {
+    const searchIds = foundSearchIds(filters.found) ?? [];
+    clauses.push(
+      filters.showDuplicates
+        ? {
+            OR: [
+              { finds: { some: { searchId: { in: searchIds } } } },
+              { mergedInto: { finds: { some: { searchId: { in: searchIds } } } } },
+            ],
+          }
+        : { finds: { some: { searchId: { in: searchIds } } } },
+    );
+  }
+  if (days) clauses.push({ postedAt: { gte: new Date(now.getTime() - days * 86_400_000) } });
+  return clauses.length === 1 ? clauses[0] : { AND: clauses };
 }
 
 /**
@@ -266,7 +517,7 @@ async function readLibrary(filters: LibraryFilters, now: Date, db: Db): Promise<
   if (filters.found && filters.found !== FOUND_BY_AGENT && !several && !byWhen) {
     const finds = await db.postingFind.findMany({ where: { searchId: filters.found }, orderBy: [{ foundAt: "asc" }, { id: "asc" }], select: { postingId: true } });
     const order = new Map(finds.map((find, index) => [find.postingId, index]));
-    rows = rows.toSorted((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    rows = rows.toSorted((a, b) => (order.get(a.mergedIntoId ?? a.id) ?? 0) - (order.get(b.mergedIntoId ?? b.id) ?? 0));
   }
   let shown = await withStates(rows.map(foundFromPosting), db);
   if (filters.tab === "positions" && filters.show === "applied") shown = shown.filter((posting) => posting.state.applicationId !== null);
@@ -289,16 +540,18 @@ export async function libraryIds(filters: LibraryFilters, { now = new Date(), db
 }
 
 /** How many postings each Show holds, and the Archive, for the page's counts. */
-export async function countLibrary(db: Db = prisma): Promise<{ open: number; new: number; saved: number; applied: number; dismissed: number; archived: number }> {
-  const inPositions = { ...SHOWN, archivedAt: null };
+export async function countLibrary(
+  db: Db = prisma,
+  { showDuplicates = false }: { showDuplicates?: boolean } = {},
+): Promise<{ open: number; new: number; saved: number; applied: number; dismissed: number; archived: number }> {
   const [open, fresh, saved, dismissed, archived, applied] = await Promise.all([
-    db.posting.count({ where: { ...inPositions, dismissedAt: null } }),
-    db.posting.count({ where: { ...inPositions, dismissedAt: null, seenAt: null } }),
-    db.posting.count({ where: { ...inPositions, savedAt: { not: null } } }),
-    db.posting.count({ where: { ...inPositions, dismissedAt: { not: null } } }),
-    db.posting.count({ where: { ...SHOWN, archivedAt: { not: null } } }),
+    db.posting.count({ where: visibilityWhere("positions", "open", showDuplicates) }),
+    db.posting.count({ where: visibilityWhere("positions", "new", showDuplicates) }),
+    db.posting.count({ where: visibilityWhere("positions", "saved", showDuplicates) }),
+    db.posting.count({ where: visibilityWhere("positions", "dismissed", showDuplicates) }),
+    db.posting.count({ where: visibilityWhere("archive", "open", showDuplicates) }),
     // "Applied for" (E32-3) as the tab lists it: an application made from it, or from the same link.
-    readLibrary({ ...DEFAULT_FILTERS, show: "applied", sort: "new" }, new Date(), db).then((shown) => shown.length),
+    readLibrary({ ...DEFAULT_FILTERS, show: "applied", sort: "new", showDuplicates }, new Date(), db).then((shown) => shown.length),
   ]);
   return { open, new: fresh, saved, applied, dismissed, archived };
 }

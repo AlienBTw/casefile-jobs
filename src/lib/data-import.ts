@@ -12,7 +12,7 @@ import { moveAgentFinds } from "@/lib/agent/move-in";
 import { builtInPortal } from "@/lib/portals/built-in";
 import { parsePortalConfig } from "@/lib/portals/format";
 import { loadInstalledPortals } from "@/lib/portals/installed";
-import { fillMatchKeys, movePastSearches } from "@/lib/library";
+import { fillMatchKeys, movePastSearches, rescanMerges } from "@/lib/library";
 import { isOwnBasic } from "@/lib/profile";
 import { PROFILE_SETTING_KEYS } from "@/lib/profile-settings";
 import { DEFAULT_PROFILE_NAME } from "@/lib/profiles";
@@ -343,6 +343,8 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       });
       // A file from before E22-8 kept what the agent found apart from Positions: into the library, once.
       await moveAgentFinds(tx);
+      // Merge any unmerged duplicate postings in the imported data, respecting splitPostingPairs.
+      await rescanMerges(tx);
       // Startups (#222) with what the user did with them; an application that isn't in the file leaves one unlinked.
       await tx.startup.createMany({
         data: startups.map((startup) => ({
