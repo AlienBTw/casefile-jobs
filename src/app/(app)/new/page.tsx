@@ -25,8 +25,10 @@ export default async function NewApplicationPage({ searchParams }: PageProps<"/n
     isAiUsable().then(handsOffToClaude),
     prisma.application.count({ where: { awaitingReview: false } }),
     loadSettings(),
-    // "Start application" on Find jobs (E14-8).
-    typeof posting === "string" ? prisma.posting.findUnique({ where: { id: posting } }) : null,
+    // "Start application" on Find jobs (E14-8), resolving merged duplicates to their canonical posting.
+    typeof posting === "string"
+      ? prisma.posting.findUnique({ where: { id: posting }, include: { mergedInto: true } }).then((row) => row?.mergedInto ?? row)
+      : null,
     // "Write to them" on Startups (#222): what's known about the startup, without its addresses.
     typeof startupId === "string" ? getStartup(startupId) : null,
     // Which profile it's made from (E24-6): the one last opened, unless the user picks another.

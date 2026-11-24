@@ -33,7 +33,7 @@ import { FETCH_MESSAGES, fetchPosting } from "@/lib/posting-fetch";
 import { saveScore } from "@/lib/posting-scores";
 import { listLibrary, postingsOfSearch } from "@/lib/library";
 import { loadSearch, runSearch, showMoreFor } from "@/lib/posting-searches";
-import { foundFromPosting, storePosting } from "@/lib/postings";
+import { canonicalFoundPosting, foundFromPosting, storePosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
 import { withoutSectionsOff } from "@/lib/resume-sections";
@@ -378,9 +378,10 @@ export function createDossierServer(origin: string): McpServer {
           missing.push(entry.posting_id ?? entry.number ?? "?");
           continue;
         }
+        const canonical = await canonicalFoundPosting(posting);
         const fit = fitFrom({ score: entry.score, reasons: entry.reasons, redFlags: entry.red_flags });
-        await saveScore(posting, fit, WRITTEN_IN_CLAUDE, chosen.id);
-        saved.push({ number: entry.number, posting_id: entry.posting_id, title: posting.title, score: fit.score, band: fitBand(fit.score) });
+        await saveScore(canonical, fit, WRITTEN_IN_CLAUDE, chosen.id);
+        saved.push({ number: entry.number, posting_id: entry.posting_id, title: canonical.title, score: fit.score, band: fitBand(fit.score) });
       }
       return text({ saved, not_found: missing.length > 0 ? missing : undefined, link: linkTo(search_id ? `/jobs?search=${search_id}` : "/jobs?view=saved") });
     },
