@@ -55,8 +55,9 @@ export function foundFromPosting(posting: Posting): FoundPosting {
  * following `mergedIntoId`, or null when the posting isn't stored.
  */
 export async function resolveCanonicalPosting(ref: PostingRef, db: Prisma.TransactionClient = prisma): Promise<Posting | null> {
-  let current = await db.posting.findUnique({ where: whereRef(ref) });
-  if (!current) return null;
+  const first = await db.posting.findUnique({ where: whereRef(ref) });
+  if (!first) return null;
+  let current: Posting = first;
   const seen = new Set<string>([current.id]);
   while (current.mergedIntoId && !seen.has(current.mergedIntoId)) {
     seen.add(current.mergedIntoId);
