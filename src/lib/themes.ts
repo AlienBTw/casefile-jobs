@@ -232,6 +232,20 @@ export const hasSidebar = (layout: ThemeLayout) => layout === ThemeLayout.SPLIT 
  */
 export const withoutSidebar = (layout: ThemeLayout) => (hasSidebar(layout) ? ThemeLayout.SINGLE : layout);
 
+/**
+ * Resolves the effective layout for rendering or ATS evaluation.
+ * When ATS-safe single-column mode is enabled, every layout (including
+ * sidebars and side headings) renders linearly as a single column while
+ * preserving the theme's fonts, spacing, Fit-to-one-page squeeze, and @page margins.
+ */
+export function effectiveResumeLayout(
+  themeLayout: ThemeLayout,
+  { atsMode = false, followThemeLayout = true }: { atsMode?: boolean; followThemeLayout?: boolean } = {},
+): ThemeLayout {
+  if (atsMode) return ThemeLayout.SINGLE;
+  return followThemeLayout ? themeLayout : withoutSidebar(themeLayout);
+}
+
 export const ALIGNMENTS: Record<ThemeAlign, { label: string }> = {
   [ThemeAlign.LEFT]: { label: "Left" },
   [ThemeAlign.CENTER]: { label: "Centered" },

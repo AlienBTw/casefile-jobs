@@ -41,6 +41,7 @@ describe("Documents settings (E10-3)", () => {
     expect(screen.getByLabelText("Date format")).toHaveDisplayValue("27 September 2026");
     expect(screen.getByLabelText("Cover letter tone")).toHaveDisplayValue("Warm");
     expect(screen.getByRole("switch", { name: "Include references" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "ATS-safe single-column mode" })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByLabelText("Documents to write")).toHaveDisplayValue("Resume and cover letter");
   });
 
@@ -63,6 +64,8 @@ describe("Documents settings (E10-3)", () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ docLanguage: null });
     await user.click(screen.getByRole("switch", { name: "Include references" }));
     expect(updateSettings).toHaveBeenLastCalledWith({ includeRefs: true });
+    await user.click(screen.getByRole("switch", { name: "ATS-safe single-column mode" }));
+    expect(updateSettings).toHaveBeenLastCalledWith({ atsMode: true });
   });
 
   it("chooses which documents New application writes (#367)", async () => {

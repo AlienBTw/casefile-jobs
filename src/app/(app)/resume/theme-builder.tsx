@@ -5,7 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PhotoPosition, ThemeFont } from "@/generated/prisma/enums";
+import { PhotoPosition, ThemeFont, ThemeLayout } from "@/generated/prisma/enums";
 import { cn } from "@/lib/cn";
 import {
   ACCENTS,
@@ -105,7 +105,17 @@ export function ThemeBuilder({ draft, onChange, onSave, onCancel, saving }: Them
           </>
         )}
       </Group>
-      <Choices label="Layout" value={draft.layout} options={options(LAYOUTS)} onChange={set("layout")} />
+      <Choices
+        label="Layout"
+        value={draft.layout}
+        options={options(LAYOUTS)}
+        onChange={set("layout")}
+        hint={
+          draft.layout !== ThemeLayout.SINGLE
+            ? "Sidebar and side-heading layouts can confuse older ATS parsers. You can turn on ATS-safe single-column mode anytime without changing your theme."
+            : undefined
+        }
+      />
       {split && <Choices label="Sidebar" value={draft.sidebarStyle} options={options(SIDEBAR_STYLES)} onChange={set("sidebarStyle")} />}
       <Choices
         label="Header"
