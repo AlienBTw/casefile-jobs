@@ -9,7 +9,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
-## [Unreleased] - 2026-11-23
+## [Unreleased] - 2026-11-24
 
 ### Changed
 - Rebranded the standalone project identity to **Casefile Jobs** (`AlienBTw/casefile-jobs`) across the web app, desktop app, static site, documentation, package manifests, Docker Compose, and GitHub workflows.
@@ -20,6 +20,11 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Migrated legacy `website`, `linkedin`, and `github` `ProfileField` rows (and `schemaVersion <= 16` exports) into ordered `ProfileLink` entries without data loss, while keeping personal link URLs redacted from MCP connector profile output.
 
 ### Added
+- **Resume groups (shared resumes across comparable roles)**:
+  - Added `GroupResume` and `GroupResumeVersion` models plus nullable `Application.groupResumeId` and `Application.frozenGroupResume` fields with reversible PostgreSQL and SQLite migrations (`20261128100000_group_resumes`), keeping existing individual applications unchanged.
+  - Added deterministic cross-company, cross-city offer grouping (`src/lib/posting-groups.ts`) clustered by profile, compatible seniority level, role title similarity, and extracted requirements/skills overlap — strictly suggestions-only without silent assignment and leaving duplicate-listing merging (`src/lib/dedupe.ts`) unchanged.
+  - Added `/groups` and `/groups/[id]` to create/rename/delete groups (detaching unsent members to editable copies with undo), inspect suggested cross-company offers, edit the shared resume with version history, tailor once for the whole group (`tailorGroupResumeJob`, 1 AI call), and opt into a group resume from `/new` without running resume tailoring AI calls.
+  - Froze immutable `frozenGroupResume` snapshots when an application first reaches `SENT`, showing live vs. frozen snapshot banners and per-application cover letters/notes while preserving Leave out / Put back, Fit to one page, `ProfileLink` hyperlinks, headless PDF rendering (`/print/group/[id]`), export/import `v18` (backward-compatible with `v17` and earlier), `update_application` reconciliation (`#165`), and read-only MCP `group_resume_id`, `group_resume_name`, and `group_resume_frozen` fields.
 - **Cross-portal duplicate listing filtering**:
   - Updated `linkKey` (`src/lib/job-search/search.ts`) to strip only allowlisted tracking/referral query parameters (`utm_*`, `ref`, `refId`, `trk`, `trackingId`, `fbclid`, `gclid`, `msclkid`, `mc_cid`, `mc_eid`, `source`, `src`, `campaign`, `lever-source`, `lever-via`, `gh_src`, etc.), lowercasing hosts, dropping `www.`, trailing slashes, and fragments, and sorting remaining params while preserving job-identifying query IDs (`?jk=`, `?gh_jid=`, `?jobId=`, `?job_id=`, `?ashby_jid=`, `?currentJobId=`, `?id=`).
   - Extended deterministic multi-signal `sameJob` matching (`src/lib/dedupe.ts`) with short-snippet shingled overlap and word-Jaccard similarity guarded strictly by normalized company, compatible location/remote status, seniority level, and role title compatibility so distinct roles, levels, or cities at the same company never collapse.
