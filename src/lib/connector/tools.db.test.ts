@@ -581,5 +581,39 @@ describe("the Claude connector's tools (#221)", () => {
     expect(stored.query).toMatchObject({ excludeKeywords: ["senior manager", "C++"] });
     expect(stored.portals).toMatchObject([{ id: "JSEARCH", status: "done", found: 1, filtered: 2 }]);
   });
+
+  it("exposes read-only group resume fields on list_applications and get_application when grouped", async () => {
+    const group = await prisma().groupResume.create({
+      data: {
+        id: "mcp-grp",
+        name: "Product Designer Group",
+        profileId: TEST_PROFILE_ID,
+        units: [{ id: "summary", label: "Summary", text: "Shared group summary text." }],
+      },
+    });
+    const app = await prisma().application.create({
+      data: {
+        id: "mcp-grouped-app",
+        profileId: TEST_PROFILE_ID,
+        groupResumeId: group.id,
+        company: "Northwind",
+        role: "Product Designer",
+        title: "Product Designer · Northwind",
+      },
+    });
+
+    const listRes = await tool("list_applications", { limit: 20 });
+    const listed = (listRes.json as { id: string; group_resume_id?: string; group_resume_name?: string }[]).find((a) => a.id === app.id);
+    expect(listed).toMatchObject({ group_resume_id: group.id, group_resume_name: "Product Designer Group" });
+
+    const getRes = await tool("get_application", { id: app.id });
+    expect(getRes.json).toMatchObject({
+      id: app.id,
+      group_resume_id: group.id,
+      group_resume_name: "Product Designer Group",
+      group_resume_frozen: false,
+    });
+    expect(getRes.json.resume).toContain("Shared group summary text.");
+  });
 });
 

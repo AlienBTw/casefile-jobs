@@ -13,6 +13,8 @@ import type { JobView } from "@/lib/jobs/runner";
 
 import {
   addMatchSkill,
+  assignGroup,
+  leaveGroup,
   markKnownGap,
   addNote,
   deleteNote,
@@ -76,6 +78,10 @@ vi.mock("./actions", () => ({
   startCheckingRequirements: vi.fn(async () => ({ ok: true, data: "check-1" })),
   undoEmailRewrite: vi.fn(async () => ({ ok: true, data: null })),
   stopWritingApplication: vi.fn(async () => ({ ok: true, data: null })),
+  leaveGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: "grp-1", groupName: "Junior AI Engineer" } })),
+  assignGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: null } })),
+  createGroupFromApplication: vi.fn(async () => ({ ok: true, data: { id: "grp-new" } })),
+  setApplicationFitToPage: vi.fn(async () => ({ ok: true, data: null })),
 }));
 vi.mock("@/lib/copy-text", () => ({ copyText: vi.fn(async () => true) }));
 vi.mock("@/lib/jobs/actions", () => ({ retry: vi.fn(async () => ({ ok: true, data: null })) }));
@@ -1508,5 +1514,35 @@ describe("writing a new application's documents (E31-5)", () => {
     render(<ApplicationView {...props} resume={null} letter={null} writingApplication={writing} />);
     report({ id: "write-1", type: "write-application", status: "FAILED", error: "The model took too long to answer." });
     expect(toast).toHaveBeenCalledWith("The model took too long to answer. What's written stays: write the rest from here.");
+  });
+});
+
+describe("group resume indicators on ApplicationView", () => {
+  it("shows live group banner and allows leaving the group with Undo", async () => {
+    const user = userEvent.setup();
+    render(
+      <ApplicationView
+        {...props}
+        resumeSource={{ kind: "group-live", groupResumeId: "grp-1", groupName: "Junior AI Engineer", liveMemberCount: 3 }}
+      />,
+    );
+    expect(screen.getByText(/Shared resume:/)).toBeInTheDocument();
+    expect(screen.getByText(/live across 3 unsent drafts/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+    expect(leaveGroup).toHaveBeenCalledWith({ id: "app-1" });
+    expect(assignGroup).not.toHaveBeenCalled();
+  });
+
+  it("shows frozen snapshot banner and keeps submitted resume read-only", () => {
+    render(
+      <ApplicationView
+        {...props}
+        sent={true}
+        resumeSource={{ kind: "group-frozen", groupResumeId: "grp-1", groupName: "Junior AI Engineer", frozenAt: "2026-11-24T10:00:00.000Z" }}
+      />,
+    );
+    expect(screen.getByText("Tailored resume · Frozen snapshot")).toBeInTheDocument();
+    expect(screen.getByText(/captured 2026-11-24/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Edit/i })).not.toBeInTheDocument();
   });
 });
