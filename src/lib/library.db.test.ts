@@ -3,7 +3,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FILTERS, libraryFromParams, type FoundPosting } from "@/lib/job-search/search";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID } from "@/test/db";
 
-import { countLibrary, fillMatchKeys, keepFound, listLibrary, markAllSeen, markSeen, movePastSearches, splitPosting, startingPoints } from "./library";
+import { buildExport } from "./data-export";
+import { importExport } from "./data-import";
+import { countLibrary, fillMatchKeys, keepFound, listLibrary, markAllSeen, markSeen, movePastSearches, rescanMerges, splitPosting, startingPoints } from "./library";
 import { dismissPosting, savePosting } from "./postings";
 
 const db = vi.hoisted(() => ({ client: undefined as ReturnType<typeof createTestClient> | undefined }));
@@ -245,7 +247,179 @@ describe("the same job on several portals (E22-6)", () => {
     expect(await fillMatchKeys(prisma())).toBe(0);
     expect(await prisma().posting.findFirstOrThrow({ where: { externalId: "old" } })).toMatchObject({ matchCompany: "northwind" });
   });
+
+  it("merges cross-portal snippet duplicates via multi-signal matching without merging distinct roles", async () => {
+    const run = await search();
+    const fullDesc =
+      "We are looking for a Product Designer in Berlin to lead our checkout UX, run user interviews, maintain the design system, and partner closely with frontend engineers.";
+    const snippet = "We are looking for a Product Designer in Berlin to lead our checkout UX, run user interviews, maintain";
+    await keepFound(
+      run.id,
+      "JSEARCH",
+      [job("JSEARCH", "j1", { title: "Product Designer", description: fullDesc, complete: true })],
+      { now },
+    );
+    await keepFound(
+      run.id,
+      "ADZUNA",
+      [
+        job("ADZUNA", "a1", { title: "Product Designer – Checkout", description: snippet, complete: false }),
+        job("ADZUNA", "a2", { title: "Backend Engineer", description: fullDesc, complete: true }),
+      ],
+      { now },
+    );
+    const { postings, total } = await listLibrary(DEFAULT_FILTERS, { now });
+    expect(total).toBe(2);
+    expect(ids(postings).toSorted()).toEqual(["a2", "j1"]);
+    const merged = postings.find((entry) => entry.externalId === "j1")!;
+    expect(merged.state.foundOn.map((entry) => entry.portal)).toEqual(["JSEARCH", "ADZUNA"]);
+  });
+
+  it("backfills existing duplicates with rescanMerges idempotently and respects manual ungroups across export/import", async () => {
+    const s1 = await search({ keywords: "frontend" });
+    const s2 = await search({ keywords: "frontend" });
+    const p1 = await prisma().posting.create({
+      data: {
+        source: "JSEARCH",
+        externalId: "j1",
+        title: "Senior Frontend Engineer",
+        company: "Northwind GmbH",
+        matchCompany: "northwind",
+        place: "Berlin",
+        url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=10&utm_source=jsearch",
+        description: "Build React and TypeScript interfaces for our Berlin platform team with accessibility and automated tests.",
+        complete: false,
+      },
+    });
+    const p2 = await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "a1",
+        title: "Senior Frontend Engineer (React)",
+        company: "Northwind",
+        matchCompany: "northwind",
+        place: "10115 Berlin",
+        url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=10&gh_src=adzuna",
+        description: "Full description: Build React and TypeScript interfaces for our Berlin platform team with accessibility and automated tests across devices.",
+        complete: true,
+        salary: "EUR 80,000",
+      },
+    });
+    // Distinct role at the same company must NOT merge during rescanMerges.
+    const p3 = await prisma().posting.create({
+      data: {
+        source: "FREEHIRE",
+        externalId: "f1",
+        title: "Senior Backend Engineer",
+        company: "Northwind GmbH",
+        matchCompany: "northwind",
+        place: "Berlin",
+        url: "https://boards.greenhouse.io/northwind/jobs?gh_jid=20",
+        description: p2.description,
+        complete: true,
+      },
+    });
+    await prisma().postingFind.createMany({
+      data: [
+        { postingId: p1.id, searchId: s1.id, portal: "JSEARCH" },
+        { postingId: p2.id, searchId: s2.id, portal: "ADZUNA" },
+      ],
+    });
+
+    expect(await rescanMerges(prisma())).toBe(1);
+    expect(await rescanMerges(prisma())).toBe(0);
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p2.id } })).toMatchObject({ mergedIntoId: p1.id });
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p3.id } })).toMatchObject({ mergedIntoId: null });
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p1.id } })).toMatchObject({ complete: true, salary: "EUR 80,000" });
+
+    // Manual ungroup persists across rescanMerges, keepFound, and export/import.
+    expect(await splitPosting(p1.id)).toBe(1);
+    expect(await rescanMerges(prisma())).toBe(0);
+    await keepFound(s2.id, "ADZUNA", [foundPostingFrom(p2)], { now });
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p2.id } })).toMatchObject({ mergedIntoId: null });
+
+    const exported = await buildExport(prisma());
+    await importExport(prisma(), exported);
+    expect(await rescanMerges(prisma())).toBe(0);
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p2.id } })).toMatchObject({ mergedIntoId: null });
+  });
+
+  it("never merges two postings that each already have an application during rescanMerges", async () => {
+    const app1 = await prisma().application.create({ data: { title: "App 1" } });
+    const app2 = await prisma().application.create({ data: { title: "App 2" } });
+    await prisma().posting.create({
+      data: { source: "JSEARCH", externalId: "j1", title: "Designer", company: "Northwind", matchCompany: "northwind", place: "Berlin", applicationId: app1.id },
+    });
+    await prisma().posting.create({
+      data: { source: "ADZUNA", externalId: "a1", title: "Designer", company: "Northwind", matchCompany: "northwind", place: "Berlin", applicationId: app2.id },
+    });
+    expect(await rescanMerges(prisma())).toBe(0);
+  });
+
+  it("toggles Show duplicates with accurate counts, pagination, canonical state, and exclude-keyword interaction", async () => {
+    const run = await search();
+    await keepFound(run.id, "JSEARCH", [job("JSEARCH", "j1", { title: "Product Designer" }), job("JSEARCH", "j2", { title: "Java Developer" })], { now });
+    await keepFound(run.id, "ADZUNA", [job("ADZUNA", "a1", { title: "Product Designer" })], { now });
+    expect(await countLibrary(prisma(), { showDuplicates: false })).toEqual({ open: 2, new: 2, saved: 0, applied: 0, dismissed: 0, archived: 0 });
+    expect(await countLibrary(prisma(), { showDuplicates: true })).toEqual({ open: 3, new: 3, saved: 0, applied: 0, dismissed: 0, archived: 0 });
+
+    await savePosting(job("JSEARCH", "j1", { title: "Product Designer" }));
+
+    expect(await countLibrary(prisma(), { showDuplicates: false })).toEqual({ open: 2, new: 1, saved: 1, applied: 0, dismissed: 0, archived: 0 });
+    expect(await countLibrary(prisma(), { showDuplicates: true })).toEqual({ open: 3, new: 1, saved: 2, applied: 0, dismissed: 0, archived: 0 });
+
+    const hidden = await listLibrary(DEFAULT_FILTERS, { now });
+    expect(hidden.total).toBe(2);
+    expect(ids(hidden.postings).toSorted()).toEqual(["j1", "j2"]);
+
+    const shown = await listLibrary({ ...DEFAULT_FILTERS, showDuplicates: true }, { now });
+    expect(shown.total).toBe(3);
+    expect(ids(shown.postings).toSorted()).toEqual(["a1", "j1", "j2"]);
+    const dup = shown.postings.find((entry) => entry.externalId === "a1")!;
+    expect(dup.state.saved).toBe(true);
+    expect(dup.state.duplicateOf).toMatchObject({ portal: "JSEARCH", title: "Product Designer" });
+
+    // Splitting directly from the duplicate row separates only that row.
+    expect(await splitPosting(dup.state.postingId!)).toBe(1);
+    expect(await rescanMerges(prisma())).toBe(0);
+
+    // Exclude keywords still filter out matching rows regardless of showDuplicates.
+    await keepFound(run.id, "FREEHIRE", [job("FREEHIRE", "f1", { title: "Product Designer" })], { now });
+    const excluded = await listLibrary({ ...DEFAULT_FILTERS, showDuplicates: true, exclude: ["java"] }, { now });
+    expect(excluded.total).toBe(3);
+    expect(ids(excluded.postings)).not.toContain("j2");
+  });
 });
+
+function foundPostingFrom(row: {
+  source: string;
+  externalId: string;
+  title: string;
+  company: string;
+  place: string;
+  remote: boolean | null;
+  salary: string;
+  postedAt: Date | null;
+  url: string;
+  via: string;
+  description: string;
+  complete: boolean;
+}): FoundPosting {
+  return {
+    source: row.source,
+    externalId: row.externalId,
+    title: row.title,
+    company: row.company,
+    place: row.place,
+    remote: row.remote,
+    salary: row.salary,
+    postedAt: row.postedAt?.toISOString() ?? null,
+    url: row.url,
+    via: row.via,
+    description: row.description,
+    complete: row.complete,
+  };
+}
 
 describe("starting points for New application (E31-2)", () => {
   it("offers saved postings and the agent's finds of the last week, newest first, with their coverage", async () => {

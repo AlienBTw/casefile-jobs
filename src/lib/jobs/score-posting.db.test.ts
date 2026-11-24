@@ -112,6 +112,50 @@ describe("Score in Positions (#208)", () => {
   it("keys a posting's scoring, so a second click follows the first", () => {
     expect(scoreJobKey(posting)).toBe("posting-score:ADZUNA:az-1");
   });
+
+  it("resolves merged duplicates to their canonical posting and skips duplicate AI calls", async () => {
+    const canonical = await prisma().posting.create({
+      data: {
+        source: "JSEARCH",
+        externalId: "js-1",
+        title: "Product Designer",
+        company: "Harbour Freight",
+        place: "Rotterdam",
+        remote: false,
+        description: "The whole canonical posting.",
+        complete: true,
+      },
+    });
+    await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "az-1",
+        title: "Product Designer",
+        company: "Harbour Freight",
+        place: "Rotterdam",
+        remote: false,
+        description: "The start…",
+        complete: false,
+        mergedIntoId: canonical.id,
+      },
+    });
+
+    // First score via the duplicate: scores canonical and stores under canonical key.
+    const first = await scorePostingJob.run({ posting }, context());
+    expect(fake.sent).toHaveLength(1);
+    expect(first.score).toMatchObject({ score: 71 });
+    expect(await prisma().postingScore.count()).toBe(1);
+    expect(
+      await prisma().postingScore.findUniqueOrThrow({
+        where: { source_externalId_profileId: { source: "JSEARCH", externalId: "js-1", profileId: TEST_PROFILE_ID } },
+      }),
+    ).toMatchObject({ score: 71 });
+
+    // Second score via the duplicate: reuses canonical score with 0 AI calls.
+    const second = await scorePostingJob.run({ posting }, context());
+    expect(fake.sent).toHaveLength(1);
+    expect(second.score).toMatchObject({ score: 71 });
+  });
 });
 
 describe("scorePastedPostingJob (public issue 66)", () => {

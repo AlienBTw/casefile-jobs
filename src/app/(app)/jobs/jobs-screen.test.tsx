@@ -602,7 +602,9 @@ describe("the same job on several portals (E22-6)", () => {
 
   it("shows a posting once, saying which other portals found it, each with its link", () => {
     renderScreen({ library: { postings: [twice], total: 1, more: false } });
-    expect(screen.getByRole("button", { name: /^Designer a/ })).toHaveTextContent(/Adzuna and FreeHire/);
+    const row = screen.getByRole("button", { name: /^Designer a/ });
+    expect(row).toHaveTextContent(/Adzuna and FreeHire/);
+    expect(row).toHaveTextContent("3 sites");
     const line = screen.getByText(/Found on/);
     expect(line).toHaveTextContent(/^Found on JSearch.*, Adzuna.* and FreeHire.*, as the same job\. Not the same job$/);
     expect(within(line).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(foundOn.map((entry) => entry.url));
@@ -624,6 +626,34 @@ describe("the same job on several portals (E22-6)", () => {
   it("has no Not the same job for a posting found on one portal", () => {
     renderScreen({ library: { postings: [posting("b")], total: 1, more: false } });
     expect(screen.queryByRole("button", { name: "Not the same job" })).not.toBeInTheDocument();
+  });
+
+  it("toggles Show duplicates via URL params and renders duplicate badges/banners", async () => {
+    const user = userEvent.setup();
+    renderScreen({ filters: { ...DEFAULT_FILTERS, portal: "JSEARCH" } });
+    const toggle = screen.getByRole("button", { name: "Show duplicates" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await user.click(toggle);
+    expect(router.push).toHaveBeenLastCalledWith("/jobs?portal=JSEARCH&duplicates=1", { scroll: false });
+
+    const duplicate = posting("dup", {
+      source: "ADZUNA",
+      state: { ...state, postingId: "p-dup", duplicateOf: { postingId: "p-a", portal: "JSEARCH", title: "Designer a" } },
+    });
+    vi.mocked(splitSameJob).mockResolvedValue({ ok: true, data: { count: 1 } });
+    const active = renderScreen({
+      filters: { ...DEFAULT_FILTERS, showDuplicates: true },
+      library: { postings: [duplicate], total: 1, more: false },
+    });
+    const activeToggle = active.getAllByRole("button", { name: "Show duplicates" }).at(-1)!;
+    expect(activeToggle).toHaveAttribute("aria-pressed", "true");
+    await user.click(activeToggle);
+    expect(router.push).toHaveBeenLastCalledWith("/jobs", { scroll: false });
+
+    expect(active.getByRole("button", { name: /^Designer dup/ })).toHaveTextContent("Duplicate");
+    expect(active.getByText(/Duplicate of “Designer a” on JSearch\./)).toBeInTheDocument();
+    await user.click(active.getByRole("button", { name: "Not the same job" }));
+    expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-dup" });
   });
 });
 
