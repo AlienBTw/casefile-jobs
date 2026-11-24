@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState, useTransition, type FormEvent } fro
 import { Search, SlidersHorizontal } from "lucide-react";
 
 import { ArbeitsagenturNote } from "@/components/arbeitsagentur-note";
-import { FilterChip, FilterChips, listingScreen, type ListingTab, ListingTabs, SourceBar } from "@/components/listing";
+import { FilterChip, FilterChips, FilterToggle, listingScreen, type ListingTab, ListingTabs, SourceBar } from "@/components/listing";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -380,6 +380,7 @@ function LibraryBar({
                 ▾
               </span>
             </button>
+            <FilterToggle label="Show duplicates" pressed={filters.showDuplicates} onChange={(showDuplicates) => go({ showDuplicates })} />
           </FilterChips>
           <FilterChip label="Sort" value={filters.sort} options={[{ value: "fit", label: "Best fit" }, { value: "new", label: "Newest" }]} onChange={(value) => go({ sort: value })} />
         </div>

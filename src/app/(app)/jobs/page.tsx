@@ -31,7 +31,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
   const [config, timeZone, counts, scoreInClaude, settings, profiles] = await Promise.all([
     loadJobSearchConfig(),
     userTimeZone(),
-    countLibrary(),
+    countLibrary(prisma, { showDuplicates: filters.showDuplicates }),
     isAiUsable().then(handsOffToClaude),
     loadSettings(),
     listProfiles(),

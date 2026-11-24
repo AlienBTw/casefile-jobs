@@ -161,6 +161,31 @@ export function FilterChip<T extends string>({
   );
 }
 
+/** A round toggle chip for boolean library filters (e.g. "Show duplicates"). */
+export function FilterToggle({
+  label,
+  pressed,
+  onChange,
+}: {
+  label: string;
+  pressed: boolean;
+  onChange: (pressed: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={() => onChange(!pressed)}
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[13px]",
+        pressed ? "border-line-strong bg-selected font-medium text-ink" : "border-line-control text-muted hover:text-ink",
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
 /**
  * A row of the list: what leads it (the coverage ring), the title, a tag,
  * the facts and a meta line. The selected row has `bg-selected` and a 3 px

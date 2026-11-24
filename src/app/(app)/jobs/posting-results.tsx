@@ -492,6 +492,8 @@ function StateBadges({ state, now }: { state: PostingState; now: Date }) {
     state.applicationId && "Applied",
     state.saved && "Saved",
     state.dismissed && "Dismissed",
+    state.foundOn.length > 1 && `${state.foundOn.length} sites`,
+    state.duplicateOf && "Duplicate",
   ].filter(Boolean) as string[];
   if (badges.length === 0) return null;
   return (
@@ -662,7 +664,7 @@ function PostingDetail({
         </p>
       )}
       {state.foundOn.length > 1 && (
-        <p className="text-meta text-muted">
+        <p className="rounded-card bg-track px-4 py-3 text-meta text-muted">
           Found on{" "}
           {state.foundOn.map((entry, index) => (
             <span key={entry.portal}>
@@ -678,6 +680,14 @@ function PostingDetail({
             </span>
           ))}
           , as the same job.{" "}
+          <button type="button" onClick={onSplit} className="underline underline-offset-2 hover:text-ink">
+            Not the same job
+          </button>
+        </p>
+      )}
+      {state.duplicateOf && (
+        <p role="note" className="rounded-card bg-track px-4 py-3 text-meta text-muted">
+          Duplicate of “{state.duplicateOf.title || "Untitled posting"}” on {sourceInfo(state.duplicateOf.portal).name}.{" "}
           <button type="button" onClick={onSplit} className="underline underline-offset-2 hover:text-ink">
             Not the same job
           </button>
