@@ -31,6 +31,7 @@ describe("NavLinks", () => {
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
       "Dashboard",
       "Applications",
+      "Resume groups",
       "Inbox",
       "Positions",
       "Startups",
@@ -46,6 +47,8 @@ describe("NavLinks", () => {
 
   it("marks exactly one current section", () => {
     expect(currentItem("/")).toEqual(["Dashboard"]);
+    expect(currentItem("/groups")).toEqual(["Resume groups"]);
+    expect(currentItem("/groups/g1")).toEqual(["Resume groups"]);
     expect(currentItem("/profile")).toEqual(["Profile"]);
     expect(currentItem("/resume")).toEqual(["Base resume"]);
     expect(currentItem("/jobs")).toEqual(["Positions"]);
