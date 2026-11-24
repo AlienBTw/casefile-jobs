@@ -1,4 +1,4 @@
-import { Bot, BriefcaseBusiness, FileText, Gauge, House, Inbox, Rocket, Search, Settings, UserRound, type LucideIcon } from "lucide-react";
+import { Bot, BriefcaseBusiness, FileText, Gauge, House, Inbox, Layers, Rocket, Search, Settings, UserRound, type LucideIcon } from "lucide-react";
 
 // The app's sections, shared by the sidebar and the page bar so they always agree.
 
@@ -30,6 +30,7 @@ export const NAV: { label?: string; items: NavItem[]; profiles?: true }[] = [
         // A new application becomes one, so the flow belongs to Applications.
         isActive: (pathname) => within(pathname, "/applications") || within(pathname, "/new"),
       },
+      { href: "/groups", label: "Resume groups", icon: Layers },
       { href: "/inbox", label: "Inbox", icon: Inbox },
     ],
   },

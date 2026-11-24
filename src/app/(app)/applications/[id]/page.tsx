@@ -25,6 +25,7 @@ import { fromLine } from "@/lib/google/mime";
 import { pullInterviewEvents } from "@/lib/google/availability";
 import { applicationChoices, loadConversation } from "@/lib/google/inbox-data";
 import { readFrozenCopy } from "@/lib/frozen-copy";
+import { listGroupResumes } from "@/lib/group-resumes";
 import { profileUpdate } from "@/lib/profile-update";
 import { refineSuggestions } from "@/lib/refine-suggestions";
 import { resumeContent, sectionsWithContent } from "@/lib/resume-content";
@@ -56,7 +57,7 @@ export async function generateMetadata({ params }: PageProps<"/applications/[id]
 export default async function ApplicationPage({ params, searchParams }: PageProps<"/applications/[id]">) {
   const [{ id }, { tab, start }] = await Promise.all([params, searchParams]);
   await pullCalendar(id);
-  const [{ application, profile, liveProfile, sent, settings, baseThemeId, extracted, resume, letter, email, includeReferences, sections, ownSections, letterDate }, aiReady, unitJobs, refineJobs, emailJobs, timeZone, google, emails, themes, resumeJobs, letterJobs, checkJobs, prepareJobs, messageJobs, profiles, writingJobs] =
+  const [{ application, profile, liveProfile, sent, settings, baseThemeId, extracted, resume, resumeSource, letter, email, includeReferences, sections, ownSections, letterDate }, aiReady, unitJobs, refineJobs, emailJobs, timeZone, google, emails, themes, resumeJobs, letterJobs, checkJobs, prepareJobs, messageJobs, profiles, writingJobs] =
     await Promise.all([
       loadDocuments(id),
       isAiConfigured(),
@@ -82,7 +83,10 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
   const writing = last && writingInput?.success ? { id: last.id, write: writingInput.data.write } : null;
   const notifies = writing ? await anyChannelFor("documents.written") : false;
   // Every change across the documents, and the answers (E30-11).
-  const history = await loadHistory(id, application.messages);
+  const [history, groupResumes] = await Promise.all([
+    loadHistory(id, application.messages),
+    listGroupResumes(application.profileId),
+  ]);
   // Where a mail linked here by mistake can go instead (public #134).
   const moveTo = emails.some((mail) => mail.direction === "INCOMING") ? await applicationChoices(id) : [];
 
@@ -186,6 +190,8 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
       activity={activityTimeline({ notes: application.notes, events: application.events, createdAt: application.createdAt })}
       meta={metaLine(application, profiles.length > 1 ? (profiles.find((entry) => entry.id === application.profileId) ?? profiles[0]).name : "", { timeZone })}
       resume={resume}
+      resumeSource={resumeSource}
+      groupResumes={groupResumes}
       letter={letter}
       themes={themes}
       baseThemeId={baseThemeId}
@@ -193,7 +199,12 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
       writingEmail={emailJobs.at(-1)?.id ?? null}
       writingDocuments={{ resume: resumeJobs.at(-1)?.id ?? null, letter: letterJobs.at(-1)?.id ?? null }}
       writingApplication={writing && { jobId: writing.id, write: writing.write, notifies }}
-      versions={Object.fromEntries(application.documents.map((document) => [document.kind, document._count.versions]))}
+      versions={{
+        ...Object.fromEntries(application.documents.map((document) => [document.kind, document._count.versions])),
+        ...(resumeSource.kind === "group-live" && application.groupResume
+          ? { RESUME: application.groupResume._count.versions }
+          : {}),
+      }}
       checkingRequirements={checkJobs.at(-1)?.id ?? null}
       attachments={{ resume: resume ? fileName("RESUME") : null, letter: letter ? fileName("COVER_LETTER") : null }}
       gmail={

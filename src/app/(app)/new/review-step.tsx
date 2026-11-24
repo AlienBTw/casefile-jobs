@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tone } from "@/generated/prisma/enums";
 import { coverageBand, matchScore, type Match, type MatchResult, type Requirement } from "@/lib/application-data";
@@ -17,6 +18,8 @@ import { applicationFlag } from "@/lib/application-flag";
 import { cn } from "@/lib/cn";
 import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
 import type { PostingFit } from "@/lib/fit";
+import type { GroupResumeSummary } from "@/lib/group-resumes";
+import { compatibleSeniority, extractSeniority, titleSimilarity } from "@/lib/posting-groups";
 import { postingHighlights } from "@/lib/posting-highlights";
 import { DOCUMENTS_TO_WRITE, type DocumentsToWrite } from "@/lib/settings";
 import { TONES } from "@/lib/tones";
@@ -84,6 +87,9 @@ export function ReviewStep({
   languages,
   note,
   onNote,
+  groupResumes = [],
+  groupResumeId = null,
+  onGroupResumeId,
   starting,
   onStart,
   saving,
@@ -118,6 +124,9 @@ export function ReviewStep({
   languages: { fallback: string };
   note: string;
   onNote: (note: string) => void;
+  groupResumes?: readonly GroupResumeSummary[];
+  groupResumeId?: string | null;
+  onGroupResumeId?: (id: string | null) => void;
   starting: boolean;
   onStart: () => void;
   saving: boolean;
@@ -135,10 +144,15 @@ export function ReviewStep({
     // The first field, once it's there.
     requestAnimationFrame(() => readOut.current?.closest("section")?.querySelector<HTMLInputElement>("input")?.focus());
   };
+  const buttonLabel = groupResumeId
+    ? write === "resume"
+      ? "Create with group resume"
+      : "Create with group resume & write letter"
+    : WRITE_BUTTON[write];
   const startButton = (className?: string) => (
     <Button className={className} aria-disabled={!ready || starting || undefined} onClick={() => ready && !starting && onStart()}>
       <Sparkles size={15} aria-hidden="true" />
-      {starting ? "Starting…" : WRITE_BUTTON[write]}
+      {starting ? "Starting…" : buttonLabel}
     </Button>
   );
 
@@ -273,7 +287,21 @@ export function ReviewStep({
 
                   {showPosting && <PostingCard posting={posting} postingUrl={postingUrl} match={match} onHide={() => setShowPosting(false)} />}
 
-                  <HowToWrite write={write} onWrite={onWrite} tone={tone} onTone={onTone} language={language} onLanguage={onLanguage} fallback={languages.fallback} note={note} onNote={onNote} />
+                  <HowToWrite
+                    roleTitle={details.role || details.title}
+                    write={write}
+                    onWrite={onWrite}
+                    tone={tone}
+                    onTone={onTone}
+                    language={language}
+                    onLanguage={onLanguage}
+                    fallback={languages.fallback}
+                    note={note}
+                    onNote={onNote}
+                    groupResumes={groupResumes}
+                    groupResumeId={groupResumeId}
+                    onGroupResumeId={onGroupResumeId}
+                  />
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
                     {startButton("min-h-10 px-4 text-field")}
@@ -411,6 +439,7 @@ function PostingCard({ posting, postingUrl, match, onHide }: { posting: string; 
 
 /** "How to write it" (E31-3, design 6a2): what to write, the letter's tone, its language, and a note kept as a fact. */
 function HowToWrite({
+  roleTitle,
   write,
   onWrite,
   tone,
@@ -420,7 +449,11 @@ function HowToWrite({
   fallback,
   note,
   onNote,
+  groupResumes,
+  groupResumeId,
+  onGroupResumeId,
 }: {
+  roleTitle: string;
   write: DocumentsToWrite;
   onWrite: (write: DocumentsToWrite) => void;
   tone: Tone;
@@ -430,18 +463,93 @@ function HowToWrite({
   fallback: string;
   note: string;
   onNote: (note: string) => void;
+  groupResumes: readonly GroupResumeSummary[];
+  groupResumeId: string | null;
+  onGroupResumeId?: (id: string | null) => void;
 }) {
   const heading = useId();
+  const resumeSourceId = useId();
+  const groupSelectId = useId();
   const writeId = useId();
   const toneId = useId();
   const toneHint = useId();
   const languageId = useId();
   const row = "grid grid-cols-1 items-center gap-x-6 gap-y-2 sm:grid-cols-[150px_1fr]";
+
+  const [wantGroupMode, setWantGroupMode] = useState(groupResumeId !== null);
+  const usingGroup = wantGroupMode || groupResumeId !== null;
+  const rankedGroups = useMemo(() => {
+    const roleLevel = extractSeniority(roleTitle);
+    return groupResumes
+      .map((group) => {
+        const compat = compatibleSeniority(roleLevel, extractSeniority(group.name));
+        const sim = compat && roleTitle.trim() ? titleSimilarity(roleTitle, group.name) : 0;
+        const suggested = sim >= 0.5;
+        return { group, sim, suggested };
+      })
+      .sort((a, b) => Number(b.suggested) - Number(a.suggested) || b.sim - a.sim || b.group.liveCount - a.group.liveCount);
+  }, [groupResumes, roleTitle]);
+
   return (
     <section aria-labelledby={heading} className={cn(card, "flex flex-col gap-5 px-6 py-5")}>
       <h2 id={heading} className="text-[15px] font-medium">
         How to write it
       </h2>
+      {onGroupResumeId && (
+        <div className="grid grid-cols-1 items-start gap-x-6 gap-y-2 sm:grid-cols-[150px_1fr]">
+          <span id={resumeSourceId} className="pt-1.5 text-[13.5px] text-muted">
+            Resume
+          </span>
+          <div className="flex flex-col gap-2.5">
+            <SegmentedControl
+              aria-labelledby={resumeSourceId}
+              options={[
+                { value: "individual", label: "Tailor individually" },
+                { value: "group", label: "Use a group resume" },
+              ]}
+              value={usingGroup ? "group" : "individual"}
+              onValueChange={(value) => {
+                if (value === "individual") {
+                  setWantGroupMode(false);
+                  onGroupResumeId(null);
+                } else {
+                  setWantGroupMode(true);
+                  if (!groupResumeId && rankedGroups[0]) onGroupResumeId(rankedGroups[0].group.id);
+                }
+              }}
+            />
+            {usingGroup &&
+              (rankedGroups.length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <Select
+                    id={groupSelectId}
+                    label={<span className="sr-only">Choose group resume</span>}
+                    value={groupResumeId ?? rankedGroups[0].group.id}
+                    onChange={(e) => onGroupResumeId(e.target.value || null)}
+                  >
+                    {rankedGroups.map(({ group, suggested }) => (
+                      <option key={group.id} value={group.id}>
+                        {group.name}
+                        {suggested ? " · Suggested match" : ""} ({group.liveCount} live)
+                      </option>
+                    ))}
+                  </Select>
+                  <p className="text-meta text-muted">
+                    Reuses this shared resume with no extra AI call. This application still keeps its own cover letter and notes.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-meta text-muted">
+                  No resume groups for this profile yet.{" "}
+                  <Link href="/groups" className="text-ink underline underline-offset-2">
+                    Create one in Resume groups
+                  </Link>{" "}
+                  or tailor individually.
+                </p>
+              ))}
+          </div>
+        </div>
+      )}
       <div className={row}>
         <span id={writeId} className="text-[13.5px] text-muted">
           Write

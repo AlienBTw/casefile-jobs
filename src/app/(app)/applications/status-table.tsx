@@ -121,6 +121,11 @@ export function StatusTable({ status, rows, onMove }: { status: ColumnStatus; ro
                   </Link>
                   <span className="block truncate text-meta text-muted">
                     {[row.company, row.location, row.mode].filter(Boolean).join(" · ")}
+                    {row.groupResume && (
+                      <span className="ml-2 rounded-[6px] bg-track px-1.5 text-xs">
+                        {row.groupResume.frozen ? "Frozen" : "Group"} · {row.groupResume.name}
+                      </span>
+                    )}
                     {row.archived && <span className="ml-2 rounded-[6px] bg-track px-1.5 text-xs">Archived</span>}
                   </span>
                 </td>
