@@ -166,6 +166,8 @@ const settingsSchema = z.object({
   customLanguages: stringList.catch([]),
   fileNamePattern: z.string().catch("{name} – {company} – {doc}"),
   includeRefs: flag(false),
+  /** Opt-in ATS-safe single-column mode for resumes and exported PDFs; preserves theme margins and Fit to one page. */
+  atsMode: flag(false),
   /** What New application writes unless chosen there (#367). */
   documentsToWrite: z.enum(DOCUMENTS_TO_WRITE).catch("both"),
   nightlyBackup: flag(true),

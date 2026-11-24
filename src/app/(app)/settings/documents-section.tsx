@@ -29,6 +29,7 @@ export type DocumentSettings = {
   customLanguages: string[];
   fileNamePattern: string;
   includeRefs: boolean;
+  atsMode?: boolean;
   documentsToWrite: DocumentsToWrite;
 };
 
@@ -209,13 +210,20 @@ export function DocumentsSection({
         </div>
       </Card>
 
-      <Card padding="none" className="flex flex-col px-7 pt-1.5 pb-2.5">
+      <Card padding="none" className="flex flex-col divide-y divide-line px-7 pt-1.5 pb-2.5">
         <Toggle
           className="py-4"
           label="Include references"
           description="Add your references to resumes when a posting asks for them. Otherwise they're left out."
           checked={settings.includeRefs}
           onCheckedChange={(includeRefs) => change({ includeRefs })}
+        />
+        <Toggle
+          className="py-4"
+          label="ATS-safe single-column mode"
+          description="Force a single-column layout on resumes and exported PDFs so automated parsers read sections linearly. Keeps theme fonts, margins, and Fit to one page."
+          checked={settings.atsMode ?? false}
+          onCheckedChange={(atsMode) => change({ atsMode })}
         />
       </Card>
     </>

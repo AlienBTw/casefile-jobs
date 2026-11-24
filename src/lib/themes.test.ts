@@ -5,6 +5,7 @@ import {
   BUILT_IN_THEMES,
   contrastRatio,
   DENSITIES,
+  effectiveResumeLayout,
   FIT_LEVELS,
   hasSidebar,
   printCss,
@@ -120,5 +121,28 @@ describe("squeeze (public issue 69)", () => {
     expect(resolveTheme(editorial, undefined, 2).density.gap).toBeLessThan(resolveTheme(editorial).density.gap);
     expect(printCss(editorial, "A4", 1)).toContain(`margin: ${unitsToMm(35, "A4")}mm`);
     expect(printCss(editorial, "A4")).toContain(`margin: ${unitsToMm(50, "A4")}mm`);
+  });
+});
+
+describe("effectiveResumeLayout & ATS margin preservation", () => {
+  it("forces SINGLE in ATS-safe mode while leaving theme layouts intact when off", () => {
+    expect(effectiveResumeLayout("SPLIT", { atsMode: false, followThemeLayout: true })).toBe("SPLIT");
+    expect(effectiveResumeLayout("SPLIT", { atsMode: false, followThemeLayout: false })).toBe("SINGLE");
+    expect(effectiveResumeLayout("SIDE_HEADINGS", { atsMode: false, followThemeLayout: false })).toBe("SIDE_HEADINGS");
+
+    expect(effectiveResumeLayout("SINGLE", { atsMode: true, followThemeLayout: true })).toBe("SINGLE");
+    expect(effectiveResumeLayout("SIDE_HEADINGS", { atsMode: true, followThemeLayout: true })).toBe("SINGLE");
+    expect(effectiveResumeLayout("SPLIT", { atsMode: true, followThemeLayout: true })).toBe("SINGLE");
+    expect(effectiveResumeLayout("SPLIT_END", { atsMode: true, followThemeLayout: true })).toBe("SINGLE");
+  });
+
+  it("preserves each theme's existing @page margins and squeeze behavior (never forces 1in or 18mm)", () => {
+    const editorialCss = printCss(theme("editorial"), "A4");
+    const technicalCss = printCss(theme("technical"), "LETTER");
+    expect(editorialCss).not.toContain("1in");
+    expect(editorialCss).not.toContain("18mm");
+    expect(technicalCss).not.toContain("1in");
+    expect(technicalCss).not.toContain("18mm");
+    expect(printCss(theme("modern"), "A4", 3)).toContain(`margin: ${unitsToMm(30, "A4")}mm`);
   });
 });

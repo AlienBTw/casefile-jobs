@@ -52,6 +52,7 @@ export default async function PrintGroupResumePage({ params, searchParams }: Pag
         profile={profile}
         paper={settings.paper}
         followThemeLayout={group.followThemeLayout}
+        atsMode={settings.atsMode}
         showPhoto={group.showPhoto}
         language={group.language}
         includeReferences={sections.withReferences === true}

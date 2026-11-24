@@ -45,6 +45,7 @@ export default async function PrintTailoredDocumentPage({ params, searchParams }
           profile={profile}
           paper={settings.paper}
           followThemeLayout={application.followThemeLayout}
+          atsMode={settings.atsMode}
           showPhoto={application.showPhoto}
           language={application.language}
           includeReferences={includeReferences}
