@@ -169,6 +169,8 @@ export type PostingState = {
   scores: ProfileFit[];
   /** The portals it was found on, with the link each gave (E22-6): its own first, then those of postings found to be the same job. */
   foundOn: { portal: string; url: string }[];
+  /** When showing merged duplicates, the canonical posting this row duplicates. */
+  duplicateOf?: { postingId: string; portal: string; title: string };
   /** In the Archive (E22-7). */
   archived: boolean;
   /** When a search found it again while in the Archive: "Still listed". */
@@ -258,18 +260,24 @@ export function safeLink(value: string | null | undefined): string {
   }
 }
 
-// Query parameters that only say where a click came from.
-const TRACKING = /^(utm_.*|trackingid|refid|ref|src|source|from|gh_src|lever-source|trk|trkinfo|sid|campaign|cmp|mc_cid|mc_eid|fbclid|gclid|msclkid|originalsubdomain)$/i;
+// Query parameters that only say where a click came from or wrap a referral.
+const TRACKING =
+  /^(utm_.*|trackingid|refid|ref|referrer|referer|referral|ref_src|ref_url|src|source|from|gh_src|lever-source|lever-via|lever-origin|ashby_src|trk|trkinfo|sid|campaign|campaign_id|cmp|mc_cid|mc_eid|fbclid|gclid|msclkid|yclid|ttclid|li_fat_id|originalsubdomain)$/i;
 
 /**
  * A link reduced to what identifies the page, so a posting found in Find
- * jobs matches an application made from the same link: host without "www.",
- * path, and the query without tracking parameters. "" when it isn't a link.
+ * jobs matches an application made from the same link: http(s) only, host
+ * without "www.", path without trailing slashes, fragment dropped, and the
+ * query sorted without tracking parameters (preserving job-ID params like
+ * ?jk=, ?gh_jid=, ?jobId=). "" when it isn't a link.
  */
 export function linkKey(link: string): string {
   try {
     const url = new URL(link.trim());
-    const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name)).sort(([a], [b]) => a.localeCompare(b));
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    const params = [...url.searchParams]
+      .filter(([name]) => !TRACKING.test(name))
+      .sort(([aName, aVal], [bName, bVal]) => aName.localeCompare(bName) || aVal.localeCompare(bVal));
     const query = new URLSearchParams(params).toString();
     return `${url.hostname.toLowerCase().replace(/^www\./, "")}${url.pathname.replace(/\/+$/, "")}${query ? `?${query}` : ""}`;
   } catch {
@@ -373,6 +381,8 @@ export type LibraryFilters = {
   sort: LibrarySort;
   /** Words or phrases to exclude from the Positions list. */
   exclude: string[];
+  /** Include postings merged as cross-portal duplicates in the list. */
+  showDuplicates: boolean;
 };
 
 export const LIBRARY_SORTS = ["fit", "new"] as const;
@@ -385,7 +395,7 @@ export const FOUND_BY_AGENT = "agent";
 export const foundSearchIds = (found: string | null): string[] | null =>
   found && found !== FOUND_BY_AGENT ? found.split(",").map((id) => id.trim()).filter(Boolean) : null;
 
-export const DEFAULT_FILTERS: LibraryFilters = { tab: "positions", show: "open", found: null, portal: null, age: "any", covers: "any", fits: null, sort: "fit", exclude: [] };
+export const DEFAULT_FILTERS: LibraryFilters = { tab: "positions", show: "open", found: null, portal: null, age: "any", covers: "any", fits: null, sort: "fit", exclude: [], showDuplicates: false };
 
 /**
  * The library's filters in the URL. Links from before E22-5 still work:
@@ -408,6 +418,7 @@ export function libraryFromParams(params: Record<string, string | string[] | und
     fits: one(params.fits).trim().slice(0, 100) || null,
     sort: one(params.sort) === "new" ? "new" : "fit",
     exclude: parseExcludeParam(params.exclude),
+    showDuplicates: one(params.duplicates) === "1",
   };
 }
 
@@ -423,6 +434,7 @@ export function libraryHref(filters: Partial<LibraryFilters>): string {
   if (filters.fits) params.set("fits", filters.fits);
   if (filters.sort === "new") params.set("sort", "new");
   if (filters.exclude && filters.exclude.length > 0) params.set("exclude", filters.exclude.join(","));
+  if (filters.showDuplicates) params.set("duplicates", "1");
   const query = params.toString();
   return query ? `/jobs?${query}` : "/jobs";
 }
