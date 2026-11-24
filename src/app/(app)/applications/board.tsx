@@ -379,6 +379,13 @@ function CardFace({ row, lifted = false, onOpen }: { row: ApplicationRow; lifted
         {row.role}
       </Link>
       {place && <p className="text-label text-muted">{place}</p>}
+      {row.groupResume && (
+        <p className="mt-0.5 flex items-center gap-1 text-xs text-muted">
+          <span className="truncate rounded-[6px] bg-track px-1.5 py-0.5">
+            {row.groupResume.frozen ? "Frozen" : "Group"} · {row.groupResume.name}
+          </span>
+        </p>
+      )}
       {/* The footer: what it needs next, on its own line so it never squeezes, then the button for it and when it last changed. */}
       <div className="mt-1.5 flex flex-col gap-1.5 border-t border-line pt-2 text-xs">
         {row.flag && <span className={cn("text-pretty", row.flag.soon ? "text-warning" : "text-muted")}>{row.flag.text}</span>}

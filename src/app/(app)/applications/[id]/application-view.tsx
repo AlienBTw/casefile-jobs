@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileCheck, FileText, NotebookPen, Reply, Send, type LucideIcon } from "lucide-react";
+import { Download, FileCheck, FileText, Layers, Lock, NotebookPen, Reply, Send, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
@@ -11,6 +11,14 @@ import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { TailoredLetter, TailoredResume } from "@/components/documents/tailored-documents";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   DocumentKind,
@@ -31,7 +39,8 @@ import { documentLabels } from "@/lib/document-labels";
 import { copyText } from "@/lib/copy-text";
 import { defaultFrame, isFrameUnit, isParagraph, letterText, withFrame, WRITTEN_FRAME_UNITS } from "@/lib/letter-frame";
 import type { ActivityEntry } from "@/lib/activity";
-import type { DocumentData } from "@/lib/application-documents";
+import type { DocumentData, ResumeSource } from "@/lib/application-documents";
+import type { GroupResumeSummary } from "@/lib/group-resumes";
 import { retry } from "@/lib/jobs/actions";
 import type { RefineResult } from "@/lib/jobs/refine";
 import type { RegenerateUnitResult } from "@/lib/jobs/regenerate-unit";
@@ -43,13 +52,16 @@ import type { FactItem, ProfileData } from "@/lib/profile";
 import type { RefineSuggestions } from "@/lib/refine-suggestions";
 import { resumeContent, sectionsWithContent } from "@/lib/resume-content";
 import { inSidebar, sectionName, type SectionLayout } from "@/lib/resume-sections";
-import { hasSidebar, type ThemeData } from "@/lib/themes";
+import { FIT_LEVELS, hasSidebar, type ThemeData } from "@/lib/themes";
 import { TONES } from "@/lib/tones";
 import { cleanUnitText, isVerbatimUnit, unitName } from "@/lib/unit-text";
 
 import {
   addMatchSkill,
+  assignGroup,
+  createGroupFromApplication,
   forgetKnownGap,
+  leaveGroup,
   leaveOutUnit,
   markKnownGap,
   putBackTrimmed,
@@ -63,6 +75,7 @@ import {
   sendMessage,
   addApplicationSection,
   followBaseSections,
+  setApplicationFitToPage,
   setApplicationSections,
   setApplicationTheme,
   setFollowThemeLayout,
@@ -221,6 +234,8 @@ export type ApplicationViewProps = {
   activity: ActivityEntry[];
   meta: string[];
   resume: DocumentData | null;
+  resumeSource?: ResumeSource;
+  groupResumes?: GroupResumeSummary[];
   letter: DocumentData | null;
   /** Every theme, for the Theme menu (#226), and which is the base theme. */
   themes: ThemeData[];
@@ -298,6 +313,8 @@ export function ApplicationView({
   roles = [],
   activity,
   resume,
+  resumeSource = { kind: "own" },
+  groupResumes = [],
   letter,
   themes,
   baseThemeId,
@@ -338,6 +355,16 @@ export function ApplicationView({
   const [themeChoice, showThemeChoice] = useOptimistic<ThemeData | null>(null);
   const resumeTheme = themeChoice ?? resume?.theme;
   const letterTheme = themeChoice ?? letter?.theme;
+  const isLiveGroup = resumeSource.kind === "group-live";
+  const isFrozenGroup = resumeSource.kind === "group-frozen";
+  const [fit, setFit] = useState(0);
+  const [fitToPageChoice, showFitToPageChoice] = useOptimistic(resume?.fitToPage ?? false);
+  const [lastResumeKey, setLastResumeKey] = useState(`${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}`);
+  const currentResumeKey = `${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}`;
+  if (currentResumeKey !== lastResumeKey) {
+    setLastResumeKey(currentResumeKey);
+    setFit(0);
+  }
   const [, startTransition] = useTransition();
   const [editing, setEditing] = useState<string | null>(null);
   // Texts being saved, shown in place until the page has the saved version.
@@ -499,6 +526,45 @@ export function ApplicationView({
     startTransition(async () => {
       showPhotoChoice(show);
       toastResult(await setShowPhoto({ id: application.id, show }));
+    });
+
+  const handleLeaveGroup = () =>
+    startTransition(async () => {
+      const result = toastResult(await leaveGroup({ id: application.id }));
+      if (!result.ok) return;
+      toast(`Detached from “${result.data.groupName}”. This application now has its own editable resume.`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void assignGroup({ id: application.id, groupResumeId: result.data.previousGroupResumeId }).then(() => router.refresh());
+          },
+        },
+      });
+      router.refresh();
+    });
+
+  const handleAssignGroup = (groupResumeId: string) =>
+    startTransition(async () => {
+      const result = toastResult(await assignGroup({ id: application.id, groupResumeId }));
+      if (!result.ok) return;
+      toast("Switched to the group resume.");
+      router.refresh();
+    });
+
+  const handleCreateGroupFromApp = () =>
+    startTransition(async () => {
+      const groupName = application.role.trim() || application.title.trim() || "Shared resume";
+      const result = toastResult(await createGroupFromApplication({ id: application.id, name: groupName }));
+      if (!result.ok) return;
+      toast(`Created resume group “${groupName}”.`);
+      router.refresh();
+    });
+
+  const toggleFitToPage = (next: boolean) =>
+    startTransition(async () => {
+      showFitToPageChoice(next);
+      setFit(0);
+      toastResult(await setApplicationFitToPage({ id: application.id, fit: next }));
     });
 
   const save = (kind: DocumentKind, unit: Unit, text: string) => {
@@ -1242,31 +1308,119 @@ export function ApplicationView({
           {resume && resumeTheme && resumeUnits ? (
             <DocumentPreview
               maxWidth={820}
+              onPages={(counted) => {
+                if (fitToPageChoice && counted > 1 && fit < FIT_LEVELS) setFit(fit + 1);
+              }}
               meta={pdfButton("resume")}
-              notice={writingStrip || (resume.trimmed?.length ? <TrimmedNotice items={resume.trimmed} onPutBack={putBack} /> : undefined)}
+              notice={
+                writingStrip ||
+                isLiveGroup ||
+                isFrozenGroup ||
+                resume.trimmed?.length ? (
+                  <div className="flex flex-col gap-2">
+                    {writingStrip}
+                    {resumeSource.kind === "group-live" && (
+                      <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-card bg-card px-4 py-3 text-meta">
+                        <div className="flex items-center gap-2 text-ink">
+                          <Layers size={15} aria-hidden="true" className="text-primary" />
+                          <span>
+                            <strong>Shared resume:</strong>{" "}
+                            <Link href={`/groups/${resumeSource.groupResumeId}`} className="underline underline-offset-2">
+                              {resumeSource.groupName}
+                            </Link>{" "}
+                            <span className="text-muted">
+                              (live across {resumeSource.liveMemberCount} unsent {resumeSource.liveMemberCount === 1 ? "draft" : "drafts"} — edits apply to all)
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Link href={`/groups/${resumeSource.groupResumeId}`} className="text-ink underline underline-offset-2">
+                            Open group
+                          </Link>
+                          <Button size="sm" variant="secondary" onClick={handleLeaveGroup}>
+                            Leave group
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {resumeSource.kind === "group-frozen" && (
+                      <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-card bg-card px-4 py-3 text-meta">
+                        <div className="flex items-center gap-2 text-ink">
+                          <Lock size={15} aria-hidden="true" className="text-muted" />
+                          <span>
+                            <strong>Frozen snapshot</strong> from{" "}
+                            {resumeSource.groupResumeId ? (
+                              <Link href={`/groups/${resumeSource.groupResumeId}`} className="underline underline-offset-2">
+                                {resumeSource.groupName}
+                              </Link>
+                            ) : (
+                              resumeSource.groupName
+                            )}{" "}
+                            <span className="text-muted">
+                              (captured {resumeSource.frozenAt.slice(0, 10)} · edits to the group resume never change this submitted copy)
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    {!isFrozenGroup && resume.trimmed?.length ? <TrimmedNotice items={resume.trimmed} onPutBack={putBack} /> : null}
+                  </div>
+                ) : undefined
+              }
               label={
                 <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="text-[13.5px] font-medium text-ink">Tailored resume</span>
-                  {themeMenu(resumeTheme, [
-                    ...(hasSidebar(resumeTheme.layout) ? [{ label: "Sidebar layout", checked: followLayout, onChange: changeLayout }] : []),
-                    ...(profile.photo ? [{ label: "Photo", checked: showPhoto, onChange: changePhoto }] : []),
-                  ])}
-                  <SectionsMenu
-                    sections={sectionsChoice}
-                    present={sectionsWithContent(resumeContent(profile, { units: resumeUnits, includeReferences }))}
-                    base={baseSections.map((section) => section.key)}
-                    nameOf={(key) => baseSections.find((section) => section.key === key)?.name ?? sectionName(key, profile.customSections)}
-                    isSidebar={(key) => inSidebar(key, profile.customSections)}
-                    sidebar={followLayout && hasSidebar(resumeTheme.layout)}
-                    own={ownSections}
-                    sent={sent}
-                    canUpdate={canUpdate}
-                    onUpdate={updateProfile}
-                    onChange={changeSections}
-                    onAdd={addSection}
-                    onFollowBase={followBase}
-                  />
-                  {historyButton(DocumentKind.RESUME)}
+                  <span className="text-[13.5px] font-medium text-ink">
+                    {isFrozenGroup ? "Tailored resume · Frozen snapshot" : "Tailored resume"}
+                  </span>
+                  {!isFrozenGroup && (
+                    <>
+                      {themeMenu(resumeTheme, [
+                        ...(hasSidebar(resumeTheme.layout) ? [{ label: "Sidebar layout", checked: followLayout, onChange: changeLayout }] : []),
+                        ...(profile.photo ? [{ label: "Photo", checked: showPhoto, onChange: changePhoto }] : []),
+                        ...(isLiveGroup ? [{ label: "Fit to one page", checked: fitToPageChoice, onChange: toggleFitToPage }] : []),
+                      ])}
+                      <SectionsMenu
+                        sections={sectionsChoice}
+                        present={sectionsWithContent(resumeContent(profile, { units: resumeUnits, includeReferences }))}
+                        base={baseSections.map((section) => section.key)}
+                        nameOf={(key) => baseSections.find((section) => section.key === key)?.name ?? sectionName(key, profile.customSections)}
+                        isSidebar={(key) => inSidebar(key, profile.customSections)}
+                        sidebar={followLayout && hasSidebar(resumeTheme.layout)}
+                        own={ownSections}
+                        sent={sent}
+                        canUpdate={canUpdate}
+                        onUpdate={updateProfile}
+                        onChange={changeSections}
+                        onAdd={addSection}
+                        onFollowBase={followBase}
+                      />
+                      {historyButton(DocumentKind.RESUME)}
+                      {resumeSource.kind === "own" && !sent && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="text" size="sm">
+                              <Layers size={13} aria-hidden="true" />
+                              Group
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="start">
+                            {groupResumes.length > 0 && (
+                              <>
+                                <DropdownMenuLabel>Use a group resume</DropdownMenuLabel>
+                                {groupResumes.map((group) => (
+                                  <DropdownMenuItem key={group.id} onSelect={() => handleAssignGroup(group.id)}>
+                                    {group.name} ({group.liveCount} live)
+                                  </DropdownMenuItem>
+                                ))}
+                                <DropdownMenuSeparator />
+                              </>
+                            )}
+                            <DropdownMenuItem onSelect={handleCreateGroupFromApp}>Save as new group resume</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </>
+                  )}
                 </span>
               }
             >
@@ -1279,7 +1433,8 @@ export function ApplicationView({
                 language={application.language}
                 includeReferences={includeReferences}
                 sections={sectionsChoice}
-                renderUnit={unitsOf(DocumentKind.RESUME, resumeUnits)}
+                fit={fit}
+                renderUnit={isFrozenGroup ? plainUnit : unitsOf(DocumentKind.RESUME, resumeUnits)}
               />
             </DocumentPreview>
           ) : writingApp && writingApp.write !== "letter" ? (
