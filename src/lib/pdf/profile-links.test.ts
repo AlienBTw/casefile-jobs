@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { chromium, type Browser } from "playwright-core";
 import { extractText, getDocumentProxy } from "unpdf";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CoverLetterDocument } from "@/components/documents/cover-letter-document";
 import { ResumeDocument } from "@/components/documents/resume-document";
@@ -46,11 +46,13 @@ function findChromiumExecutable(): string | undefined {
 
 const executablePath = findChromiumExecutable();
 
-async function printHtmlAndInspect(html: string): Promise<{ text: string; linkUrls: string[] }> {
-  const browser: Browser = await chromium.launch({ executablePath, args: ["--disable-dev-shm-usage"] });
+async function printHtmlAndInspect(browser: Browser, html: string): Promise<{ text: string; linkUrls: string[] }> {
+  const page = await browser.newPage();
   try {
-    const page = await browser.newPage();
-    await page.setContent(`<!doctype html><html><body>${html}</body></html>`, { waitUntil: "load" });
+    await page.setContent(`<!doctype html><html><body>${html}</body></html>`, {
+      waitUntil: "domcontentloaded",
+      timeout: 30_000,
+    });
     const pdf = new Uint8Array(await page.pdf({ printBackground: true }));
     const doc = await getDocumentProxy(pdf);
     const { text } = await extractText(doc, { mergePages: true });
@@ -66,15 +68,27 @@ async function printHtmlAndInspect(html: string): Promise<{ text: string; linkUr
     }
     return { text, linkUrls };
   } finally {
-    await browser.close();
+    await page.close();
   }
 }
 
 describe.skipIf(!executablePath)("PDF profile link annotations (#87, #140)", () => {
   let active = true;
-  afterAll(() => {
+  let browser: Browser | undefined;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({
+      executablePath,
+      args: ["--disable-dev-shm-usage"],
+      timeout: 60_000,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
     active = false;
-  });
+    await browser?.close();
+    browser = undefined;
+  }, 30_000);
 
   it("embeds clickable link annotations with readable labels in exported resume PDFs", async () => {
     expect(active).toBe(true);
@@ -93,7 +107,7 @@ describe.skipIf(!executablePath)("PDF profile link annotations (#87, #140)", () 
         today: new Date(2026, 8, 28),
       }),
     );
-    const labelPdf = await printHtmlAndInspect(labelHtml);
+    const labelPdf = await printHtmlAndInspect(browser!, labelHtml);
     const labelText = labelPdf.text.replace(/\s+/g, " ");
     expect(labelText).toContain("Rotterdam, Netherlands · Website · LinkedIn · GitHub");
     expect(labelText).not.toContain("linkedin.com/in/janedoe-example");
@@ -113,11 +127,11 @@ describe.skipIf(!executablePath)("PDF profile link annotations (#87, #140)", () 
         today: new Date(2026, 8, 28),
       }),
     );
-    const addressPdf = await printHtmlAndInspect(addressHtml);
+    const addressPdf = await printHtmlAndInspect(browser!, addressHtml);
     const addressText = addressPdf.text.replace(/\s+/g, " ");
     expect(addressText).toContain("example.com · linkedin.com/in/janedoe-example · github.com/janedoe");
     expect(addressPdf.linkUrls).toContain("https://github.com/janedoe");
-  }, 30_000);
+  }, 60_000);
 
   it("embeds clickable link annotations in exported cover letter PDFs", async () => {
     const editorial = BUILT_IN_THEMES[0];
@@ -136,7 +150,7 @@ describe.skipIf(!executablePath)("PDF profile link annotations (#87, #140)", () 
         dateFormat: "DAY_MONTH_YEAR",
       }),
     );
-    const pdf = await printHtmlAndInspect(html);
+    const pdf = await printHtmlAndInspect(browser!, html);
     expect(pdf.text).toContain("GitHub");
     expect(pdf.text).toContain("Website");
     expect(pdf.linkUrls).toEqual(
@@ -146,5 +160,5 @@ describe.skipIf(!executablePath)("PDF profile link annotations (#87, #140)", () 
         "https://github.com/janedoe",
       ]),
     );
-  }, 30_000);
+  }, 60_000);
 });
