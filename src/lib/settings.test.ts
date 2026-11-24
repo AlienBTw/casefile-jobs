@@ -116,6 +116,7 @@ describe("stored settings", () => {
       portalNotices: {},
       notificationsDay: null,
       notifiedVersion: null,
+      splitPostingPairs: [],
     });
   });
 

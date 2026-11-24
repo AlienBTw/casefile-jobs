@@ -8,7 +8,7 @@ vi.mock("@/lib/profiles", () => ({
   listProfiles: async () => [{ id: "first", name: "My profile" }],
   profileNamed: async () => ({ id: "first", name: "My profile" }),
 }));
-const db = vi.hoisted(() => ({ postingSearch: { findUnique: vi.fn() }, postingFind: { findMany: vi.fn() }, postingScore: { upsert: vi.fn() } }));
+const db = vi.hoisted(() => ({ posting: { findUnique: vi.fn() }, postingSearch: { findUnique: vi.fn() }, postingFind: { findMany: vi.fn() }, postingScore: { upsert: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/ai/config", () => ({ isAiUsable: async () => false }));
 vi.mock("@/lib/profile-data", async () => {
