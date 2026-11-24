@@ -62,4 +62,25 @@ describe("the SQLite migrations", () => {
       db.close();
     }
   });
+
+  it("keeps existing applications unaffected when applying group_resumes migration and supports GroupResume links", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "", "20261128100000_group_resumes");
+      db.exec(`INSERT INTO "Application" ("id", "company", "role", "updatedAt") VALUES ('legacy-app', 'Acme', 'Engineer', CURRENT_TIMESTAMP)`);
+
+      migrate(db, "20261128100000_group_resumes");
+      expect(one(db, `SELECT "groupResumeId", "frozenGroupResume" FROM "Application" WHERE "id" = 'legacy-app'`)).toEqual({
+        groupResumeId: null,
+        frozenGroupResume: null,
+      });
+
+      db.exec(`INSERT INTO "GroupResume" ("id", "name", "units", "updatedAt") VALUES ('grp-1', 'Junior AI Engineer', '[]', CURRENT_TIMESTAMP)`);
+      db.exec(`INSERT INTO "GroupResumeVersion" ("id", "groupResumeId", "units", "cause") VALUES ('ver-1', 'grp-1', '[]', 'WRITTEN')`);
+      db.exec(`UPDATE "Application" SET "groupResumeId" = 'grp-1' WHERE "id" = 'legacy-app'`);
+      expect(one(db, `SELECT "groupResumeId" FROM "Application" WHERE "id" = 'legacy-app'`)).toEqual({ groupResumeId: "grp-1" });
+    } finally {
+      db.close();
+    }
+  });
 });
