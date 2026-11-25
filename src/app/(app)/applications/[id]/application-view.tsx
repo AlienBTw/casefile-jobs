@@ -370,6 +370,19 @@ export function ApplicationView({
   const [fitToPageChoice, showFitToPageChoice] = useOptimistic(resume?.fitToPage ?? false);
   const [atsModeChoice, showAtsModeChoice] = useOptimistic(atsMode);
   const [atsOpen, setAtsOpen] = useState(initialAtsOpen);
+  const atsTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!atsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const active = document.activeElement;
+      const inPanel = active instanceof Element && active.closest("[data-ats-panel]") !== null;
+      setAtsOpen(false);
+      if (inPanel) atsTriggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [atsOpen]);
   const [lastResumeKey, setLastResumeKey] = useState(`${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}:${atsModeChoice}`);
   const currentResumeKey = `${resume?.units.length ?? 0}:${resume?.fitToPage ?? false}:${atsModeChoice}`;
   if (currentResumeKey !== lastResumeKey) {
@@ -1372,18 +1385,9 @@ export function ApplicationView({
                 writingStrip ||
                 isLiveGroup ||
                 isFrozenGroup ||
-                atsOpen ||
                 resume.trimmed?.length ? (
                   <div className="flex flex-col gap-2">
                     {writingStrip}
-                    {atsOpen && atsReport && (
-                      <AtsReadinessPanel
-                        report={atsReport}
-                        atsMode={atsModeChoice}
-                        onAtsModeChange={isFrozenGroup ? undefined : toggleAtsMode}
-                        compact
-                      />
-                    )}
                     {resumeSource.kind === "group-live" && (
                       <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-card bg-card px-4 py-3 text-meta">
                         <div className="flex items-center gap-2 text-ink">
@@ -1463,7 +1467,7 @@ export function ApplicationView({
                       />
                       {historyButton(DocumentKind.RESUME)}
                       {atsReport && (
-                        <Button variant="text" size="sm" aria-expanded={atsOpen} onClick={() => setAtsOpen((open) => !open)}>
+                        <Button ref={atsTriggerRef} variant="text" size="sm" aria-expanded={atsOpen} onClick={() => setAtsOpen((open) => !open)}>
                           <ShieldCheck size={13} aria-hidden="true" />
                           {atsActionCount > 0 ? `ATS · ${atsActionCount} check${atsActionCount === 1 ? "" : "s"}` : "ATS · Ready"}
                         </Button>
@@ -1643,6 +1647,24 @@ export function ApplicationView({
           />
         )}
       </div>
+      {tab === "resume" && atsOpen && atsReport && (
+        <aside
+          aria-label="ATS readiness summary"
+          data-ats-panel=""
+          className="flex flex-col overflow-y-auto border-l border-line bg-paper p-5 min-[1024px]:w-[380px] min-[1024px]:flex-none max-[1023px]:fixed max-[1023px]:inset-y-0 max-[1023px]:right-0 max-[1023px]:z-30 max-[1023px]:w-[min(400px,calc(100vw-48px))] max-[1023px]:shadow-menu"
+        >
+          <AtsReadinessPanel
+            report={atsReport}
+            atsMode={atsModeChoice}
+            onAtsModeChange={isFrozenGroup ? undefined : toggleAtsMode}
+            onClose={() => {
+              setAtsOpen(false);
+              atsTriggerRef.current?.focus();
+            }}
+            compact
+          />
+        </aside>
+      )}
       </div>
     </Tabs>
     </div>
