@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Sparkles } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
 
@@ -22,6 +22,7 @@ export type AtsReadinessPanelProps = {
   atsMode?: boolean;
   onAtsModeChange?: (enabled: boolean) => void;
   atsModeBusy?: boolean;
+  onClose?: () => void;
   compact?: boolean;
   className?: string;
 };
@@ -108,6 +109,7 @@ export function AtsReadinessPanel({
   atsMode,
   onAtsModeChange,
   atsModeBusy = false,
+  onClose,
   compact = false,
   className,
 }: AtsReadinessPanelProps) {
@@ -211,7 +213,20 @@ export function AtsReadinessPanel({
               {report.errorCount} error{report.errorCount === 1 ? "" : "s"}
               {report.infoCount > 0 ? ` · ${report.infoCount} tip${report.infoCount === 1 ? "" : "s"}` : ""} · Local check (no AI calls)
             </p>
+            <p className="mt-0.5 text-xs text-muted">
+              Summary view · inline suggestions also appear next to affected sections while editing.
+            </p>
           </div>
+          {onClose && (
+            <button
+              type="button"
+              aria-label="Close ATS readiness summary"
+              onClick={onClose}
+              className="grid size-7 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink"
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {onAtsModeChange !== undefined && atsMode !== undefined && (

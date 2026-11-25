@@ -2,8 +2,10 @@
 
 import { Popover } from "radix-ui";
 
+import { AtsInlineBanner } from "@/components/ats-inline-hint";
 import { SectionOrderList } from "@/components/documents/section-order-list";
 import { Button } from "@/components/ui/button";
+import type { AtsFinding } from "@/lib/ats-readiness";
 import { arrangedSections, isCustomKey, sectionHeading, withHeading, withMoved, type SectionLayout } from "@/lib/resume-sections";
 
 /**
@@ -21,6 +23,8 @@ export function SectionsMenu({
   own,
   sent,
   canUpdate,
+  atsFindings = [],
+  onResetHeadings,
   onUpdate,
   onChange,
   onAdd,
@@ -41,6 +45,8 @@ export function SectionsMenu({
   sent: boolean;
   /** "Update from profile" would change what the resume shows (#301). */
   canUpdate: boolean;
+  atsFindings?: readonly AtsFinding[];
+  onResetHeadings?: () => void;
   onUpdate: () => void;
   onChange: (next: SectionLayout) => void;
   onAdd: (key: string) => void;
@@ -50,6 +56,7 @@ export function SectionsMenu({
   const on = arranged.filter((key) => present.includes(key) && !sections.off.includes(key));
   const removed = arranged.filter((key) => present.includes(key) && sections.off.includes(key));
   const fresh = arranged.filter((key) => base.includes(key) && !present.includes(key));
+  const hasCustomBuiltInHeading = atsFindings.some((f) => f.id.startsWith("heading-custom-"));
 
   return (
     <Popover.Root>
@@ -72,6 +79,18 @@ export function SectionsMenu({
           className="z-30 flex max-h-(--radix-popover-content-available-height) w-[min(380px,calc(100vw-16px))] flex-col gap-4 overflow-y-auto rounded-card border border-line-popover bg-card p-4 shadow-menu"
         >
           <p className="text-label text-muted">Sections on this resume</p>
+          <AtsInlineBanner
+            findings={atsFindings}
+            contextLabel="Section headings"
+            compact
+            action={
+              hasCustomBuiltInHeading && onResetHeadings ? (
+                <Button type="button" variant="secondary" size="sm" onClick={onResetHeadings}>
+                  Reset headings
+                </Button>
+              ) : undefined
+            }
+          />
           {sent && <p className="text-label text-pretty text-muted">This resume was sent, so changes to your profile don&apos;t reach it. Anything you change here does.</p>}
           {canUpdate && (
             <div className="flex flex-col items-start gap-1.5 rounded-control bg-paper p-3">

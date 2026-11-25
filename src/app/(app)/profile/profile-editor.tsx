@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, type ReactNode } from "react";
 
+import { AtsInlineBanner } from "@/components/ats-inline-hint";
 import { PageHeader } from "@/components/page-header";
 import { SavedIndicator } from "@/components/saved-indicator";
 import { buttonClassName } from "@/components/ui/button";
 import { toastResult } from "@/components/toast";
+import { evaluateAtsReadiness, findingsForSection } from "@/lib/ats-readiness";
 import { factTexts, paidRoles, REQUIRED_BASICS, type CustomSection, type EntryOrder, type ProfileData } from "@/lib/profile";
 import { withProfileRows, type SectionLayout } from "@/lib/resume-sections";
 import { levelRangeLabel, type LevelRange } from "@/lib/profile-levels";
@@ -96,6 +98,11 @@ export function ProfileEditor({
   const next = nav[index + 1];
   const customOf = (id: ProfileSectionId) => profile.customSections.find((entry) => `custom:${entry.id}` === id);
   const custom = section === "new" || section === "target" ? undefined : customOf(section);
+  const atsReport = evaluateAtsReadiness({ profile, sections: layout });
+  const atsSectionKey = section === "basics" ? "contact" : section;
+  const sectionAtsFindings =
+    section === "new" || section === "target" ? [] : findingsForSection(atsReport, atsSectionKey);
+  const atsActionCount = atsReport.errorCount + atsReport.warningCount;
 
   // Profile strength counts the summary with the basics; here it has its own row.
   // How each section stands, for the nav (E33-1): ✓, ! or ·, and a note line.
@@ -188,6 +195,24 @@ export function ProfileEditor({
       <div className="flex flex-wrap items-start gap-x-12 gap-y-10 px-10 pt-2 pb-20">
         <div className="flex w-full flex-col gap-6 lg:w-[340px] lg:flex-none">
           <StrengthMeter profile={profile} />
+          <Link
+            href={`/resume?panel=ats&profile=${profileId}`}
+            className={cn(
+              "flex flex-col gap-0.5 rounded-card border px-4 py-3 text-sm text-ink hover:border-muted hover:text-ink",
+              atsReport.errorCount > 0
+                ? "border-danger-line bg-danger-surface"
+                : atsActionCount > 0
+                  ? "border-warning-line bg-warning-surface"
+                  : "border-line-card bg-card",
+            )}
+          >
+            ATS summary
+            <span className={cn("text-xs font-normal", atsReport.errorCount > 0 ? "text-error" : atsActionCount > 0 ? "text-warning" : "text-muted")}>
+              {atsReport.status === "ready"
+                ? "Ready · see full ATS check on Base resume"
+                : `${atsActionCount} check${atsActionCount === 1 ? "" : "s"} to review · inline hints appear per section`}
+            </span>
+          </Link>
           {/* "Jobs it's for" (PR4): under the meter, folded; it says when the levels or the workplace need a look. */}
           <Link
             href={sectionHref("target", profileId)}
@@ -265,6 +290,13 @@ export function ProfileEditor({
                 {current.hint}
               </p>
             </div>
+
+            <AtsInlineBanner
+              findings={sectionAtsFindings}
+              contextLabel={current.title}
+              summaryHref={`/resume?panel=ats&profile=${profileId}`}
+              summaryLabel="ATS summary"
+            />
 
             {custom ? <CustomSectionEditor key={custom.id} section={custom} update={setProfile} onDeleted={sectionDeleted} onRestored={addSection} /> : body[section as SectionId]}
 

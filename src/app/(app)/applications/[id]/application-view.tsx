@@ -54,7 +54,7 @@ import type { FactItem, ProfileData } from "@/lib/profile";
 import type { RefineSuggestions } from "@/lib/refine-suggestions";
 import { resumeContent, sectionsWithContent } from "@/lib/resume-content";
 import { inSidebar, sectionName, type SectionLayout } from "@/lib/resume-sections";
-import { evaluateAtsReadiness } from "@/lib/ats-readiness";
+import { evaluateAtsReadiness, findingsForUnit } from "@/lib/ats-readiness";
 import { FIT_LEVELS, effectiveResumeLayout, hasSidebar, type ThemeData } from "@/lib/themes";
 import { TONES } from "@/lib/tones";
 import { cleanUnitText, isVerbatimUnit, unitName } from "@/lib/unit-text";
@@ -1045,6 +1045,44 @@ export function ApplicationView({
       return text === undefined ? unit : { ...unit, text, unverified: undefined };
     });
 
+  const resumeUnits = resume && shown(DocumentKind.RESUME, resume.units);
+  const atsReport =
+    resume && resumeTheme && resumeUnits
+      ? evaluateAtsReadiness({
+          profile,
+          units: resumeUnits,
+          theme: resumeTheme,
+          effectiveLayout: effectiveResumeLayout(resumeTheme.layout, { atsMode: atsModeChoice, followThemeLayout: followLayout }),
+          sections: sectionsChoice,
+          language: application.language,
+          includeReferences,
+          target:
+            requirements.length > 0 || (match && match.items.length > 0)
+              ? { label: application.role || application.title || "Target role", requirements, match }
+              : null,
+        })
+      : null;
+  const atsActionCount = atsReport ? atsReport.errorCount + atsReport.warningCount : 0;
+  const headingAtsFindings = atsReport ? atsReport.findings.filter((f) => f.category === "headings" && f.severity !== "pass") : [];
+  const liveUnitAts = (unitId: string) => (draftText: string) => {
+    if (!resumeUnits || !resumeTheme) return [];
+    const nextUnits = resumeUnits.map((entry) => (entry.id === unitId ? { ...entry, text: draftText } : entry));
+    const report = evaluateAtsReadiness({
+      profile,
+      units: nextUnits,
+      theme: resumeTheme,
+      effectiveLayout: effectiveResumeLayout(resumeTheme.layout, { atsMode: atsModeChoice, followThemeLayout: followLayout }),
+      sections: sectionsChoice,
+      language: application.language,
+      includeReferences,
+      target:
+        requirements.length > 0 || (match && match.items.length > 0)
+          ? { label: application.role || application.title || "Target role", requirements, match }
+          : null,
+    });
+    return findingsForUnit(report, unitId);
+  };
+
   /**
    * Draws each unit of a document with its toolbar and editor (E8-3). The
    * letter's sender, date and signature are edited, not written by the AI
@@ -1088,6 +1126,8 @@ export function ApplicationView({
           onEdit={() => setEditing(key)}
           onCancel={() => setEditing(null)}
           onSave={(text) => save(kind, unit, text)}
+          atsFindings={kind === DocumentKind.RESUME ? findingsForUnit(atsReport, id) : undefined}
+          liveAtsFindings={kind === DocumentKind.RESUME ? liveUnitAts(id) : undefined}
           onRegenerate={written ? () => void regenerate(kind, unit, { stored: stored.has(id) }) : undefined}
           // The chat only edits parts the letter stores.
           onAskAi={written && stored.has(id) ? () => askAbout(kind, unit) : undefined}
@@ -1097,25 +1137,6 @@ export function ApplicationView({
         </UnitFrame>
       );
     };
-
-  const resumeUnits = resume && shown(DocumentKind.RESUME, resume.units);
-  const atsReport =
-    resume && resumeTheme && resumeUnits
-      ? evaluateAtsReadiness({
-          profile,
-          units: resumeUnits,
-          theme: resumeTheme,
-          effectiveLayout: effectiveResumeLayout(resumeTheme.layout, { atsMode: atsModeChoice, followThemeLayout: followLayout }),
-          sections: sectionsChoice,
-          language: application.language,
-          includeReferences,
-          target:
-            requirements.length > 0 || (match && match.items.length > 0)
-              ? { label: application.role || application.title || "Target role", requirements, match }
-              : null,
-        })
-      : null;
-  const atsActionCount = atsReport ? atsReport.errorCount + atsReport.warningCount : 0;
   // Every part of the letter, those it doesn't store yet as they've always been drawn (E8-11).
   const letterFrame = defaultFrame({
     basics: profile.basics,
@@ -1433,6 +1454,8 @@ export function ApplicationView({
                         own={ownSections}
                         sent={sent}
                         canUpdate={canUpdate}
+                        atsFindings={headingAtsFindings}
+                        onResetHeadings={() => changeSections({ ...sectionsChoice, titles: {} })}
                         onUpdate={updateProfile}
                         onChange={changeSections}
                         onAdd={addSection}
