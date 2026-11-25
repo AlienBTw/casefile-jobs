@@ -1,0 +1,272 @@
+"use client";
+
+import { Check, Copy, Loader2, Mail, Trash2 } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+
+import { toast, toastResult } from "@/components/toast";
+import { Button } from "@/components/ui/button";
+import { useJob } from "@/hooks/use-job";
+import { cn } from "@/lib/cn";
+import { cancel, retry } from "@/lib/jobs/actions";
+import { RECRUITER_STEPS } from "@/lib/jobs/application-steps";
+import type { RecruiterContactFinderResult } from "@/lib/jobs/recruiter-contact-finder";
+import { fetchSavedRecruiterContacts, forgetRecruiterContacts, startFindRecruiterContacts } from "@/lib/recruiter/actions";
+import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
+
+const SOURCE_LABELS: Record<string, string> = {
+  text: "Posting",
+  pattern: "Pattern",
+  hunter: "Hunter",
+  apollo: "Apollo",
+};
+
+function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? (source || "Unknown");
+}
+
+export function RecruiterCard({
+  posting,
+  company,
+  postingUrl,
+  initialContacts = [],
+  initialJobId = null,
+}: {
+  posting: string;
+  company: string;
+  postingUrl?: string;
+  initialContacts?: RecruiterContactView[];
+  initialJobId?: string | null;
+}) {
+  const titleId = useId();
+  const hintId = useId();
+  const [contacts, setContacts] = useState<RecruiterContactView[]>(initialContacts);
+  const [jobId, setJobId] = useState<string | null>(initialJobId);
+  const [revision, setRevision] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [dismissedError, setDismissedError] = useState(false);
+  const [forgettingId, setForgettingId] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+
+  const job = useJob<RecruiterContactFinderResult>(jobId, revision);
+  const isFinding = starting || (jobId !== null && (!job || job.status === "QUEUED" || job.status === "RUNNING"));
+  const isError = !isFinding && !dismissedError && job?.status === "FAILED";
+  const isDone = !isFinding && job?.status === "DONE";
+
+  useEffect(() => {
+    if (job?.status !== "DONE") return;
+    let active = true;
+    void fetchSavedRecruiterContacts({ company }).then((res) => {
+      if (!active || !res.ok) return;
+      setContacts(res.data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [job?.status, job?.id, company]);
+
+  const startLookup = async () => {
+    if (isFinding || !posting.trim()) return;
+    setStarting(true);
+    setDismissedError(false);
+    const res = toastResult(
+      await startFindRecruiterContacts({
+        posting,
+        company,
+        postingUrl: postingUrl?.trim() ? postingUrl.trim() : undefined,
+      }),
+    );
+    setStarting(false);
+    if (res.ok) {
+      setJobId(res.data.jobId);
+      setRevision((r) => r + 1);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!jobId || cancelling) return;
+    setCancelling(true);
+    await cancel({ id: jobId });
+    setCancelling(false);
+    setJobId(null);
+  };
+
+  const handleRetry = async () => {
+    if (!jobId || retrying) return;
+    setRetrying(true);
+    setDismissedError(false);
+    const res = toastResult(await retry({ id: jobId }));
+    setRetrying(false);
+    if (res.ok) setRevision((r) => r + 1);
+  };
+
+  const handleForget = async (contact: RecruiterContactView) => {
+    setForgettingId(contact.id);
+    const res = toastResult(await forgetRecruiterContacts({ ids: [contact.id] }));
+    setForgettingId(null);
+    if (res.ok) {
+      setContacts((prev) => prev.filter((c) => c.id !== contact.id));
+      toast(`Forgot ${contact.email}`);
+    }
+  };
+
+  const handleCopy = async (email: string) => {
+    try {
+      await navigator.clipboard.writeText(email);
+      setCopiedEmail(email);
+      setTimeout(() => setCopiedEmail((cur) => (cur === email ? null : cur)), 1500);
+    } catch {
+      toast("Couldn't copy email to clipboard.");
+    }
+  };
+
+  const activeStepIndex = job?.step ? RECRUITER_STEPS.indexOf(job.step as (typeof RECRUITER_STEPS)[number]) : 0;
+
+  return (
+    <section
+      aria-labelledby={titleId}
+      aria-describedby={hintId}
+      className="flex w-full max-w-[640px] flex-col gap-4 rounded-panel border border-line-card bg-card px-[30px] py-7"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id={titleId} className="text-[15px] font-medium">
+            Recruiter &amp; hiring contacts
+          </h2>
+          <p id={hintId} className="text-sm text-pretty text-muted">
+            Emails that might exist — verify before use.
+          </p>
+        </div>
+        {!isFinding && (
+          <Button
+            type="button"
+            variant={contacts.length > 0 ? "secondary" : "primary"}
+            size="sm"
+            disabled={!posting.trim()}
+            onClick={() => void startLookup()}
+          >
+            {contacts.length > 0 ? "Find again" : "Find recruiter contacts"}
+          </Button>
+        )}
+      </div>
+
+      {isFinding && (
+        <div role="status" aria-live="polite" className="flex flex-col gap-3 rounded-card border border-line-card bg-canvas/60 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <Loader2 size={15} className="animate-spin text-muted" aria-hidden="true" />
+              {job?.step || RECRUITER_STEPS[0]}
+            </span>
+            {jobId && (
+              <Button type="button" variant="text" size="sm" disabled={cancelling} onClick={() => void handleCancel()}>
+                Cancel
+              </Button>
+            )}
+          </div>
+          <ol className="flex flex-col gap-1 text-xs text-muted">
+            {RECRUITER_STEPS.map((label, idx) => {
+              const current = idx === activeStepIndex;
+              const completed = idx < activeStepIndex;
+              return (
+                <li key={label} className={cn("flex items-center gap-2", current && "font-medium text-ink", completed && "text-success")}>
+                  <span aria-hidden="true">{completed ? "✓" : current ? "›" : "·"}</span>
+                  <span>{label}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
+      {isError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-danger-line bg-danger/10 px-4 py-3 text-sm">
+          <p className="min-w-0 flex-1 text-danger">{job?.error ?? "Couldn't look up recruiter contacts."}</p>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="secondary" size="sm" disabled={retrying} onClick={() => void handleRetry()}>
+              Retry
+            </Button>
+            <Button type="button" variant="text" size="sm" onClick={() => setDismissedError(true)}>
+              Back
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div role="status" aria-live="polite" className="flex flex-col gap-2">
+        {!isFinding && !isError && contacts.length === 0 && isDone && (
+          <p className="text-sm text-muted">
+            {job?.result?.domain === null
+              ? "Couldn't verify a mail server for this company — pattern guesses need one."
+              : `No recruiter contacts found for ${company.trim() || "this posting"}.`}
+          </p>
+        )}
+
+        {contacts.length > 0 && (
+          <>
+            <p className="text-meta text-muted">
+              {contacts.length} {contacts.length === 1 ? "contact" : "contacts"} saved
+            </p>
+            <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card">
+              {contacts.map((contact) => {
+                const displayName = contact.name.trim() || contact.email.split("@")[0] || "Hiring contact";
+                const isGuess = contact.confidence === "guess";
+                return (
+                  <li key={contact.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-ink">{displayName}</span>
+                        {contact.role && <span className="text-xs text-muted">· {contact.role}</span>}
+                        <span
+                          className={cn(
+                            "rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium",
+                            isGuess ? "bg-warning/14 text-warning" : "bg-success/14 text-success",
+                          )}
+                        >
+                          {isGuess ? "Guess" : "Found"}
+                        </span>
+                        <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                          {sourceLabel(contact.source)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs text-muted">
+                        <Mail size={12} aria-hidden="true" className="flex-none" />
+                        <a
+                          href={`mailto:${contact.email}`}
+                          aria-label={`Email ${displayName}`}
+                          className="truncate text-ink underline underline-offset-2 hover:text-primary"
+                        >
+                          {contact.email}
+                        </a>
+                        <button
+                          type="button"
+                          aria-label={`Copy ${contact.email}`}
+                          onClick={() => void handleCopy(contact.email)}
+                          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-muted hover:bg-hover hover:text-ink"
+                        >
+                          {copiedEmail === contact.email ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="text"
+                      size="sm"
+                      aria-label={`Forget ${contact.email}`}
+                      disabled={forgettingId === contact.id}
+                      onClick={() => void handleForget(contact)}
+                      className="text-muted hover:text-danger"
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>Forget</span>
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

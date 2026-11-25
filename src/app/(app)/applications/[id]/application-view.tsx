@@ -90,6 +90,7 @@ import {
   undoEmailRewrite,
   stopWritingApplication,
 } from "./actions";
+import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
 import { FitColumn, FitPanel, type GapAnswer } from "./fit-column";
 import { InterviewPanel, type InterviewView } from "./interview-panel";
 import { MessageDraftCard } from "./message-draft-card";
@@ -214,6 +215,8 @@ export type ApplicationViewProps = {
   requirements: Requirement[];
   /** What the user tells the AI for this application (APP-15). */
   facts: FactItem[];
+  /** Saved recruiter contacts for this company (Feature 5). */
+  recruiterContacts?: RecruiterContactView[];
   /** Requirements the user said they don't have (E30-5). */
   knownGaps?: string[];
   /** Its interview rounds (E30-6). */
@@ -308,6 +311,7 @@ export function ApplicationView({
   match,
   requirements,
   facts: factsAtLoad,
+  recruiterContacts = [],
   knownGaps = [],
   interviews = [],
   inCalendar = false,
@@ -1597,7 +1601,7 @@ export function ApplicationView({
         </TabsContent>
 
         <TabsContent value="posting" className="flex min-h-0 min-w-0 flex-[999_1_480px]">
-          <PostingTab applicationId={application.id} posting={posting} facts={facts} setFacts={setFacts} />
+          <PostingTab applicationId={application.id} company={application.company} posting={posting} facts={facts} setFacts={setFacts} recruiterContacts={recruiterContacts} />
         </TabsContent>
 
         <TabsContent value="notes" className="flex min-h-0 min-w-0 flex-[999_1_480px]">

@@ -38,6 +38,7 @@ import { metaLine, roleLabel } from "./meta";
 import { tabFrom } from "./tabs";
 import { listProfiles } from "@/lib/profiles";
 import { loadHistory } from "@/lib/application-history-data";
+import { loadSavedRecruiterContacts } from "@/lib/recruiter/contacts-data";
 
 /**
  * Takes an interview moved or deleted in Google Calendar into the
@@ -159,6 +160,7 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
       match={match}
       requirements={extracted?.requirements ?? []}
       facts={application.facts}
+      recruiterContacts={application.company.trim() ? await loadSavedRecruiterContacts(application.company) : []}
       knownGaps={application.knownGaps.map((gap) => gap.requirement)}
       interviews={application.interviews.map((round) => ({
         id: round.id,
