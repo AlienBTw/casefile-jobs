@@ -23,3 +23,4 @@ import "./portal-search";
 import "@/lib/startups/refresh";
 import "@/lib/connector/draft";
 import "@/lib/notifications/notify";
+import "./recruiter-contact-finder";
