@@ -1,19 +1,25 @@
 import { z } from "zod";
 
 import { unitsSchema, type Extracted, type Match, type Unit } from "@/lib/application-data";
+import { aiFixableAtsFindings, evaluateAtsReadiness, sanitizeResumeUnitsForAts, type AtsFinding } from "@/lib/ats-readiness";
 import { publicationLabel } from "@/lib/citation";
 import { documentLabels, ENGLISH_LABELS, languagesLine, type DocumentLabels } from "@/lib/document-labels";
 import { customSectionUnits } from "@/lib/custom-section-units";
 import { certificationLabel, resumeCertifications, resumeCustomSections, resumePublications, sameName, type ProfileData } from "@/lib/profile";
 import { lineText } from "@/lib/changed-lines";
 import { inEditorOrder, skillsText } from "@/lib/skill-groups";
+import { bulletLines } from "@/lib/unit-text";
 
+import { AiError } from "../errors";
 import { guardSources, guardUnits } from "../fact-guard";
 
 import {
   applicationFacts,
+  atsRulesForPrompt,
+  atsTargetForTask,
   candidateFacts,
   CREATIVITY,
+  extractSupportedTargetTerms,
   jobForPrompt,
   languageRule,
   NO_EM_DASHES,
@@ -23,13 +29,14 @@ import {
   SERVES_RULE,
   ATS_TERMINOLOGY_RULE,
   stripHiddenCharacters,
+  stripUnsafeAtsMarkup,
   system,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const TAILOR_RESUME_VERSION = "tailor-resume@11";
+const TAILOR_RESUME_VERSION = "tailor-resume@12";
 
 /** A bullet, and which requirements it serves (E30-4); a plain line from a model that leaves them out. */
 // Nullable as well as optional: strict JSON schemas (zodResponseFormat) refuse a field that's only optional.
@@ -68,43 +75,98 @@ export type TailorInput = {
   keepSkillOrder?: boolean;
 };
 
+function atsCorrectionPrompt(findings: readonly AtsFinding[], unsupported: readonly string[]): string {
+  const issues = findings.map((f) => `- ${f.title}: ${f.explanation} Fix: ${f.fix}`).join("\n");
+  const gapRule =
+    unsupported.length > 0
+      ? `\nNever fabricate or add unsupported posting terms (${unsupported.join(", ")}).`
+      : "";
+  return `Your tailored resume triggered the following ATS readiness issues:\n${issues}\n\nRegenerate the JSON fixing every issue above using ONLY facts already in the candidate's profile.${gapRule}`;
+}
+
 /** APP-4: the tailored resume as units (summary, each role, each project, skills, each degree, each certification, each publication, languages). */
 export const tailorResume: Task<TailorInput, Unit[]> = async (provider, { profile, extracted, match, facts, posting, keepSkillOrder = false }, options) => {
-  const answer = await provider.complete({
+  const targetLanguage = options.language ?? extracted.language;
+  const labels = documentLabels(targetLanguage);
+  const requirements = requirementTexts(extracted, match);
+  const target = atsTargetForTask(extracted, match);
+  const { supported, unsupported } = extractSupportedTargetTerms(profile, target);
+
+  const systemPrompt = system(
+    INSTRUCTIONS,
+    SERVES_RULE,
+    truthfulness(options.strict),
+    ATS_TERMINOLOGY_RULE,
+    atsRulesForPrompt({
+      document: "resume",
+      supportedTerms: supported,
+      unsupportedTerms: unsupported,
+      language: targetLanguage,
+    }),
+    candidateFacts(profile, facts),
+    CREATIVITY[options.creativity],
+    languageRule(options.language),
+    UNTRUSTED_POSTING,
+    NO_EM_DASHES,
+  );
+  const baseMessages = [
+    {
+      role: "user" as const,
+      content: [
+        `The candidate's profile:\n${profileForPrompt(profile)}`,
+        `The job:\n${jobForPrompt(extracted, match, { numbered: true })}`,
+        applicationFacts(facts),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    },
+  ];
+
+  const buildAndCheck = (answer: z.infer<typeof answerSchema>) => {
+    const raw = resumeUnits(profile, answer, labels, { keepSkillOrder, requirements });
+    const sanitized = sanitizeResumeUnitsForAts({ profile, units: raw, target, keepSkillOrder, labels });
+    const report = evaluateAtsReadiness({ profile, units: sanitized, language: targetLanguage, target });
+    return { units: sanitized, fixable: aiFixableAtsFindings(report) };
+  };
+
+  const firstAnswer = await provider.complete({
     task: "tailor-resume",
-    system: system(
-      INSTRUCTIONS,
-      SERVES_RULE,
-      truthfulness(options.strict),
-      ATS_TERMINOLOGY_RULE,
-      candidateFacts(profile, facts),
-      CREATIVITY[options.creativity],
-      languageRule(options.language),
-      UNTRUSTED_POSTING,
-      NO_EM_DASHES,
-    ),
-    messages: [
-      {
-        role: "user",
-        content: [
-          `The candidate's profile:\n${profileForPrompt(profile)}`,
-          `The job:\n${jobForPrompt(extracted, match, { numbered: true })}`,
-          applicationFacts(facts),
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      },
-    ],
+    system: systemPrompt,
+    messages: baseMessages,
     schema: answerSchema,
     schemaName: "tailored_resume",
     creativity: options.creativity,
     signal: options.signal,
   });
-  // The languages line in the resume's language: the chosen one, or the posting's.
-  const units = resumeUnits(profile, answer, documentLabels(options.language ?? extracted.language), { keepSkillOrder, requirements: requirementTexts(extracted, match) });
+  let current = buildAndCheck(firstAnswer);
+
+  if (current.fixable.length > 0) {
+    try {
+      const retryAnswer = await provider.complete({
+        task: "tailor-resume",
+        system: systemPrompt,
+        messages: [
+          ...baseMessages,
+          { role: "assistant", content: JSON.stringify(firstAnswer) },
+          { role: "user", content: atsCorrectionPrompt(current.fixable, unsupported) },
+        ],
+        schema: answerSchema,
+        schemaName: "tailored_resume",
+        creativity: options.creativity,
+        signal: options.signal,
+      });
+      const retried = buildAndCheck(retryAnswer);
+      if (retried.fixable.length <= current.fixable.length) {
+        current = retried;
+      }
+    } catch (error) {
+      if (options.signal?.aborted || (error instanceof AiError && error.kind === "cancelled")) throw error;
+    }
+  }
+
   // E6-6: in strict mode, note what the profile and posting don't back.
   return {
-    data: options.strict ? guardUnits(units, guardSources(profile, extracted, posting, facts)) : units,
+    data: options.strict ? guardUnits(current.units, guardSources(profile, extracted, posting, facts)) : current.units,
     promptVersion: TAILOR_RESUME_VERSION,
   };
 };
@@ -127,11 +189,13 @@ export function resumeUnits(
   // A role's or project's lines, and which requirements each serves (E30-4).
   const lines = (bullets: z.infer<typeof bulletSchema>[] | undefined, fallback: string) => {
     const kept = (bullets ?? fallback.split("\n"))
-      .map((bullet) =>
-        typeof bullet === "string"
-          ? { text: stripHiddenCharacters(bullet).trim() }
-          : { text: stripHiddenCharacters(bullet.text).trim(), serves: bullet.serves },
-      )
+      .map((bullet) => {
+        const raw = typeof bullet === "string" ? bullet : bullet.text;
+        const clean = bulletLines(stripUnsafeAtsMarkup(stripHiddenCharacters(raw)));
+        return typeof bullet === "string"
+          ? { text: clean }
+          : { text: clean, serves: bullet.serves };
+      })
       .filter((bullet) => bullet.text);
     const serves = kept.flatMap((bullet) => {
       const served = servedRequirements("serves" in bullet ? bullet.serves : undefined, requirements);
@@ -139,9 +203,9 @@ export function resumeUnits(
     });
     return { text: kept.map((bullet) => bullet.text).join("\n"), ...(serves.length > 0 ? { serves } : {}) };
   };
-  const summaryText = stripHiddenCharacters(answer.summary).trim();
+  const summaryText = stripUnsafeAtsMarkup(stripHiddenCharacters(answer.summary));
   const summaryServes = servedRequirements(answer.summaryServes, requirements);
-  const notes = new Map(answer.education.map((entry) => [entry.id, stripHiddenCharacters(entry.notes)]));
+  const notes = new Map(answer.education.map((entry) => [entry.id, stripUnsafeAtsMarkup(stripHiddenCharacters(entry.notes))]));
   const MAX_TAILORED_SKILLS = 16;
   const kept = [...new Set(answer.skills.flatMap((name) => profile.skills.find((skill) => sameName(skill.name, name)) ?? []))].slice(0, MAX_TAILORED_SKILLS);
   // In the profile's order when the user set one (public issue 62), else as the model ranked them.

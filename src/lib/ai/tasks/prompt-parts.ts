@@ -1,9 +1,24 @@
 import type { Creativity } from "@/generated/prisma/enums";
 import type { Extracted, Match } from "@/lib/application-data";
+import { atsRulesForPrompt, extractSupportedTargetTerms, stripUnsafeAtsMarkup, type AtsTarget } from "@/lib/ats-readiness";
 import { citationText } from "@/lib/citation";
 import { factTexts, formatDateRange, formatMonthYear, languageLevelLabel, resumeCertifications, resumeCustomSections, resumePublications, type ProfileData } from "@/lib/profile";
 
 import type { AIProvider } from "../provider";
+
+export { atsRulesForPrompt, extractSupportedTargetTerms, stripUnsafeAtsMarkup };
+
+/** Builds a deterministic ATS keyword target from extracted posting data and match items. */
+export function atsTargetForTask(extracted: Extracted, match: Match | null): AtsTarget | null {
+  const hasRequirements = extracted.requirements.length > 0;
+  const hasMatch = Boolean(match && match.items.length > 0);
+  if (!hasRequirements && !hasMatch) return null;
+  return {
+    label: extracted.role?.trim() || extracted.title?.trim() || "Target role",
+    requirements: extracted.requirements,
+    match,
+  };
+}
 
 /** A bullets field as lines, without its **bold** marks (#368). */
 const bulletLines = (bullets: string) =>

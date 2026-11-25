@@ -6,7 +6,7 @@ import { isCountryName } from "@/lib/country-names";
 import { BASICS_FIELDS, sameName, type BasicsField } from "@/lib/profile";
 import { BASICS_LABELS, importedProfileSchema, type ImportedProfile } from "@/lib/profile-import";
 
-import { system, type Task } from "./prompt-parts";
+import { stripHiddenCharacters, system, type Task } from "./prompt-parts";
 import { levelRange } from "@/lib/profile-levels";
 import {
   displayLink,
@@ -129,7 +129,7 @@ function checkedProfile(answer: z.infer<typeof answerSchema>, resume: string, to
   const haystack = normalized(resume);
   const inResume = (value: string) => !value.trim() || haystack.includes(normalized(value));
   const missing = (...values: string[]) => values.filter((value) => !inResume(value));
-  const clean = (value: string | null | undefined) => (value ?? "").trim();
+  const clean = (value: string | null | undefined) => stripHiddenCharacters(value ?? "").trim();
   const leftOut: string[] = [];
 
   // A year must be in the file: "2021", or "'21" (#371). A model adds a start year to "…, 2021" otherwise.
