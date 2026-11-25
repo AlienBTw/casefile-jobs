@@ -34,6 +34,8 @@ describe("stored settings", () => {
       baseUrl: null,
       model: null,
       apiKeyEnc: null,
+      hunterKeyEnc: null,
+      apolloKeyEnc: null,
       aiTimeoutSeconds: null,
       creativity: "BALANCED",
       strict: true,
