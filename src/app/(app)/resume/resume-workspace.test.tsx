@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -177,17 +177,17 @@ describe("ResumeWorkspace", () => {
   });
 
   it("saves the draft as your base theme (RES-4)", async () => {
+    const user = userEvent.setup();
     vi.mocked(saveTheme).mockImplementation(async ({ id, ...draft }) => ({
       ok: true,
       data: { ...draft, id: id ?? "c1", builtIn: false },
       toast: `Saved “${draft.name}”. It's now your base resume theme.`,
     }));
     render(<ResumeWorkspace {...props} />);
-    await userEvent.click(screen.getByRole("button", { name: /Make your own theme/ }));
-    await userEvent.clear(screen.getByLabelText("Theme name"));
-    await userEvent.type(screen.getByLabelText("Theme name"), "Blue airy");
-    await userEvent.click(within(screen.getByRole("radiogroup", { name: "Spacing" })).getByRole("radio", { name: "Airy" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save theme" }));
+    await user.click(screen.getByRole("button", { name: /Make your own theme/ }));
+    fireEvent.change(screen.getByLabelText("Theme name"), { target: { value: "Blue airy" } });
+    await user.click(within(screen.getByRole("radiogroup", { name: "Spacing" })).getByRole("radio", { name: "Airy" }));
+    await user.click(screen.getByRole("button", { name: "Save theme" }));
 
     expect(saveTheme).toHaveBeenCalledWith(
       expect.objectContaining({ id: null, name: "Blue airy", headFont: "GEIST", density: "AIRY" }),
