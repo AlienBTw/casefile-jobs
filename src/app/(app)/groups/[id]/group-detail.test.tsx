@@ -123,4 +123,23 @@ describe("GroupDetail", () => {
     await user.click(screen.getByRole("switch", { name: "ATS-safe single-column mode" }));
     expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
   });
+
+  it("renders inline ATS suggestion indicator on an affected shared resume unit", async () => {
+    const user = userEvent.setup();
+    const badUnits = demoResumeUnits().map((u) =>
+      u.id === "summary" ? { ...u, text: "- <b>Stuffed\u200B summary</b>" } : u,
+    );
+    render(
+      <GroupDetail
+        {...props}
+        group={{ ...props.group, units: badUnits }}
+        initialTab="resume"
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: /ATS .* for Summary/ });
+    await user.click(trigger);
+    expect(screen.getByText("ATS check · Summary")).toBeInTheDocument();
+    expect(screen.getByText("Hidden zero-width characters detected")).toBeInTheDocument();
+  });
 });
