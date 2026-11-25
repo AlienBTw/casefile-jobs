@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const jobHook = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+const actionsMock = vi.hoisted(() => ({
+  startFindRecruiterContacts: vi.fn(),
+  fetchSavedRecruiterContacts: vi.fn(),
+  forgetRecruiterContacts: vi.fn(),
+}));
+const jobActionsMock = vi.hoisted(() => ({
+  cancel: vi.fn(),
+  retry: vi.fn(),
+}));
+
+vi.mock("@/hooks/use-job", () => ({
+  useJob: () => jobHook.current,
+}));
+vi.mock("@/lib/recruiter/actions", () => actionsMock);
+vi.mock("@/lib/jobs/actions", () => jobActionsMock);
+
+import { RecruiterCard } from "./recruiter-card";
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  jobHook.current = null;
+});
+
+beforeEach(() => {
+  actionsMock.startFindRecruiterContacts.mockResolvedValue({ ok: true, data: { jobId: "job-1" } });
+  actionsMock.fetchSavedRecruiterContacts.mockResolvedValue({ ok: true, data: [] });
+  actionsMock.forgetRecruiterContacts.mockResolvedValue({ ok: true, data: { deleted: 1 } });
+  jobActionsMock.cancel.mockResolvedValue({ ok: true, data: null });
+  jobActionsMock.retry.mockResolvedValue({ ok: true, data: null });
+});
+
+describe("RecruiterCard", () => {
+  it("renders idle state and starts lookup only when clicked", async () => {
+    render(<RecruiterCard posting="Senior Engineer at Acme" company="Acme GmbH" postingUrl="https://acme.de/jobs/1" />);
+    expect(screen.getByText("Emails that might exist — verify before use.")).toBeInTheDocument();
+    expect(actionsMock.startFindRecruiterContacts).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Find recruiter contacts" }));
+    await waitFor(() =>
+      expect(actionsMock.startFindRecruiterContacts).toHaveBeenCalledWith({
+        posting: "Senior Engineer at Acme",
+        company: "Acme GmbH",
+        postingUrl: "https://acme.de/jobs/1",
+      }),
+    );
+  });
+
+  it("renders Found and Guess labels, source badges, mailto links, and per-contact Forget", async () => {
+    render(
+      <RecruiterCard
+        posting="Hiring"
+        company="Acme GmbH"
+        initialContacts={[
+          {
+            id: "c1",
+            company: "Acme GmbH",
+            name: "Jane Doe",
+            role: "Recruiter",
+            email: "jane@acme.de",
+            source: "hunter",
+            confidence: "found",
+            domain: "acme.de",
+            foundAt: new Date("2026-11-25T12:00:00Z"),
+          },
+          {
+            id: "c2",
+            company: "Acme GmbH",
+            name: "",
+            role: "",
+            email: "jobs@acme.de",
+            source: "pattern",
+            confidence: "guess",
+            domain: "acme.de",
+            foundAt: new Date("2026-11-25T12:00:00Z"),
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Found")).toBeInTheDocument();
+    expect(screen.getByText("Guess")).toBeInTheDocument();
+    expect(screen.getByText("Hunter")).toBeInTheDocument();
+    expect(screen.getByText("Pattern")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Email Jane Doe" })).toHaveAttribute("href", "mailto:jane@acme.de");
+
+    fireEvent.click(screen.getByRole("button", { name: "Forget jane@acme.de" }));
+    await waitFor(() => expect(actionsMock.forgetRecruiterContacts).toHaveBeenCalledWith({ ids: ["c1"] }));
+    await waitFor(() => expect(screen.queryByText("jane@acme.de")).not.toBeInTheDocument());
+  });
+
+  it("renders error alert with Retry and Back buttons when job fails", () => {
+    jobHook.current = { id: "job-1", type: "find-recruiter-contacts", status: "FAILED", step: null, error: "Hunter API error (401)", result: null };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Hunter API error (401)");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  });
+
+  it("renders MX-failure empty message when job finishes with domain null", async () => {
+    jobHook.current = { id: "job-1", type: "find-recruiter-contacts", status: "DONE", step: null, error: null, result: { contacts: [], domain: null } };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" />);
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't verify a mail server for this company — pattern guesses need one.")).toBeInTheDocument(),
+    );
+  });
+});

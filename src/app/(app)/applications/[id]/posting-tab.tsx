@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useId } from "react";
 
 import { FactList } from "@/components/fact-list";
+import { RecruiterCard } from "@/components/recruiter-card";
 import type { FactItem } from "@/lib/profile";
+import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
 
 import { sectionHref } from "../../profile/sections";
 
@@ -35,14 +37,18 @@ function shortLink(url: string): string {
  */
 export function PostingTab({
   applicationId,
+  company = "",
   posting,
   facts,
   setFacts,
+  recruiterContacts = [],
 }: {
   applicationId: string;
+  company?: string;
   posting: PostingData;
   facts: FactItem[];
   setFacts: (change: (facts: FactItem[]) => FactItem[]) => void;
+  recruiterContacts?: RecruiterContactView[];
 }) {
   const factsHint = useId();
   return (
@@ -71,6 +77,12 @@ export function PostingTab({
           placeholder="e.g. I met their design lead at Config last year. Or: lean on my research work."
         />
       </section>
+      <RecruiterCard
+        posting={posting.text}
+        company={company}
+        postingUrl={posting.url}
+        initialContacts={recruiterContacts}
+      />
       <div className="flex w-full max-w-[640px] flex-wrap justify-between gap-x-3 gap-y-1 text-meta text-muted">
         <span className="min-w-0">
           Job posting
