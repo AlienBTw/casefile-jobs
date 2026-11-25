@@ -16,8 +16,8 @@ export const startFindRecruiterContacts = action(
     domain: z.string().trim().max(300).optional(),
   }),
   async (input) => {
-    const job = await startJob(recruiterContactFinderJob, input);
-    return { jobId: job.id };
+    const jobId = await startJob(recruiterContactFinderJob, input);
+    return { jobId };
   },
 );
 
