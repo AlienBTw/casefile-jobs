@@ -87,11 +87,46 @@ describe("RecruiterCard", () => {
     expect(screen.getByText("Guess")).toBeInTheDocument();
     expect(screen.getByText("Hunter")).toBeInTheDocument();
     expect(screen.getByText("Pattern")).toBeInTheDocument();
+    expect(screen.getByText("Jane Doe")).toBeInTheDocument();
+    expect(screen.getByText("General inbox")).toBeInTheDocument();
+    expect(screen.getByText("jobs@acme.de")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Email Jane Doe" })).toHaveAttribute("href", "mailto:jane@acme.de");
+    expect(screen.getByRole("link", { name: "Email General inbox" })).toHaveAttribute("href", "mailto:jobs@acme.de");
+    expect(screen.getByRole("button", { name: "Copy jobs@acme.de" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forget jobs@acme.de" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Forget jane@acme.de" }));
     await waitFor(() => expect(actionsMock.forgetRecruiterContacts).toHaveBeenCalledWith({ ids: ["c1"] }));
     await waitFor(() => expect(screen.queryByText("jane@acme.de")).not.toBeInTheDocument());
+  });
+
+  it("labels found general inboxes as 'General inbox' while keeping badges and actions", () => {
+    render(
+      <RecruiterCard
+        posting="Apply at careers@acme.de"
+        company="Acme GmbH"
+        initialContacts={[
+          {
+            id: "c3",
+            company: "Acme GmbH",
+            name: "",
+            role: "",
+            email: "careers@acme.de",
+            source: "text",
+            confidence: "found",
+            domain: "acme.de",
+            foundAt: new Date("2026-11-25T12:00:00Z"),
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("General inbox")).toBeInTheDocument();
+    expect(screen.getByText("Found")).toBeInTheDocument();
+    expect(screen.getByText("Posting")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Email General inbox" })).toHaveAttribute("href", "mailto:careers@acme.de");
+    expect(screen.getByRole("button", { name: "Copy careers@acme.de" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forget careers@acme.de" })).toBeInTheDocument();
   });
 
   it("renders error alert with Retry and Back buttons when job fails", () => {
