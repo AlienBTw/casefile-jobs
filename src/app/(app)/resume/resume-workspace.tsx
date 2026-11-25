@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { setAtsMode } from "@/app/(app)/actions";
+import { AtsInlineBanner } from "@/components/ats-inline-hint";
 import { AtsReadinessPanel } from "@/components/ats-readiness-panel";
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
@@ -150,6 +151,8 @@ export function ResumeWorkspace({
         language,
         includeReferences,
       });
+  const headingAtsFindings = atsReport ? atsReport.findings.filter((f) => f.category === "headings" && f.severity !== "pass") : [];
+  const layoutAtsFindings = atsReport ? atsReport.findings.filter((f) => f.category === "layout" && f.severity === "warning") : [];
 
   // E11-3: opening or leaving the builder replaces the panel's controls, so
   // focus follows: to the theme's name, or back to the theme in use.
@@ -342,6 +345,14 @@ export function ResumeWorkspace({
               <TabsTrigger value="ats">ATS</TabsTrigger>
             </TabsList>
             <TabsContent value="themes">
+              <AtsInlineBanner
+                findings={layoutAtsFindings}
+                contextLabel="Theme layout"
+                compact
+                onOpenSummary={() => openPanel("ats")}
+                summaryLabel="ATS summary"
+                className="mb-4"
+              />
               <ThemePicker
                 themes={themes}
                 activeId={theme.id}
@@ -358,13 +369,23 @@ export function ResumeWorkspace({
             </TabsContent>
             <TabsContent value="customize">
               {draft && (
-                <ThemeBuilder
-                  draft={draft}
-                  onChange={setDraft}
-                  onSave={saveDraft}
-                  onCancel={() => openPanel("themes", true)}
-                  saving={saving}
-                />
+                <>
+                  <AtsInlineBanner
+                    findings={layoutAtsFindings}
+                    contextLabel="Theme layout"
+                    compact
+                    onOpenSummary={() => openPanel("ats")}
+                    summaryLabel="ATS summary"
+                    className="mb-4"
+                  />
+                  <ThemeBuilder
+                    draft={draft}
+                    onChange={setDraft}
+                    onSave={saveDraft}
+                    onCancel={() => openPanel("themes", true)}
+                    saving={saving}
+                  />
+                </>
               )}
             </TabsContent>
             <TabsContent value="sections">
@@ -373,6 +394,8 @@ export function ResumeWorkspace({
                 includeReferences={includeReferences}
                 sections={sections}
                 sidebar={hasSidebar(theme.layout)}
+                atsFindings={headingAtsFindings}
+                onResetHeadings={() => void changeSections({ ...sections, titles: {} })}
                 onChange={(next) => void changeSections(next)}
               />
             </TabsContent>

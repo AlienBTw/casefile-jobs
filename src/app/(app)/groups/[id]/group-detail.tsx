@@ -33,7 +33,7 @@ import type { Trimmed, Unit } from "@/lib/application-data";
 import type { SuggestedOfferMatch } from "@/lib/posting-groups";
 import type { ProfileData } from "@/lib/profile";
 import type { SectionLayout } from "@/lib/resume-sections";
-import { evaluateAtsReadiness, type AtsTarget } from "@/lib/ats-readiness";
+import { evaluateAtsReadiness, findingsForUnit, type AtsTarget } from "@/lib/ats-readiness";
 import { statusInfo } from "@/lib/status";
 import { effectiveResumeLayout, FIT_LEVELS, hasSidebar, type ThemeData } from "@/lib/themes";
 
@@ -294,6 +294,21 @@ export function GroupDetail({
   });
   const atsActionCount = atsReport.errorCount + atsReport.warningCount;
 
+  const liveUnitAts = (unitId: string) => (draftText: string) => {
+    const nextUnits = units.map((entry) => (entry.id === unitId ? { ...entry, text: draftText } : entry));
+    const nextReport = evaluateAtsReadiness({
+      profile,
+      units: nextUnits,
+      theme,
+      effectiveLayout: effectiveResumeLayout(theme.layout, { atsMode, followThemeLayout: followLayout }),
+      sections,
+      language: group.language,
+      includeReferences: sections.withReferences === true,
+      target: atsTarget,
+    });
+    return findingsForUnit(nextReport, unitId);
+  };
+
   const renderUnit: UnitRenderer = ({ id, className, head, children }) => {
     const unit = units.find((entry) => entry.id === id);
     if (!unit) return plainUnit({ id, className, head, children });
@@ -309,6 +324,8 @@ export function GroupDetail({
         flashing={false}
         highlight={null}
         landing={null}
+        atsFindings={findingsForUnit(atsReport, id)}
+        liveAtsFindings={liveUnitAts(id)}
         onEdit={() => setEditingUnitId(id)}
         onCancel={() => setEditingUnitId(null)}
         onSave={(text) => saveUnitText(unit, text)}
