@@ -328,6 +328,9 @@ const settingsSchema = z.object({
   notifiedVersion: z.string().nullable().catch(null),
   /** Pairs of posting keys ("SOURCE:externalId") manually split with "Not the same job", so scans and backfills never re-merge them. */
   splitPostingPairs: json(z.array(z.tuple([z.string(), z.string()]))).catch([]),
+  // Recruiter contact finder BYOK keys (Feature 5); encrypted like API keys and never exported.
+  hunterKeyEnc: z.string().nullable().catch(null),
+  apolloKeyEnc: z.string().nullable().catch(null),
 });
 export type SettingsData = z.output<typeof settingsSchema>;
 

@@ -28,6 +28,10 @@ export const OPENROUTER_SCORING_KEY: SecretKind = { purpose: "openrouter-scoring
 export const GOOGLE_TOKEN: SecretKind = { purpose: "google-token-encryption", associatedData: "dossier google token v1" };
 /** The Google OAuth client's secret, entered in Settings → Google. */
 export const GOOGLE_CLIENT_SECRET: SecretKind = { purpose: "google-client-secret-encryption", associatedData: "dossier google client secret v1" };
+/** Hunter.io BYOK API key for recruiter contact lookups (Feature 5). */
+export const HUNTER_KEY: SecretKind = { purpose: "hunter-key-encryption", associatedData: "dossier hunter key v1" };
+/** Apollo.io BYOK API key for recruiter contact lookups (Feature 5). */
+export const APOLLO_KEY: SecretKind = { purpose: "apollo-key-encryption", associatedData: "dossier apollo key v1" };
 
 const VERSION = "v1";
 const IV_BYTES = 12;
