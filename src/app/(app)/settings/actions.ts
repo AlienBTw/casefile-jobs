@@ -32,7 +32,8 @@ import { prisma } from "@/lib/prisma";
 import { loadScoringConfig, SCORER_KEY_CONTEXT, scoringView } from "@/lib/scoring/config";
 import { testScorer } from "@/lib/scoring";
 import { SCORER_INFO, SCORERS } from "@/lib/scoring/scorers";
-import { applySecretChange, JOB_SOURCE_KEY } from "@/lib/secrets";
+import { APOLLO_KEY, applySecretChange, HUNTER_KEY, JOB_SOURCE_KEY } from "@/lib/secrets";
+import { recruiterKeysView } from "@/lib/recruiter/keys-view";
 
 import { seedBuiltIns } from "../../../../prisma/seed/built-ins";
 import { DOCUMENTS_TO_WRITE, isArchiveDays, isJobRetention } from "@/lib/settings";
@@ -382,6 +383,24 @@ export const saveOpenRouterScoringModel = action(z.object({ model: z.string().tr
 
 /** "Test connection" for a scoring model: one short question, timed. It costs a few dozen tokens. */
 export const testScoringModel = action(z.object({ scorer: z.enum(SCORERS) }), async ({ scorer }) => testScorer(scorer, TEST_TIMEOUT_MS));
+
+/** Saves or clears a Hunter or Apollo BYOK key (Feature 5), encrypted at rest. */
+export const saveRecruiterKey = action(
+  z.object({
+    provider: z.enum(["hunter", "apollo"]),
+    change: z.discriminatedUnion("action", [
+      z.object({ action: z.literal("set"), value: z.string().trim().min(1).max(1000) }),
+      z.object({ action: z.literal("clear") }),
+    ]),
+  }),
+  async ({ provider, change }) => {
+    const current = await loadSettings();
+    const settingKey = provider === "hunter" ? "hunterKeyEnc" : "apolloKeyEnc";
+    const secretKind = provider === "hunter" ? HUNTER_KEY : APOLLO_KEY;
+    await saveSettings({ [settingKey]: applySecretChange(secretKind, current[settingKey], change) });
+    return recruiterKeysView(await loadSettings());
+  },
+);
 
 /**
  * Saves the settings that are a plain choice or switch, each as it changes

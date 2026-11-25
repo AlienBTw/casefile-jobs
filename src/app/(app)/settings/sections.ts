@@ -5,6 +5,7 @@ export const SETTINGS_SECTIONS = [
   { id: "scoring", label: "Scoring" },
   { id: "jobs", label: "Job search" },
   { id: "agent", label: "Job agent" },
+  { id: "recruiter", label: "Recruiter contacts" },
   { id: "google", label: "Google" },
   { id: "notifications", label: "Notifications" },
   { id: "connector", label: "MCP connector" },
@@ -20,7 +21,7 @@ export type SettingsPage = SettingsSectionId | "overview";
 /** The overview's groups, and the section list's (E34-2, E34-3). */
 export const SETTINGS_GROUPS: readonly { label: string; sections: readonly SettingsSectionId[] }[] = [
   { label: "Writing", sections: ["ai", "documents", "scoring"] },
-  { label: "Finding work", sections: ["jobs", "agent"] },
+  { label: "Finding work", sections: ["jobs", "agent", "recruiter"] },
   { label: "Connected", sections: ["google", "notifications", "connector"] },
   { label: "Your data · About", sections: ["data", "about"] },
 ];
