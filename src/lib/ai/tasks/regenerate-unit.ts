@@ -3,15 +3,19 @@ import { z } from "zod";
 import { DocumentKind, type Tone } from "@/generated/prisma/enums";
 import { SIGN_OFF_UNIT, type Extracted, type Unit } from "@/lib/application-data";
 import { emailParts } from "@/lib/application-email";
+import { aiFixableAtsFindings, evaluateAtsReadiness } from "@/lib/ats-readiness";
 import { isFrameUnit } from "@/lib/letter-frame";
 import type { ProfileData } from "@/lib/profile";
 import { TONES } from "@/lib/tones";
 import { bulletLines, isBulletUnit } from "@/lib/unit-text";
 
+import { AiError } from "../errors";
 import { guardSources, guardUnits } from "../fact-guard";
 
 import {
   applicationFacts,
+  atsRulesForPrompt,
+  ATS_TERMINOLOGY_RULE,
   candidateFacts,
   COVER_LETTER_APPROACH,
   CREATIVITY,
@@ -19,13 +23,14 @@ import {
   languageRule,
   NO_EM_DASHES,
   profileForPrompt,
+  stripUnsafeAtsMarkup,
   system,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const REGENERATE_UNIT_VERSION = "regenerate-unit@6";
+const REGENERATE_UNIT_VERSION = "regenerate-unit@7";
 
 /** What the letter's frame parts are, for the model (E8-11). */
 const FRAME_PARTS: Record<string, string> = {
@@ -71,52 +76,94 @@ export const regenerateUnit: Task<RegenerateInput, Unit> = async (provider, inpu
   const bullets = isBulletUnit(unit.id);
   const isProject = unit.id.startsWith("project:");
   const what = DOCUMENT_NAMES[kind];
-  const answer = await provider.complete({
+  const targetLanguage = options.language ?? extracted.language;
+  const atsDoc = kind === DocumentKind.COVER_LETTER ? "cover-letter" : kind === DocumentKind.RESUME ? "resume" : null;
+  const systemPrompt = system(
+    `You write a new version of one part of a candidate's ${what} for one job, as JSON with the new text.`,
+    `Keep its purpose and about its length, but phrase it differently from the current version, and don't repeat what other parts already say.${
+      bullets
+        ? isProject
+          ? " It's a project: answer 1–3 bullets, one per line, each starting with a verb, without bullet characters."
+          : " It's a role: answer 2–5 bullets, one per line, each starting with a verb, without bullet characters."
+        : ""
+    }`,
+    // The letter's greeting and address block aren't where its argument goes.
+    kind === DocumentKind.COVER_LETTER && !isFrameUnit(unit.id) && COVER_LETTER_APPROACH,
+    kind !== DocumentKind.RESUME && `Tone: ${TONES[tone].label}. ${TONES[tone].description}`,
+    kind === DocumentKind.COVER_LETTER && FRAME_PARTS[unit.id],
+    kind === DocumentKind.EMAIL && EMAIL_PARTS[unit.id],
+    truthfulness(options.strict),
+    atsDoc && ATS_TERMINOLOGY_RULE,
+    atsDoc && atsRulesForPrompt({ document: atsDoc, language: targetLanguage }),
+    candidateFacts(profile, facts),
+    CREATIVITY[options.creativity],
+    languageRule(options.language),
+    UNTRUSTED_POSTING,
+    NO_EM_DASHES,
+  );
+  const baseMessages = [
+    {
+      role: "user" as const,
+      content: [
+        `The candidate's profile:\n${profileForPrompt(profile)}`,
+        `The job:\n${jobForPrompt(extracted, null)}`,
+        `The whole ${what} now:\n${JSON.stringify(document, null, 2)}`,
+        applicationFacts(facts),
+        `Write a new version of "${unit.label}" (${unit.id}). Its current text:\n${unit.text}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    },
+  ];
+
+  // An English sign-off stays the tone's.
+  const english = /^english$/i.test(options.language ?? extracted.language ?? "English");
+  const buildAndCheck = (answer: z.infer<typeof answerSchema>) => {
+    const cleaned = stripUnsafeAtsMarkup(answer.text);
+    const text = bullets ? bulletLines(cleaned) : cleaned;
+    const updated = { ...unit, text: unit.id === SIGN_OFF_UNIT && english ? TONES[tone].signOff : text || unit.text };
+    if (kind !== DocumentKind.RESUME) return { unit: updated, fixable: [] as ReturnType<typeof aiFixableAtsFindings> };
+    const nextDoc = document.map((entry) => (entry.id === unit.id ? updated : entry));
+    const report = evaluateAtsReadiness({ profile, units: nextDoc, language: targetLanguage });
+    const fixable = aiFixableAtsFindings(report).filter((f) => f.unitIds?.includes(unit.id));
+    return { unit: updated, fixable };
+  };
+
+  const firstAnswer = await provider.complete({
     task: "regenerate-unit",
-    system: system(
-      `You write a new version of one part of a candidate's ${what} for one job, as JSON with the new text.`,
-      `Keep its purpose and about its length, but phrase it differently from the current version, and don't repeat what other parts already say.${
-        bullets
-          ? isProject
-            ? " It's a project: answer 1–3 bullets, one per line, each starting with a verb, without bullet characters."
-            : " It's a role: answer 2–5 bullets, one per line, each starting with a verb, without bullet characters."
-          : ""
-      }`,
-      // The letter's greeting and address block aren't where its argument goes.
-      kind === DocumentKind.COVER_LETTER && !isFrameUnit(unit.id) && COVER_LETTER_APPROACH,
-      kind !== DocumentKind.RESUME && `Tone: ${TONES[tone].label}. ${TONES[tone].description}`,
-      kind === DocumentKind.COVER_LETTER && FRAME_PARTS[unit.id],
-      kind === DocumentKind.EMAIL && EMAIL_PARTS[unit.id],
-      truthfulness(options.strict),
-      candidateFacts(profile, facts),
-      CREATIVITY[options.creativity],
-      languageRule(options.language),
-      UNTRUSTED_POSTING,
-      NO_EM_DASHES,
-    ),
-    messages: [
-      {
-        role: "user",
-        content: [
-          `The candidate's profile:\n${profileForPrompt(profile)}`,
-          `The job:\n${jobForPrompt(extracted, null)}`,
-          `The whole ${what} now:\n${JSON.stringify(document, null, 2)}`,
-          applicationFacts(facts),
-          `Write a new version of "${unit.label}" (${unit.id}). Its current text:\n${unit.text}`,
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      },
-    ],
+    system: systemPrompt,
+    messages: baseMessages,
     schema: answerSchema,
     schemaName: "new_text",
     creativity: options.creativity,
     signal: options.signal,
   });
-  const text = bullets ? bulletLines(answer.text) : answer.text.trim();
-  // An English sign-off stays the tone's.
-  const english = /^english$/i.test(options.language ?? extracted.language ?? "English");
-  const updated = { ...unit, text: unit.id === SIGN_OFF_UNIT && english ? TONES[tone].signOff : text || unit.text };
+  let current = buildAndCheck(firstAnswer);
+
+  if (current.fixable.length > 0) {
+    try {
+      const issues = current.fixable.map((f) => `- ${f.title}: ${f.explanation} Fix: ${f.fix}`).join("\n");
+      const retryAnswer = await provider.complete({
+        task: "regenerate-unit",
+        system: systemPrompt,
+        messages: [
+          ...baseMessages,
+          { role: "assistant", content: JSON.stringify(firstAnswer) },
+          { role: "user", content: `That rewrite triggered ATS readiness issues:\n${issues}\n\nRewrite it once more fixing those issues using only facts from the profile.` },
+        ],
+        schema: answerSchema,
+        schemaName: "new_text",
+        creativity: options.creativity,
+        signal: options.signal,
+      });
+      const retried = buildAndCheck(retryAnswer);
+      if (retried.fixable.length <= current.fixable.length) current = retried;
+    } catch (error) {
+      if (options.signal?.aborted || (error instanceof AiError && error.kind === "cancelled")) throw error;
+    }
+  }
+
+  const updated = current.unit;
   return {
     // The letter's recipient and greeting aren't claims about the candidate.
     data:

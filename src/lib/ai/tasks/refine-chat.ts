@@ -6,14 +6,18 @@ import { emailParts } from "@/lib/application-email";
 import { isFrameUnit } from "@/lib/letter-frame";
 import type { ProfileData } from "@/lib/profile";
 import { TONES } from "@/lib/tones";
-import { isVerbatimUnit } from "@/lib/unit-text";
+import { bulletLines, isBulletUnit, isVerbatimUnit } from "@/lib/unit-text";
 
 import { guardSources, unverifiedFacts } from "../fact-guard";
 
 import {
   applicationFacts,
+  atsRulesForPrompt,
+  atsTargetForTask,
+  ATS_TERMINOLOGY_RULE,
   candidateFacts,
   CREATIVITY,
+  extractSupportedTargetTerms,
   jobForPrompt,
   languageRule,
   NO_EM_DASHES,
@@ -21,13 +25,14 @@ import {
   requirementTexts,
   servedRequirements,
   SERVES_RULE,
+  stripUnsafeAtsMarkup,
   system,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const REFINE_CHAT_VERSION = "refine-chat@10";
+const REFINE_CHAT_VERSION = "refine-chat@11";
 
 const answerSchema = z.object({
   reply: z.string(),
@@ -90,9 +95,29 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
   const { request, history, target, viewing, resume, letter, email = [], profile, extracted, match = null, tone, facts, posting } = input;
   const requirements = requirementTexts(extracted, match);
   const looking = viewing ? LOOKING_AT[viewing] : null;
+  const atsTarget = atsTargetForTask(extracted, match);
+  const { supported, unsupported } = extractSupportedTargetTerms(profile, atsTarget);
+  const targetLanguage = options.language ?? extracted.language;
   const answer = await provider.complete({
     task: "refine-chat",
-    system: system(INSTRUCTIONS, SERVES_RULE, `Current letter tone: ${TONES[tone].label}.`, truthfulness(options.strict), candidateFacts(profile, facts), CREATIVITY[options.creativity], languageRule(options.language), UNTRUSTED_POSTING, NO_EM_DASHES),
+    system: system(
+      INSTRUCTIONS,
+      SERVES_RULE,
+      `Current letter tone: ${TONES[tone].label}.`,
+      truthfulness(options.strict),
+      ATS_TERMINOLOGY_RULE,
+      atsRulesForPrompt({
+        document: viewing === DocumentKind.COVER_LETTER ? "cover-letter" : "resume",
+        supportedTerms: supported,
+        unsupportedTerms: unsupported,
+        language: targetLanguage,
+      }),
+      candidateFacts(profile, facts),
+      CREATIVITY[options.creativity],
+      languageRule(options.language),
+      UNTRUSTED_POSTING,
+      NO_EM_DASHES,
+    ),
     messages: [
       {
         role: "user",
@@ -126,7 +151,8 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
   if (!answer.declined) {
     for (const edit of answer.edits) {
       const unit = documents[edit.document].find((entry) => entry.id === edit.unitId);
-      const text = edit.text.trim();
+      const cleaned = stripUnsafeAtsMarkup(edit.text);
+      const text = unit && isBulletUnit(unit.id) ? bulletLines(cleaned) : cleaned;
       // A certification, publication or custom section stays as the candidate wrote it (#293, #218, #298).
       if (unit && text && text !== unit.text && !isVerbatimUnit(unit.id)) {
         // E6-6: in strict mode, note what the profile and posting don't back.
