@@ -1,6 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { atsTargetFromApplications, evaluateAtsReadiness, tokenizeAtsTerms } from "@/lib/ats-readiness";
+import {
+  aiFixableAtsFindings,
+  atsRulesForPrompt,
+  atsTargetFromApplications,
+  checkCoverLetterAts,
+  evaluateAtsReadiness,
+  extractSupportedTargetTerms,
+  findingsForSection,
+  findingsForUnit,
+  sanitizeCoverLetterUnits,
+  sanitizeResumeUnitsForAts,
+  stripUnsafeAtsMarkup,
+  tokenizeAtsTerms,
+} from "@/lib/ats-readiness";
 import { demoProfile, demoResumeUnits } from "@/lib/demo-profile";
 import { DEFAULT_SECTION_LAYOUT } from "@/lib/resume-sections";
 import { BUILT_IN_THEMES } from "@/lib/themes";
@@ -264,5 +277,99 @@ describe("evaluateAtsReadiness (deterministic, zero AI)", () => {
 
   it("tokenizes C#, C++, .NET, Node.js, and CI/CD cleanly", () => {
     expect(tokenizeAtsTerms("C++ C# .NET Node.js CI/CD")).toEqual(["cplusplus", "csharp", "dotnet", "nodejs", "cicd"]);
+  });
+
+  it("detects AI content hygiene errors and attaches section/unitId/owner metadata", () => {
+    const profile = demoProfile();
+    const brokenUnits = demoResumeUnits().map((u) => {
+      if (u.id === "summary") return { ...u, text: "Design\u200B <span style='display:none'>hack</span> Figma Figma Figma" };
+      if (u.id === "experience:e1") return { ...u, text: "- Led portal\n• Built system" };
+      if (u.id === "skills") return { ...u, text: "Figma · figma" };
+      if (u.id === "project:p1") return { ...u, text: "   " };
+      return u;
+    });
+
+    const report = evaluateAtsReadiness({ profile, units: brokenUnits, theme: editorial });
+    expect(report.status).toBe("issues");
+    expect(report.findings.map((f) => f.id)).toEqual(
+      expect.arrayContaining([
+        "content-hidden-chars",
+        "content-unsafe-markup",
+        "content-leading-bullet-glyphs",
+        "content-keyword-stuffing",
+        "content-empty-unit",
+      ]),
+    );
+    expect(findingsForUnit(report, "summary").map((f) => f.id)).toEqual(
+      expect.arrayContaining(["content-hidden-chars", "content-unsafe-markup", "content-keyword-stuffing"]),
+    );
+    expect(findingsForUnit(report, "experience:e1").map((f) => f.id)).toContain("content-leading-bullet-glyphs");
+    expect(findingsForSection(report, "projects").map((f) => f.id)).toContain("content-empty-unit");
+    expect(aiFixableAtsFindings(report).length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("builds shared prompt rules, partitions supported terms, and deterministically sanitizes resume and cover letter units", () => {
+    const profile = {
+      ...demoProfile(),
+      skills: [...demoProfile().skills, { id: "skill-extra", name: "TypeScript", group: "" }],
+    };
+    const target = {
+      label: "Senior Product Designer",
+      requirements: [
+        { text: "Strong Figma skills", kind: "skill" as const, skill: "Figma", years: null, language: null },
+        { text: "Strong TypeScript skills", kind: "skill" as const, skill: "TypeScript", years: null, language: null },
+        { text: "Kubernetes", kind: "skill" as const, skill: "Kubernetes", years: null, language: null },
+      ],
+    };
+
+    const { supported, unsupported } = extractSupportedTargetTerms(profile, target);
+    expect(supported).toEqual(["Figma", "TypeScript"]);
+    expect(unsupported).toEqual(["Kubernetes"]);
+
+    const promptText = atsRulesForPrompt({
+      document: "resume",
+      supportedTerms: supported,
+      unsupportedTerms: unsupported,
+      language: "English",
+    });
+    expect(promptText).toContain("Standard headings");
+    expect(promptText).toContain("Parseable contact block");
+    expect(promptText).toContain("Consistent dates");
+    expect(promptText).toContain("Layout-safe linear text");
+    expect(promptText).toContain("Profile-supported posting terms to include verbatim where natural: Figma, TypeScript.");
+    expect(promptText).toContain("Posting terms NOT in the candidate's profile (NEVER fabricate, claim, or add as skills): Kubernetes.");
+
+    expect(stripUnsafeAtsMarkup("<div>Hello\u200B</div>\n| A | B |\n| --- | --- |\n| 1 | 2 |\nfoo\t\tbar")).toBe(
+      "Hello\nA · B\n1 · 2\nfoo bar",
+    );
+
+    const dirtyUnits = demoResumeUnits().map((u) => {
+      if (u.id === "summary") return { ...u, text: "<b>Calm\u200B designer</b>" };
+      if (u.id === "experience:e1") return { ...u, text: "- Led portal\n• Built tokens" };
+      if (u.id === "skills") return { ...u, text: "Figma · figma" };
+      if (u.id === "project:p1") return { ...u, text: "" };
+      return u;
+    });
+
+    const sanitized = sanitizeResumeUnitsForAts({ profile, units: dirtyUnits, target });
+    expect(sanitized.find((u) => u.id === "summary")?.text).toBe("Calm designer");
+    expect(sanitized.find((u) => u.id === "experience:e1")?.text).toBe("Led portal\nBuilt tokens");
+    expect(sanitized.find((u) => u.id === "skills")?.text).toBe("Figma · TypeScript");
+    expect(sanitized.find((u) => u.id === "project:p1")?.text).toBe(profile.projects[0].bullets);
+
+    const reportAfter = evaluateAtsReadiness({ profile, units: sanitized, theme: editorial, target });
+    expect(reportAfter.errorCount).toBe(0);
+    expect(aiFixableAtsFindings(reportAfter)).toEqual([]);
+
+    const dirtyLetter = [
+      { id: "paragraph:1", label: "Opening", text: "Hello\u200B <b>team</b>." },
+      { id: "sign-off", label: "Sign-off", text: "Warm regards," },
+    ];
+    expect(checkCoverLetterAts(dirtyLetter).map((f) => f.id)).toEqual(
+      expect.arrayContaining(["content-hidden-chars", "content-unsafe-markup"]),
+    );
+    const cleanLetter = sanitizeCoverLetterUnits(dirtyLetter);
+    expect(cleanLetter[0].text).toBe("Hello team.");
+    expect(checkCoverLetterAts(cleanLetter)).toEqual([]);
   });
 });
