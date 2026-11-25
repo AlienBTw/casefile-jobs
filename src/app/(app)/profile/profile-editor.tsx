@@ -206,7 +206,7 @@ export function ProfileEditor({
                   : "border-line-card bg-card",
             )}
           >
-            ATS summary
+            ATS summary{" "}
             <span className={cn("text-xs font-normal", atsReport.errorCount > 0 ? "text-error" : atsActionCount > 0 ? "text-warning" : "text-muted")}>
               {atsReport.status === "ready"
                 ? "Ready · see full ATS check on Base resume"

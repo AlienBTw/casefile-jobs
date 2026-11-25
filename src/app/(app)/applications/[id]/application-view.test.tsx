@@ -1587,4 +1587,58 @@ describe("ATS readiness panel on ApplicationView", () => {
     expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
     expect(screen.getByText("Linear single-column layout")).toBeInTheDocument();
   });
+
+  it("docks the ATS summary panel outside the composer container so the dock cannot overlap it, and closes via button or Escape", async () => {
+    const user = userEvent.setup();
+    render(<ApplicationView {...props} initialAtsOpen={true} />);
+
+    const atsHeading = screen.getByRole("heading", { name: "ATS readiness" });
+    const atsAside = atsHeading.closest("[data-ats-panel]");
+    expect(atsAside).not.toBeNull();
+
+    const composerSection = screen.getByRole("region", { name: "Composer" });
+    // Composer's floating wrapper is `position: absolute` inside `[--composer-space:15rem]`;
+    // the ATS summary aside must be a sibling outside that container so they never overlap.
+    const composerCanvasWrapper = composerSection.closest('[class*="--composer-space"]');
+    expect(composerCanvasWrapper).not.toBeNull();
+    expect(composerCanvasWrapper!.contains(atsAside)).toBe(false);
+    expect(atsAside!.contains(composerSection)).toBe(false);
+
+    const closeBtn = within(atsAside as HTMLElement).getByRole("button", { name: "Close ATS readiness summary" });
+    closeBtn.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("heading", { name: "ATS readiness" })).not.toBeInTheDocument();
+
+    const atsTrigger = screen.getByRole("button", { name: /ATS ·/ });
+    expect(atsTrigger).toHaveFocus();
+    await user.click(atsTrigger);
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close ATS readiness summary" }));
+    expect(screen.queryByRole("heading", { name: "ATS readiness" })).not.toBeInTheDocument();
+  });
+
+  it("shows inline ATS indicator on affected units and updates ATS suggestions live while editing", async () => {
+    const user = userEvent.setup();
+    const unitsWithAtsIssue = demoResumeUnits().map((u) =>
+      u.id === "summary" ? { ...u, text: "<b>Calm\u200B designer</b>" } : u,
+    );
+    render(<ApplicationView {...props} resume={{ ...props.resume!, units: unitsWithAtsIssue }} />);
+
+    const badge = screen.getByRole("button", { name: /ATS .* for Summary/ });
+    await user.click(badge);
+    expect(screen.getByText("ATS check · Summary")).toBeInTheDocument();
+    expect(screen.getByText("Hidden zero-width characters detected")).toBeInTheDocument();
+
+    const summaryUnit = screen.getByRole("group", { name: "Summary" });
+    await user.click(within(summaryUnit).getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "Edit Summary" });
+    const inlineBanner = screen.getByRole("region", { name: "ATS suggestions for Summary" });
+    expect(inlineBanner).toHaveTextContent("Hidden zero-width characters detected");
+    expect(inlineBanner).toHaveTextContent("ATS-unsafe HTML, table, or multi-tab formatting");
+
+    await user.clear(editor);
+    await user.type(editor, "Senior product designer focused on usable workflows.");
+    expect(screen.queryByRole("region", { name: "ATS suggestions for Summary" })).not.toBeInTheDocument();
+  });
 });

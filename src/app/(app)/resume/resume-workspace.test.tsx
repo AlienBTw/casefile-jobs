@@ -313,4 +313,30 @@ describe("ATS readiness & single-column mode on Base resume", () => {
       .map((h) => h.textContent);
     expect(linearHeadings[0]).toBe("Profile");
   });
+
+  it("shows inline ATS heading warning in Sections tab with keyboard-accessible reset, and layout hint in Themes tab", async () => {
+    const user = userEvent.setup();
+    render(
+      <ResumeWorkspace
+        {...props}
+        sections={{ ...DEFAULT_SECTION_LAYOUT, titles: { experience: "My Journey" } }}
+        initialPanel="sections"
+      />,
+    );
+
+    const headingBanner = screen.getByRole("region", { name: "ATS suggestions for Section headings" });
+    expect(headingBanner).toHaveTextContent("Non-standard heading “My Journey”");
+
+    const resetBtn = within(headingBanner).getByRole("button", { name: "Reset headings" });
+    resetBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(saveResumeSections).toHaveBeenCalledWith(expect.objectContaining({ profileId: "p1", titles: {} }));
+    expect(screen.queryByRole("region", { name: "ATS suggestions for Section headings" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Themes" }));
+    const layoutBanner = screen.getByRole("region", { name: "ATS suggestions for Theme layout" });
+    expect(layoutBanner).toHaveTextContent("Multi-column sidebar layout");
+    await user.click(within(layoutBanner).getByRole("button", { name: "ATS summary" }));
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
+  });
 });

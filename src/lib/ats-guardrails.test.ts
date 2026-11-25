@@ -5,9 +5,10 @@ import { describe, expect, it } from "vitest";
 import { ResumeDocument } from "@/components/documents/resume-document";
 import { ATS_TERMINOLOGY_RULE, stripHiddenCharacters } from "@/lib/ai/tasks/prompt-parts";
 import { MockProvider } from "@/lib/ai/providers/mock";
-import { tailorResume, writeCoverLetter, type TaskOptions } from "@/lib/ai/tasks";
+import { refineChat, regenerateUnit, tailorResume, writeCoverLetter, type TaskOptions } from "@/lib/ai/tasks";
 import type { Extracted, Match } from "@/lib/application-data";
-import { demoProfile, demoResumeUnits } from "@/lib/demo-profile";
+import { aiFixableAtsFindings, evaluateAtsReadiness } from "@/lib/ats-readiness";
+import { demoLetterUnits, demoProfile, demoResumeUnits } from "@/lib/demo-profile";
 import { BUILT_IN_THEMES } from "@/lib/themes";
 
 import sample from "../../prisma/seed/prototype-sample.json";
@@ -162,5 +163,218 @@ describe("ATS truthfulness & anti-stuffing guardrails", () => {
     // Raw HTML injection is escaped as visible text rather than rendered as a hidden DOM element
     expect(html).not.toMatch(/<span[^>]*style=/i);
     expect(html).toContain("&lt;span style=&quot;");
+  });
+});
+
+describe("AI resume creation/tailoring passes ATS readiness with zero errors", () => {
+  const editorial = BUILT_IN_THEMES.find((t) => t.id === "editorial")!;
+
+  it("ensures an AI-generated general resume passes the ATS checker with 0 errors", async () => {
+    const generalExtracted: Extracted = {
+      title: "Product Designer",
+      company: null,
+      role: "Product Designer",
+      location: null,
+      mode: null,
+      salary: null,
+      deadline: null,
+      requirements: [],
+      asksForReferences: false,
+      language: "English",
+    };
+    const provider = new MockProvider({
+      reply: () => ({
+        summary: "Senior product designer focused on calm, accessible software.",
+        roles: [
+          { id: "e1", bullets: ["Led carrier portal redesign for 4,000+ dispatchers", "Built design system across six teams"] },
+          { id: "e2", bullets: ["Designed mobile note-taking app for field researchers"] },
+          { id: "e3", bullets: ["Delivered accessible web projects for public sector clients"] },
+        ],
+        projects: [{ id: "p1", bullets: ["Built Figma plugin converting design tokens into CSS variables"] }],
+        skills: ["Design systems", "Figma", "User research", "Prototyping"],
+        education: [],
+      }),
+    });
+
+    const { data: units } = await tailorResume(
+      provider,
+      { profile, extracted: generalExtracted, match: null, facts: [], posting: "" },
+      options,
+    );
+
+    const report = evaluateAtsReadiness({ profile, units, theme: editorial, language: "English" });
+    expect(report.errorCount).toBe(0);
+    expect(aiFixableAtsFindings(report)).toEqual([]);
+  });
+
+  it("ensures a tailored resume passes with 0 errors and surfaces only user-decision gaps", async () => {
+    const tailoredProfile = {
+      ...profile,
+      skills: [...profile.skills, { id: "skill-ts", name: "TypeScript", group: "" }],
+    };
+    const jobExtracted: Extracted = {
+      ...extracted,
+      requirements: [
+        ...extracted.requirements,
+        { text: "Strong TypeScript skills", kind: "skill", skill: "TypeScript", years: null, language: null },
+      ],
+    };
+    const jobMatch: Match = {
+      items: [
+        { requirement: "Figma", result: "covered", skill: "Figma", experienceIds: ["e2"], note: null },
+        { requirement: "TypeScript", result: "covered", skill: "TypeScript", experienceIds: [], note: null },
+        { requirement: "Kubernetes", result: "gap", skill: null, experienceIds: [], note: null, addable: "Kubernetes" },
+      ],
+    };
+
+    const provider = new MockProvider({
+      reply: () => ({
+        summary: "Product designer experienced with Figma and Design systems.",
+        roles: [
+          { id: "e1", bullets: ["Led carrier portal redesign and maintained Design systems"] },
+          { id: "e2", bullets: ["Prototyped workflows in Figma and ran User research"] },
+        ],
+        projects: [{ id: "p1", bullets: ["Built open-source Figma tokens plugin"] }],
+        // Deliberately omits profile-supported TypeScript and attempts unsupported Kubernetes
+        skills: ["Figma", "Design systems", "Kubernetes"],
+        education: [],
+      }),
+    });
+
+    const { data: units } = await tailorResume(
+      provider,
+      { profile: tailoredProfile, extracted: jobExtracted, match: jobMatch, facts: [], posting },
+      options,
+    );
+
+    // Deterministic sanitizer restores supported TypeScript and drops unsupported Kubernetes in 1 call
+    expect(provider.calls).toHaveLength(1);
+    const target = { label: "Senior Product Designer", requirements: jobExtracted.requirements, match: jobMatch };
+    const report = evaluateAtsReadiness({ profile: tailoredProfile, units, theme: editorial, target });
+    expect(report.errorCount).toBe(0);
+    expect(aiFixableAtsFindings(report)).toEqual([]);
+    expect(report.keywords?.missingSupported).toEqual([]);
+    expect(report.keywords?.missingUnsupported.map((k) => k.term)).toEqual(["Kubernetes"]);
+  });
+
+  it("auto-corrects deterministic AI output issues in a single call", async () => {
+    const provider = new MockProvider({
+      reply: () => ({
+        summary: "<b>Product\u200B designer</b>",
+        roles: [{ id: "e1", bullets: ["- Led portal redesign", "• Built design system"] }],
+        projects: [{ id: "p1", bullets: [] }],
+        skills: ["Figma", "figma"],
+        education: [],
+      }),
+    });
+
+    const { data: units } = await tailorResume(provider, { profile, extracted, match, facts: [], posting }, options);
+    expect(provider.calls).toHaveLength(1);
+    expect(units.find((u) => u.id === "summary")?.text).toBe("Product designer");
+    expect(units.find((u) => u.id === "experience:e1")?.text).toBe("Led portal redesign\nBuilt design system");
+    expect(units.find((u) => u.id === "project:p1")?.text).toBe(profile.projects[0].bullets);
+    expect(units.find((u) => u.id === "skills")?.text).toBe("Figma");
+
+    const report = evaluateAtsReadiness({
+      profile,
+      units,
+      theme: editorial,
+      target: { label: "Senior Product Designer", requirements: extracted.requirements, match },
+    });
+    expect(report.errorCount).toBe(0);
+    expect(aiFixableAtsFindings(report)).toEqual([]);
+  });
+
+  it("regenerates at most once when non-deterministic ATS issues remain after sanitization", async () => {
+    const replies = [
+      // Attempt 1: keyword stuffing in summary (non-deterministic to fix without rewrite)
+      {
+        summary: "Figma Figma Figma Figma Figma Figma designer.",
+        roles: [{ id: "e1", bullets: ["Led redesign"] }],
+        projects: [{ id: "p1", bullets: ["Built Figma plugin"] }],
+        skills: ["Figma"],
+        education: [],
+      },
+      // Attempt 2: clean rewritten output
+      {
+        summary: "Senior product designer focused on Figma design systems.",
+        roles: [{ id: "e1", bullets: ["Led redesign"] }],
+        projects: [{ id: "p1", bullets: ["Built Figma plugin"] }],
+        skills: ["Figma"],
+        education: [],
+      },
+    ];
+    const provider = new MockProvider({ reply: () => replies.shift() });
+
+    const { data: units } = await tailorResume(provider, { profile, extracted, match, facts: [], posting }, options);
+    expect(provider.calls).toHaveLength(2);
+    expect(provider.calls[1].messages.at(-1)?.content).toContain("ATS readiness issues");
+    expect(units.find((u) => u.id === "summary")?.text).toBe("Senior product designer focused on Figma design systems.");
+
+    const report = evaluateAtsReadiness({
+      profile,
+      units,
+      theme: editorial,
+      target: { label: "Senior Product Designer", requirements: extracted.requirements, match },
+    });
+    expect(report.errorCount).toBe(0);
+    expect(aiFixableAtsFindings(report)).toEqual([]);
+
+    // Verify retry cap is strictly 1 even if attempt 2 still has issues
+    const alwaysBad = new MockProvider({
+      reply: () => ({
+        summary: "Figma Figma Figma Figma Figma Figma designer.",
+        roles: [{ id: "e1", bullets: ["Led redesign"] }],
+        projects: [{ id: "p1", bullets: ["Built Figma plugin"] }],
+        skills: ["Figma"],
+        education: [],
+      }),
+    });
+    await tailorResume(alwaysBad, { profile, extracted, match, facts: [], posting }, options);
+    expect(alwaysBad.calls).toHaveLength(2);
+  });
+
+  it("feeds deterministic ATS rules and sanitizers into regenerateUnit, refineChat, and writeCoverLetter", async () => {
+    const resume = demoResumeUnits();
+    const regenProvider = new MockProvider({ reply: () => ({ text: "- <b>Clean\u200B bullet</b>" }) });
+    const regen = await regenerateUnit(
+      regenProvider,
+      { kind: "RESUME", unit: resume[1], document: resume, profile, extracted, tone: "WARM", facts: [], posting },
+      options,
+    );
+    expect(regenProvider.calls[0].system).toContain("ATS rules (must pass automated ATS readiness checks");
+    expect(regen.data.text).toBe("Clean bullet");
+
+    const chatProvider = new MockProvider({
+      reply: () => ({
+        reply: "Updated.",
+        edits: [{ document: "RESUME", unitId: "experience:e1", text: "• <em>Refined\u200B bullet</em>" }],
+        tone: null,
+        declined: false,
+      }),
+    });
+    const refined = await refineChat(
+      chatProvider,
+      { request: "Tighten", history: [], target: null, resume, letter: demoLetterUnits(), profile, extracted, match, tone: "WARM", facts: [], posting },
+      options,
+    );
+    expect(chatProvider.calls[0].system).toContain("ATS rules (must pass automated ATS readiness checks");
+    expect(refined.data.edits[0].text).toBe("Refined bullet");
+
+    const letterProvider = new MockProvider({
+      reply: () => ({
+        recipient: "Ledgerly · Hiring team",
+        greeting: "Dear Ledgerly team,",
+        paragraphs: [{ label: "Opening", text: "<div>I\u200B bring Figma experience.</div>" }],
+        signOff: "Warm regards,",
+      }),
+    });
+    const letter = await writeCoverLetter(
+      letterProvider,
+      { profile, extracted, match, tone: "WARM", facts: [], posting },
+      options,
+    );
+    expect(letterProvider.calls[0].system).toContain("ATS rules (must pass automated ATS readiness checks");
+    expect(letter.data.find((u) => u.id === "paragraph:1")?.text).toBe("I bring Figma experience.");
   });
 });
