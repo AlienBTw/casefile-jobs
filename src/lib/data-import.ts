@@ -171,6 +171,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.emailMessage.deleteMany();
       await tx.application.deleteMany();
       await tx.groupResume.deleteMany();
+      await tx.recruiterContact.deleteMany();
       // Every profile, and with it its own rows (E24-1).
       await tx.profile.deleteMany();
       await tx.experience.deleteMany();
@@ -250,6 +251,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
         ),
       });
       const groupIds = new Set(groupResumes.map((group) => group.id));
+      await tx.recruiterContact.createMany({ data: data.recruiterContacts ?? [] });
       await tx.application.createMany({
         data: applications.map((application) => ({
           ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote"),

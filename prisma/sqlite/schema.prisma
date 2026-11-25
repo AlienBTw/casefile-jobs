@@ -1464,3 +1464,25 @@ model NotificationDelivery {
   @@index([status, nextAt])
   @@index([createdAt])
 }
+
+/// Saved recruiter / hiring-contact results from the finder (Feature 5):
+/// company, name, role, email, provenance and confidence. Minimal storage
+/// with per-contact and forget-all controls.
+model RecruiterContact {
+  id         String   @id @default(cuid())
+  company    String   @default("")
+  name       String   @default("")
+  role       String   @default("")
+  email      String
+  /// "text" | "pattern" | "hunter" | "apollo"
+  source     String   @default("")
+  /// "found" | "guess"
+  confidence String   @default("found")
+  domain     String   @default("")
+  foundAt    DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([company, email])
+  @@index([company, foundAt])
+}
