@@ -53,7 +53,7 @@ const baseProps = {
   workplace: {
     workplace: {
       modes: ["HYBRID" as const],
-      radiusKm: 50,
+      radiusKm: 50 as const,
       otherPlaces: [],
       remoteOpenTo: "country" as const,
       remoteCountries: [],
