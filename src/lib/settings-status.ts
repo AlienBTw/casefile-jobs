@@ -57,6 +57,7 @@ export type StatusInputs = {
     /** What stops it running at all, such as a portal without its key. */
     setupProblem: string | null;
   };
+  recruiter: { hunter: boolean; apollo: boolean; savedCount: number };
   google: { status: "not-configured" | "disconnected" | "connected"; email: string | null; canRead: boolean; canUseCalendar: boolean; lastSync: string | null; problem: string | null };
   notifications: { channels: readonly { name: string; summary: string; paused: boolean }[]; lastSent: string | null };
   connector: { on: boolean };
@@ -179,6 +180,18 @@ function aboutStatus({ about }: StatusInputs): SectionStatus {
   return on(`You have ${about.version}, the latest`, meta, about.version);
 }
 
+function recruiterStatus({ recruiter }: StatusInputs): SectionStatus {
+  const providers = [recruiter.hunter && "Hunter", recruiter.apollo && "Apollo"].filter(Boolean);
+  const saved = plural(recruiter.savedCount, "saved contact");
+  if (providers.length > 0) {
+    return on(`${providers.join(" and ")} connected`, `${saved} · plus regex and MX`, providers.join(" · "));
+  }
+  if (recruiter.savedCount > 0) {
+    return on(saved, "Regex and MX only · optional Hunter/Apollo keys", saved);
+  }
+  return off("Regex and MX only", "Optional Hunter and Apollo keys");
+}
+
 /** Every section's status. */
 export function settingsStatus(inputs: StatusInputs) {
   const { now } = inputs;
@@ -188,6 +201,7 @@ export function settingsStatus(inputs: StatusInputs) {
     scoring: scoringStatus(inputs),
     jobs: jobsStatus(inputs, now),
     agent: agentStatus(inputs, now),
+    recruiter: recruiterStatus(inputs),
     google: googleStatus(inputs),
     notifications: notificationsStatus(inputs),
     connector: inputs.connector.on ? on("Use Casefile Jobs from Claude and other MCP apps", "On") : off("Use Casefile Jobs from Claude and other MCP apps", "Off"),

@@ -18,6 +18,8 @@ import { portalsOf } from "@/lib/library";
 import { listChannels, listDeliveries } from "@/lib/notifications/store";
 import { prisma } from "@/lib/prisma";
 import { isPrivateAddress } from "@/lib/private-host";
+import { countRecruiterContacts } from "@/lib/recruiter/contacts-data";
+import { recruiterKeysView } from "@/lib/recruiter/keys-view";
 import { scoringProblem } from "@/lib/scoring";
 import { loadScoringConfig } from "@/lib/scoring/config";
 import { SCORER_INFO } from "@/lib/scoring/scorers";
@@ -117,7 +119,7 @@ async function googleInputs(): Promise<StatusInputs["google"]> {
 export async function loadSettingsStatus(now = new Date()): Promise<SettingsStatus> {
   const settings = await loadSettings();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const [ai, jobs, agent, google, scoringConfig, scoredThisMonth, channels, deliveries, backups, applications] = await Promise.all([
+  const [ai, jobs, agent, google, scoringConfig, scoredThisMonth, channels, deliveries, backups, applications, savedContacts] = await Promise.all([
     aiInputs(settings),
     jobsInputs(),
     agentInputs(settings, now),
@@ -128,7 +130,9 @@ export async function loadSettingsStatus(now = new Date()): Promise<SettingsStat
     listDeliveries(),
     listBackups(),
     prisma.application.count({ where: { awaitingReview: false } }),
+    countRecruiterContacts(),
   ]);
+  const recruiterKeys = recruiterKeysView(settings);
   const update = availableUpdate(settings);
   return settingsStatus({
     now,
@@ -137,6 +141,7 @@ export async function loadSettingsStatus(now = new Date()): Promise<SettingsStat
     scoring: { name: SCORER_INFO[scoringConfig.scorer].name, problem: await scoringProblem(scoringConfig), scoredThisMonth },
     jobs,
     agent,
+    recruiter: { hunter: recruiterKeys.hunter === "set", apollo: recruiterKeys.apollo === "set", savedCount: savedContacts },
     google,
     notifications: { channels: channels.map((channel) => ({ name: channel.name, summary: channel.summary, paused: channel.pausedAt !== null })), lastSent: deliveries[0] ? `${deliveries[0].event}, ${deliveries[0].when}` : null },
     connector: { on: settings.connectorEnabledAt !== null },

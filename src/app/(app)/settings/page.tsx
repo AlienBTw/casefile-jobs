@@ -40,6 +40,7 @@ import { DocumentsSection } from "./documents-section";
 import { GoogleSection } from "./google-section";
 import { GoogleNotice } from "./google-notice";
 import { JobSearchSection } from "./job-search-section";
+import { RecruiterSection } from "./recruiter-section";
 import { ScoringSection } from "./scoring-section";
 import { AboutSection, type AboutFacts, type UsagePingView } from "./about-section";
 import { ConnectorSection } from "./connector-section";
@@ -48,6 +49,8 @@ import { settingsSectionFromParam } from "./sections";
 import { SettingsOverview } from "./settings-overview";
 import { SettingsScreen } from "./settings-screen";
 import { listProfiles, profileSearchDefaults } from "@/lib/profiles";
+import { countRecruiterContacts } from "@/lib/recruiter/contacts-data";
+import { recruiterKeysView } from "@/lib/recruiter/keys-view";
 import { listChannels, listDeliveries } from "@/lib/notifications/store";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -97,6 +100,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         />
       ) : section === "notifications" ? (
         <NotificationsSection initial={{ channels: await listChannels(), log: await listDeliveries() }} />
+      ) : section === "recruiter" ? (
+        <RecruiterSection initial={recruiterKeysView(settings)} savedCount={await countRecruiterContacts()} />
       ) : section === "google" ? (
         <>
           <GoogleNotice outcome={typeof params.google === "string" ? params.google : null} />
