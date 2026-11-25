@@ -12,6 +12,7 @@ import { RECRUITER_STEPS } from "@/lib/jobs/application-steps";
 import type { RecruiterContactFinderResult } from "@/lib/jobs/recruiter-contact-finder";
 import { fetchSavedRecruiterContacts, forgetRecruiterContacts, startFindRecruiterContacts } from "@/lib/recruiter/actions";
 import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
+import { contactDisplayName } from "@/lib/recruiter/display";
 
 const SOURCE_LABELS: Record<string, string> = {
   text: "Posting",
@@ -209,7 +210,7 @@ export function RecruiterCard({
             </p>
             <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card">
               {contacts.map((contact) => {
-                const displayName = contact.name.trim() || contact.email.split("@")[0] || "Hiring contact";
+                const displayName = contactDisplayName(contact);
                 const isGuess = contact.confidence === "guess";
                 return (
                   <li key={contact.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
