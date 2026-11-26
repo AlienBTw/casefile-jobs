@@ -13,6 +13,9 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 
 ### Changed
 - Rebranded the standalone project identity to **Casefile Jobs** (`AlienBTw/casefile-jobs`) across the web app, desktop app, static site, documentation, package manifests, Docker Compose, and GitHub workflows.
+- Updated the brand mark to the Newsreader serif **"C" mark** across `BrandMark`, `src/app/icon.svg`, `src/app/favicon.ico`, `src/app/apple-icon.png`, `desktop/assets/icon.png`, `site/index.html`, and `site/og.png`.
+- Replaced legacy Dossier screenshots and `demo.gif` in `.github/images/` with optimized Casefile Jobs demo screenshots (dashboard, applications board, application detail with recruiter contacts card, base resume with ATS check, profile, positions, new application, and settings) and updated `README.md` and `site/og.png`.
+- Updated mock server URLs in `site/index.html` from `dossier.example.com` to `casefile.example.com`.
 - Updated repository, releases, upgrade guide, and AGPL-3.0 Section 13 source links to `https://github.com/AlienBTw/casefile-jobs`.
 - Removed AienTech Discord, GitHub Sponsors, and Buy Me a Coffee links and funding configuration.
 - Disabled upstream AienTech telemetry (`telemetry.dossier.aien.me`) and stopped querying `api.dossier.aien.me` for announcements or the portal catalog unless `DOSSIER_API_URL` is explicitly configured by the operator.
