@@ -19,6 +19,9 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Updated repository, releases, upgrade guide, and AGPL-3.0 Section 13 source links to `https://github.com/AlienBTw/casefile-jobs`.
 - Removed AienTech Discord, GitHub Sponsors, and Buy Me a Coffee links and funding configuration.
 - Disabled upstream AienTech telemetry (`telemetry.dossier.aien.me`) and stopped querying `api.dossier.aien.me` for announcements or the portal catalog unless `DOSSIER_API_URL` is explicitly configured by the operator.
+- Replaced the embedded YouTube tour on the static site with a self-hosted Casefile Jobs product tour (`site/tour.mp4` and `site/tour-poster.jpg`, recorded by `scripts/record-tour.ts`) with chapter navigation and updated `site/build.sh` and `site/main.js`.
+- Retook all 11 documentation screenshots in `.github/images/` against a production build (removing the Next.js dev badge) with populated demo states for `calendar.png`, `inbox.png`, `find-jobs.png`, and `settings.png`, and removed the orphaned `e2e/readme-video.ts` generator.
+- Fixed stale documentation and example URLs in `DEVELOPMENT.md`, `.env.example`, `src/lib/env.ts`, and `site/index.html`.
 - Preserved `DOSSIER_*` environment variables, database names, cookies, export/theme format identifiers, and internal code symbols for compatibility with existing self-hosted setups and data exports.
 - Migrated legacy `website`, `linkedin`, and `github` `ProfileField` rows (and `schemaVersion <= 16` exports) into ordered `ProfileLink` entries without data loss, while keeping personal link URLs redacted from MCP connector profile output.
 

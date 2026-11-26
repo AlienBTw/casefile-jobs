@@ -130,18 +130,26 @@
 
       <div class="wrap hero__stage">
         <div class="theatre" data-theatre>
-          <div class="player" data-player data-parallax-root>
-            <a class="player__poster" href="https://youtu.be/kygD5cApjqA" data-video-play>
+          <div class="player" id="tour-video" data-player data-parallax-root>
+            <video
+              data-tour-video
+              src="tour.mp4"
+              poster="tour-poster.jpg"
+              controls
+              preload="metadata"
+              playsinline
+              aria-label="Casefile Jobs product tour: from first run and profile to tailored resumes, recruiter contacts, inbox, and calendar"
+            ></video>
+            <button type="button" class="player__poster" data-video-play aria-label="Play the tour video">
               <img class="player__shot" src="images/application.png" width="2880" height="1800" alt="" fetchpriority="high">
               <span class="player__copy">
-                <span class="player__eyebrow">The tour <i aria-hidden="true"></i> 3:25</span>
+                <span class="player__eyebrow">The tour <i aria-hidden="true"></i> 1:03</span>
                 <span class="player__title">From install to your first <em>tailored resume.</em></span>
               </span>
-              <span class="player__play">
+              <span class="player__play" aria-hidden="true">
                 <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
-                <span class="sr-only">Play the video</span>
               </span>
-            </a>
+            </button>
           </div>
 
           <div class="float float--funnel" data-parallax="-0.06" aria-hidden="true">
@@ -170,16 +178,16 @@
         </div>
 
         <ol class="chapters" aria-label="Chapters in the video">
-          <li><a href="https://youtu.be/kygD5cApjqA" data-video-play data-start="0"><span>0:00</span>Install</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=53" data-video-play data-start="53"><span>0:53</span>Choose a model</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=77" data-video-play data-start="77"><span>1:17</span>Import a resume</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=108" data-video-play data-start="108"><span>1:48</span>Paste a posting</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=135" data-video-play data-start="135"><span>2:15</span>Tailored resume</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=150" data-video-play data-start="150"><span>2:30</span>Letter and email</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=162" data-video-play data-start="162"><span>2:42</span>Themes</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=174" data-video-play data-start="174"><span>2:54</span>Board and calendar</a></li>
+          <li><a href="#tour-video" data-video-play data-start="0"><span>0:00</span>Sign in &amp; settings</a></li>
+          <li><a href="#tour-video" data-video-play data-start="8"><span>0:08</span>Profile</a></li>
+          <li><a href="#tour-video" data-video-play data-start="15"><span>0:15</span>Resume &amp; ATS</a></li>
+          <li><a href="#tour-video" data-video-play data-start="22"><span>0:22</span>Find jobs</a></li>
+          <li><a href="#tour-video" data-video-play data-start="27"><span>0:27</span>New application</a></li>
+          <li><a href="#tour-video" data-video-play data-start="36"><span>0:36</span>Tailored docs</a></li>
+          <li><a href="#tour-video" data-video-play data-start="47"><span>0:47</span>Recruiter contacts</a></li>
+          <li><a href="#tour-video" data-video-play data-start="52"><span>0:52</span>Board &amp; inbox</a></li>
         </ol>
-        <p class="player__note">The video plays from YouTube, and nothing loads from there until you press play. <a href="https://youtu.be/kygD5cApjqA">Watch it on YouTube</a></p>
+        <p class="player__note">Self-hosted tour recorded with demo data. <a href="tour.mp4" download="casefile-jobs-tour.mp4">Download MP4</a></p>
       </div>
 
       <div class="wrap models">
@@ -413,7 +421,7 @@
             </div>
             <figure role="tabpanel" id="panel-tour" aria-labelledby="tab-tour">
               <img src="images/application-recruiter.png" width="1440" height="900" loading="lazy" alt="Application detail page in Casefile Jobs showing the Recruiter and hiring contacts card">
-              <figcaption>The dashboard, the board, a new application from a pasted posting, refining it in the chat, and switching themes. Played at 1.2× speed with a stand-in AI that answers at once.</figcaption>
+              <figcaption>Application detail in Casefile Jobs, showing application facts and the recruiter &amp; hiring contacts finder.</figcaption>
             </figure>
             <figure role="tabpanel" id="panel-board" aria-labelledby="tab-board" hidden>
               <img src="images/applications.png" width="3360" height="1800" loading="lazy" alt="The applications board, with columns from draft to offer">
