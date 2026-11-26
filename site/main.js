@@ -142,30 +142,41 @@ if (floats.length && stage) {
   drift();
 }
 
-// The tour video. Nothing comes from YouTube until someone presses play; without
-// scripts, or with a modifier key, these are plain links to the video.
+// The self-hosted tour video. Clicking the poster or any chapter seeks to the
+// chapter's timestamp and starts playback.
 const player = document.querySelector("[data-player]");
 const theatre = document.querySelector("[data-theatre]");
+const tourVideo = player?.querySelector("[data-tour-video]");
 const playLinks = [...document.querySelectorAll("[data-video-play]")];
+const chapterLinks = playLinks.filter((el) => el.dataset.start !== undefined);
+
 const showVideo = (start) => {
-  let video = player.querySelector("iframe");
-  if (!video) {
-    video = document.createElement("iframe");
-    video.title = "Casefile Jobs (built on Dossier): tailored resumes and cover letters, self-hosted";
-    video.allow = "autoplay; encrypted-media; picture-in-picture; web-share";
-    video.allowFullscreen = true;
-    // YouTube refuses to play an embed that sends no referrer.
-    video.referrerPolicy = "strict-origin-when-cross-origin";
-    player.append(video);
-  }
-  video.src = `https://www.youtube-nocookie.com/embed/kygD5cApjqA?autoplay=1&rel=0&playsinline=1&start=${start}`;
+  if (!tourVideo || !player || !theatre) return;
   theatre.classList.add("is-playing");
-  video.focus({ preventScroll: true });
+  if (Number.isFinite(start)) tourVideo.currentTime = start;
+  tourVideo.play().catch(() => {});
+  tourVideo.focus({ preventScroll: true });
   const box = player.getBoundingClientRect();
   if (box.top < 88 || box.bottom > window.innerHeight) {
     player.scrollIntoView({ block: "center", behavior: reducedMotion.matches ? "auto" : "smooth" });
   }
 };
+
+if (tourVideo) {
+  tourVideo.addEventListener("play", () => theatre?.classList.add("is-playing"));
+  tourVideo.addEventListener("timeupdate", () => {
+    const t = tourVideo.currentTime;
+    let active = null;
+    for (const link of chapterLinks) {
+      if (t >= Number(link.dataset.start ?? 0)) active = link;
+    }
+    for (const link of chapterLinks) {
+      if (link === active) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    }
+  });
+}
+
 for (const link of playLinks) {
   link.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
