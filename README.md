@@ -29,11 +29,30 @@ It's for one person on a small server: one password, your data in your own Postg
 
 **Or download the desktop app** for Windows or Linux from the [latest release](https://github.com/AlienBTw/casefile-jobs/releases/latest). It runs Casefile Jobs on your computer with nothing else to install, or opens a Casefile Jobs you host. See [Desktop app](https://github.com/AlienBTw/casefile-jobs/wiki/Desktop-app).
 
-## Demo
+## Screenshots
 
-![Casefile Jobs in use: the dashboard, dragging a card on the board, a new application from a pasted posting, refining the tailored resume in the chat, the cover letter, and switching resume themes](.github/images/demo.gif)
+![Casefile Jobs dashboard showing the application funnel, week-by-week chart, and Casefile C logo in the sidebar](.github/images/dashboard.png)
 
-<sub>Recorded with the demo data (Jane Doe is made up) and a stand-in AI server that answers at once, played at 1.2× speed. With a real model, reading a posting and writing the documents takes from a few seconds to a few minutes.</sub>
+<table>
+  <tr>
+    <td width="50%"><img src=".github/images/applications.png" alt="Applications board in Casefile Jobs with columns from Draft to Offer"><br>Every application on a board, from draft to offer</td>
+    <td width="50%"><img src=".github/images/application-recruiter.png" alt="Application detail page in Casefile Jobs showing the Recruiter and hiring contacts card"><br>Application detail: facts and recruiter &amp; hiring contacts</td>
+  </tr>
+  <tr>
+    <td><img src=".github/images/resume.png" alt="Base resume workspace in Casefile Jobs showing the live resume preview and deterministic ATS readiness check"><br>The base resume workspace with twelve themes and the ATS readiness check</td>
+    <td><img src=".github/images/settings.png" alt="Casefile Jobs settings overview showing AI provider, Documents, Scoring, Job search, Recruiter contacts, Google, Notifications, and MCP connector"><br>Settings: AI provider, documents, job sources, recruiter contacts, and backups</td>
+  </tr>
+  <tr>
+    <td><img src=".github/images/application.png" alt="Application detail page in Casefile Jobs showing the tailored resume and refinement chat"><br>An application: the tailored resume, and a chat to refine it</td>
+    <td><img src=".github/images/profile.png" alt="Profile editor in Casefile Jobs with structured sections and profile strength meter"><br>One profile that every resume and letter comes from</td>
+  </tr>
+  <tr>
+    <td><img src=".github/images/find-jobs.png" alt="Positions job search view in Casefile Jobs"><br>Find jobs and start an application from a posting</td>
+    <td><img src=".github/images/new-application.png" alt="New application screen in Casefile Jobs"><br>Start a new application from any job posting</td>
+  </tr>
+</table>
+
+<sub>The screenshots show the demo data: Jane Doe is made up.</sub>
 
 ## Features
 
@@ -51,31 +70,6 @@ It's for one person on a small server: one password, your data in your own Postg
 - **Gmail and Calendar (optional):** connect your Google account to send an application from your own address with its PDFs attached, see employers' replies next to each application, have the AI read what they ask and draft your answer from your profile, offer interview times you're free, and see your month and the week ahead on the dashboard, with interviews kept in step with Google Calendar both ways. Nothing is sent without your confirmation. Set it up by entering your Google OAuth client in Settings → Google, or with `DOSSIER_GOOGLE_CLIENT_ID` and `DOSSIER_GOOGLE_CLIENT_SECRET` (see [Connecting Gmail and Calendar](https://github.com/AlienBTw/casefile-jobs/wiki/Connecting-Gmail-and-Calendar)).
 - **Track:** a board and a table of every application, and a dashboard with your funnel (last 30 days, 90 days or all time), a week-by-week chart, what's worth a look next, upcoming interviews included, and a calendar.
 - **Your data:** export and import everything as one file, nightly backups, and Delete everything.
-
-## Screenshots
-
-![The dashboard: your funnel, a week-by-week chart and what's worth a look next](.github/images/dashboard.png)
-
-<table>
-  <tr>
-    <td width="50%"><img src=".github/images/application.png" alt="An application with its tailored resume and the chat that refines it"><br>An application: the tailored resume, and a chat to refine it</td>
-    <td width="50%"><img src=".github/images/new-application.png" alt="A new application, showing how the profile matches the posting's requirements"><br>A new application: how you match the posting</td>
-  </tr>
-  <tr>
-    <td><img src=".github/images/applications.png" alt="The applications board, with columns from draft to offer"><br>Every application on a board, from draft to offer</td>
-    <td><img src=".github/images/find-jobs.png" alt="Find jobs: postings near the profile's city, with one open"><br>Find jobs and start an application from a posting</td>
-  </tr>
-  <tr>
-    <td><img src=".github/images/resume.png" alt="The base resume next to its themes"><br>The base resume, with twelve themes and a theme builder</td>
-    <td><img src=".github/images/profile.png" alt="The profile editor, with its sections and strength meter"><br>One profile that every resume and letter comes from</td>
-  </tr>
-  <tr>
-    <td><img src=".github/images/inbox.png" alt="The inbox: employers' replies from Gmail, what each one asks, and mail to link to an application"><br>Replies from Gmail, read by the AI, with answers it drafts</td>
-    <td><img src=".github/images/calendar.png" alt="The dashboard on a wide window, with the calendar beside the cards: the month, and the week ahead with an interview among the Google Calendar's events"><br>Your interviews and Google Calendar on the dashboard, kept in step</td>
-  </tr>
-</table>
-
-<sub>The screenshots show the demo data: Jane Doe is made up.</sub>
 
 ## Run it on your computer
 
