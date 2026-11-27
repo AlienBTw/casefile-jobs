@@ -122,12 +122,38 @@ describe("ResumeDocument", () => {
     expect(screen.getByText("Mar 2021 – Present")).toBeInTheDocument();
   });
 
-  it("adds references only when enabled", () => {
+  it("adds references only when enabled, omits when profile has none, and stacks linearly in ATS mode", () => {
     const { rerender } = render(<ResumeDocument theme={theme("editorial")} profile={profile} paper="A4" />);
     expect(screen.queryByRole("heading", { name: "References" })).not.toBeInTheDocument();
     rerender(<ResumeDocument theme={theme("editorial")} profile={profile} paper="A4" includeReferences />);
     expect(screen.getByRole("heading", { name: "References" })).toBeInTheDocument();
     expect(screen.getByText("Former manager, Northwind Logistics")).toBeInTheDocument();
+    expect(screen.getByText("john.doe@example.com")).toBeInTheDocument();
+
+    // No empty References heading when the profile has no non-empty references.
+    rerender(<ResumeDocument theme={theme("editorial")} profile={{ ...profile, references: [] }} paper="A4" includeReferences />);
+    expect(screen.queryByRole("heading", { name: "References" })).not.toBeInTheDocument();
+
+    // ATS mode stacks references into a single column.
+    rerender(
+      <ResumeDocument
+        theme={theme("modern")}
+        profile={{
+          ...profile,
+          references: [
+            ...profile.references,
+            { id: "r2", name: "Maria Rossi", relation: "Staff Engineer", company: "Fieldnote", email: "maria.rossi+verylongdepartmentname@example-company.org", phone: "+31 6 9876 5432" },
+          ],
+        }}
+        paper="A4"
+        layout="SINGLE"
+        atsMode
+        includeReferences
+      />,
+    );
+    const grid = screen.getByText("John Doe").closest("div")!.parentElement!;
+    expect(grid.className).toMatch(/referencesSingle/);
+    expect(screen.getByText("Maria Rossi")).toBeInTheDocument();
   });
 
   it("puts the line about a role's company under its title, as written, tailored or not (#257)", () => {
