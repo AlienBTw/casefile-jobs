@@ -11,7 +11,7 @@ import { AiError, createProvider } from "@/lib/ai";
 import { applyApiKeyChange } from "@/lib/ai/api-key";
 import { keyEnding, keyStateOf, loadAiConfig, loadAiSettingsView, resolveAiConfig, sameServer } from "@/lib/ai/config";
 import { AI_TIMEOUT_LIMITS, type KeyState } from "@/lib/ai/provider-options";
-import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
+import { DOCUMENT_LANGUAGES, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import { deleteAllBackups } from "@/lib/backups";
 import { env } from "@/lib/env";
 import { JobSearchError, testSource } from "@/lib/job-search";
@@ -416,7 +416,7 @@ export const updateSettings = action(
     paper: z.enum(PaperSize).optional(),
     dateFormat: z.enum(DateFormat).optional(),
     defaultTone: z.enum(Tone).optional(),
-    /** A language name, or null for the posting's language. */
+    /** A language name, POSTING_LANGUAGE_SETTING, or null to reset to English. */
     docLanguage: z.string().trim().min(1).max(60).nullable().optional(),
     fileNamePattern: z.string().max(200).optional(),
     includeRefs: z.boolean().optional(),
@@ -438,7 +438,14 @@ export const updateSettings = action(
  * documents in it. A name already in the list, in any case, is just picked.
  */
 export const addDocumentLanguage = action(
-  z.object({ name: z.string().trim().min(1, "Type a language first.").max(60) }),
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Type a language first.")
+      .max(60)
+      .refine((value) => value !== POSTING_LANGUAGE_SETTING && value !== "__other", "Type a language name."),
+  }),
   async ({ name }) => {
     const { customLanguages } = await loadSettings();
     const known = [...DOCUMENT_LANGUAGES.map((language) => language.name), ...customLanguages];

@@ -70,6 +70,7 @@ export default async function NewApplicationPage({ searchParams }: PageProps<"/n
       groupResumes={groupResumes}
       initialGroupId={typeof groupParam === "string" ? groupParam : null}
       docLanguage={settings.docLanguage}
+      customLanguages={settings.customLanguages}
       startFrom={points.map(({ at, ...point }) => ({ ...point, when: `${point.from === "saved" ? "Saved" : "Agent"} · ${updatedAgo(at).toLowerCase()}` }))}
       // A first-run helper: only until the first application exists (E7-1).
       samplePosting={applications === 0 ? DEMO_POSTING : null}

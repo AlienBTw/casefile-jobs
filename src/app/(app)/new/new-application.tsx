@@ -10,6 +10,7 @@ import type { Tone } from "@/generated/prisma/enums";
 import { useJob } from "@/hooks/use-job";
 import type { DocumentsToWrite } from "@/lib/settings";
 import { withSkillAdded, type Extracted } from "@/lib/application-data";
+import { DEFAULT_DOCUMENT_LANGUAGE, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import type { PostingFit } from "@/lib/fit";
 import type { GroupResumeSummary } from "@/lib/group-resumes";
 import { cancel, retry } from "@/lib/jobs/actions";
@@ -160,8 +161,10 @@ export type NewApplicationProps = {
   startFrom?: readonly StartFrom[];
   /** Each profile's roles, for "Where you used it" on a gap (E30-5). */
   roles?: Readonly<Record<string, readonly { id: string; label: string }[]>>;
-  /** Settings → Documents' language, or null to follow the posting (E31-3). */
+  /** Settings → Documents' language (defaults to English), or POSTING_LANGUAGE_SETTING to follow the posting (E31-3). */
   docLanguage?: string | null;
+  /** Custom languages saved in Settings → Documents. */
+  customLanguages?: readonly string[];
   /** Existing group resumes the user can reuse instead of tailoring from scratch. */
   groupResumes?: readonly GroupResumeSummary[];
   /** Preselected group resume id when started from `/groups/[id]`. */
@@ -189,7 +192,8 @@ export function NewApplication({
   defaultProfileId,
   startFrom = [],
   roles = {},
-  docLanguage = null,
+  docLanguage = DEFAULT_DOCUMENT_LANGUAGE,
+  customLanguages = [],
   groupResumes = [],
   initialGroupId = null,
 }: NewApplicationProps) {
@@ -559,7 +563,13 @@ export function NewApplication({
         onTone={(tone) => update({ tone })}
         language={draft.language ?? ""}
         onLanguage={(language) => update({ language })}
-        languages={{ fallback: docLanguage ? `${docLanguage}, from Settings` : `${read?.extracted.language || "English"}, like the posting` }}
+        languages={{
+          fallback:
+            docLanguage === POSTING_LANGUAGE_SETTING
+              ? `${read?.extracted.language || DEFAULT_DOCUMENT_LANGUAGE}, like the posting`
+              : `${docLanguage || DEFAULT_DOCUMENT_LANGUAGE}, from Settings`,
+          custom: customLanguages,
+        }}
         note={draft.note}
         onNote={(note) => update({ note })}
         groupResumes={groupResumes.filter((g) => !g.profileId || !profileId || g.profileId === profileId)}
