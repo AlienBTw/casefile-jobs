@@ -25,12 +25,13 @@ import {
   profileForPrompt,
   stripUnsafeAtsMarkup,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const REGENERATE_UNIT_VERSION = "regenerate-unit@7";
+const REGENERATE_UNIT_VERSION = "regenerate-unit@8";
 
 /** What the letter's frame parts are, for the model (E8-11). */
 const FRAME_PARTS: Record<string, string> = {
@@ -76,7 +77,7 @@ export const regenerateUnit: Task<RegenerateInput, Unit> = async (provider, inpu
   const bullets = isBulletUnit(unit.id);
   const isProject = unit.id.startsWith("project:");
   const what = DOCUMENT_NAMES[kind];
-  const targetLanguage = options.language ?? extracted.language;
+  const { targetLanguage, promptLanguage } = taskLanguage(options.language, extracted.language);
   const atsDoc = kind === DocumentKind.COVER_LETTER ? "cover-letter" : kind === DocumentKind.RESUME ? "resume" : null;
   const systemPrompt = system(
     `You write a new version of one part of a candidate's ${what} for one job, as JSON with the new text.`,
@@ -97,7 +98,7 @@ export const regenerateUnit: Task<RegenerateInput, Unit> = async (provider, inpu
     atsDoc && atsRulesForPrompt({ document: atsDoc, language: targetLanguage }),
     candidateFacts(profile, facts),
     CREATIVITY[options.creativity],
-    languageRule(options.language),
+    languageRule(promptLanguage),
     UNTRUSTED_POSTING,
     NO_EM_DASHES,
   );
@@ -117,7 +118,7 @@ export const regenerateUnit: Task<RegenerateInput, Unit> = async (provider, inpu
   ];
 
   // An English sign-off stays the tone's.
-  const english = /^english$/i.test(options.language ?? extracted.language ?? "English");
+  const english = /^english$/i.test(targetLanguage);
   const buildAndCheck = (answer: z.infer<typeof answerSchema>) => {
     const cleaned = stripUnsafeAtsMarkup(answer.text);
     const text = bullets ? bulletLines(cleaned) : cleaned;

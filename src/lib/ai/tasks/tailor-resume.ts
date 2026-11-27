@@ -31,12 +31,13 @@ import {
   stripHiddenCharacters,
   stripUnsafeAtsMarkup,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const TAILOR_RESUME_VERSION = "tailor-resume@12";
+const TAILOR_RESUME_VERSION = "tailor-resume@13";
 
 /** A bullet, and which requirements it serves (E30-4); a plain line from a model that leaves them out. */
 // Nullable as well as optional: strict JSON schemas (zodResponseFormat) refuse a field that's only optional.
@@ -86,7 +87,7 @@ function atsCorrectionPrompt(findings: readonly AtsFinding[], unsupported: reado
 
 /** APP-4: the tailored resume as units (summary, each role, each project, skills, each degree, each certification, each publication, languages). */
 export const tailorResume: Task<TailorInput, Unit[]> = async (provider, { profile, extracted, match, facts, posting, keepSkillOrder = false }, options) => {
-  const targetLanguage = options.language ?? extracted.language;
+  const { targetLanguage, promptLanguage } = taskLanguage(options.language, extracted.language);
   const labels = documentLabels(targetLanguage);
   const requirements = requirementTexts(extracted, match);
   const target = atsTargetForTask(extracted, match);
@@ -105,7 +106,7 @@ export const tailorResume: Task<TailorInput, Unit[]> = async (provider, { profil
     }),
     candidateFacts(profile, facts),
     CREATIVITY[options.creativity],
-    languageRule(options.language),
+    languageRule(promptLanguage),
     UNTRUSTED_POSTING,
     NO_EM_DASHES,
   );

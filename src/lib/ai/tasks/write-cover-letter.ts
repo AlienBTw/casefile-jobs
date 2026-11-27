@@ -29,12 +29,13 @@ import {
   ATS_TERMINOLOGY_RULE,
   stripHiddenCharacters,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const WRITE_COVER_LETTER_VERSION = "write-cover-letter@9";
+const WRITE_COVER_LETTER_VERSION = "write-cover-letter@10";
 
 const answerSchema = z.object({
   recipient: z.string(),
@@ -78,7 +79,7 @@ function letterCorrectionPrompt(findings: readonly AtsFinding[]): string {
  * from the profile when the application is created (src/lib/letter-frame.ts).
  */
 export const writeCoverLetter: Task<CoverLetterInput, Unit[]> = async (provider, { profile, extracted, match, tone, facts, posting }, options) => {
-  const language = options.language ?? extracted.language ?? "English";
+  const { targetLanguage: language, promptLanguage } = taskLanguage(options.language, extracted.language);
   const target = atsTargetForTask(extracted, match);
   const { supported, unsupported } = extractSupportedTargetTerms(profile, target);
   const systemPrompt = system(
@@ -96,7 +97,7 @@ export const writeCoverLetter: Task<CoverLetterInput, Unit[]> = async (provider,
     }),
     candidateFacts(profile, facts),
     CREATIVITY[options.creativity],
-    languageRule(options.language),
+    languageRule(promptLanguage),
     UNTRUSTED_POSTING,
     NO_EM_DASHES,
   );

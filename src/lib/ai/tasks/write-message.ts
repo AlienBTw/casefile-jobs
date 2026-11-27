@@ -4,9 +4,9 @@ import type { Extracted } from "@/lib/application-data";
 import type { MessageKind } from "@/lib/message-draft";
 import type { ProfileData } from "@/lib/profile";
 
-import { applicationFacts, jobForPrompt, languageRule, NO_EM_DASHES, system, UNTRUSTED_POSTING, type Task } from "./prompt-parts";
+import { applicationFacts, jobForPrompt, languageRule, NO_EM_DASHES, system, taskLanguage, UNTRUSTED_POSTING, type Task } from "./prompt-parts";
 
-const WRITE_MESSAGE_VERSION = "write-message@1";
+const WRITE_MESSAGE_VERSION = "write-message@2";
 
 // A short message drafted on a click (E30-7, E30-8, U3): a follow-up for an
 // application that has gone quiet, or an answer to an offer. Never sent
@@ -44,9 +44,10 @@ export type MessageInput = {
 
 /** E30-7, E30-8: the message's subject and body. */
 export const writeMessage: Task<MessageInput, { subject: string; body: string }> = async (provider, { kind, name, profile, extracted, sent, offer, facts }, options) => {
+  const { promptLanguage } = taskLanguage(options.language, extracted.language);
   const answer = await provider.complete({
     task: "write-message",
-    system: system(INSTRUCTIONS, `What to write: ${WHAT[kind]}`, languageRule(options.language), UNTRUSTED_POSTING, NO_EM_DASHES),
+    system: system(INSTRUCTIONS, `What to write: ${WHAT[kind]}`, languageRule(promptLanguage), UNTRUSTED_POSTING, NO_EM_DASHES),
     messages: [
       {
         role: "user",

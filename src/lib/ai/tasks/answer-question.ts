@@ -10,11 +10,12 @@ import {
   NO_EM_DASHES,
   profileForPrompt,
   system,
+  taskLanguage,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-export const ANSWER_QUESTION_VERSION = "answer-question@1";
+export const ANSWER_QUESTION_VERSION = "answer-question@2";
 
 // Ask in an application's composer (E30-10, AP5, public issue 132): a
 // question about the job and how the candidate fits it, answered from the
@@ -45,9 +46,10 @@ export type QuestionInput = {
 
 /** E30-10: an answer in plain text, with no edits. */
 export const answerQuestion: Task<QuestionInput, string> = async (provider, { question, history, profile, extracted, facts, posting }, options) => {
+  const { promptLanguage } = taskLanguage(options.language, extracted.language);
   const answer = await provider.complete({
     task: "answer-question",
-    system: system(INSTRUCTIONS, languageRule(options.language), UNTRUSTED_POSTING, NO_EM_DASHES),
+    system: system(INSTRUCTIONS, languageRule(promptLanguage), UNTRUSTED_POSTING, NO_EM_DASHES),
     messages: [
       {
         role: "user",

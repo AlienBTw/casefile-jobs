@@ -27,12 +27,13 @@ import {
   SERVES_RULE,
   stripUnsafeAtsMarkup,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const REFINE_CHAT_VERSION = "refine-chat@11";
+const REFINE_CHAT_VERSION = "refine-chat@12";
 
 const answerSchema = z.object({
   reply: z.string(),
@@ -97,7 +98,7 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
   const looking = viewing ? LOOKING_AT[viewing] : null;
   const atsTarget = atsTargetForTask(extracted, match);
   const { supported, unsupported } = extractSupportedTargetTerms(profile, atsTarget);
-  const targetLanguage = options.language ?? extracted.language;
+  const { targetLanguage, promptLanguage } = taskLanguage(options.language, extracted.language);
   const answer = await provider.complete({
     task: "refine-chat",
     system: system(
@@ -114,7 +115,7 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
       }),
       candidateFacts(profile, facts),
       CREATIVITY[options.creativity],
-      languageRule(options.language),
+      languageRule(promptLanguage),
       UNTRUSTED_POSTING,
       NO_EM_DASHES,
     ),
@@ -172,7 +173,7 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
     }
     // A new tone brings its own sign-off in English letters (APP-10).
     const signOff = letter.find((unit) => unit.id === SIGN_OFF_UNIT);
-    const english = /^english$/i.test(options.language ?? extracted.language ?? "English");
+    const english = /^english$/i.test(targetLanguage);
     if (newTone && signOff && english) {
       edits.set(`${DocumentKind.COVER_LETTER} ${SIGN_OFF_UNIT}`, {
         document: DocumentKind.COVER_LETTER,
