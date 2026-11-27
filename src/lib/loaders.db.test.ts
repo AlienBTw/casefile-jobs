@@ -63,8 +63,12 @@ describe("loadDocuments (E8-8)", () => {
     expect(loaded.resume).toMatchObject({ theme: { id: "modern" }, trimmed });
     // No theme of its own: the base theme.
     expect(loaded.letter?.theme.id).toBe("editorial");
-    expect(loaded.includeReferences).toBe(false);
+    expect(loaded.includeReferences).toBe(true);
     expect(loaded.letterDate.getUTCHours()).toBe(0);
+
+    // Turning Include references off in Settings leaves them out unless added by hand.
+    await prisma().setting.create({ data: { key: "includeRefs", value: "false" } });
+    expect((await loadDocuments(ledgerly.id)).includeReferences).toBe(false);
   });
 
   it("shows the not-found page for an unknown application", async () => {

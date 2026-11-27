@@ -165,5 +165,66 @@ describe.skipIf(!executablePath)("PDF text-extraction reading order & ATS mode",
       expect(idx, `Expected "${label}" after index ${prev} in Folio ATS PDF`).toBeGreaterThan(prev);
       prev = idx;
     }
+    expect(text).not.toContain("References");
+  }, 60_000);
+
+  it("prints references in linear order in PDF when enabled, and omits when profile has none", async () => {
+    const editorial = BUILT_IN_THEMES.find((t) => t.id === "editorial")!;
+    const base = demoProfile();
+    const withRefs = {
+      ...base,
+      references: [
+        ...base.references,
+        { id: "r2", name: "Maria Rossi", relation: "Design Director", company: "Fieldnote", email: "maria@example.com", phone: "+31 6 5555 0101" },
+      ],
+    };
+
+    const withRefsHtml = renderToStaticMarkup(
+      createElement(TailoredResume, {
+        resume: { units: demoResumeUnits(), theme: editorial },
+        profile: withRefs,
+        paper: "A4",
+        followThemeLayout: false,
+        atsMode: true,
+        showPhoto: false,
+        language: "English",
+        includeReferences: true,
+        sections: { order: ["summary", "experience", "projects", "education", "references", "skills", "languages"], off: [] },
+        fit: 2,
+      }),
+    );
+    const { text: withText } = await extractPdfText(browser!, withRefsHtml, printCss(editorial, "A4", 2));
+    const markers = [
+      "References",
+      "John Doe",
+      "Former manager, Northwind Logistics",
+      "john.doe@example.com",
+      "Maria Rossi",
+      "Design Director, Fieldnote",
+      "maria@example.com",
+    ];
+    let prev = -1;
+    for (const marker of markers) {
+      const idx = withText.indexOf(marker, prev + 1);
+      expect(idx, `Expected "${marker}" after index ${prev} in PDF text`).toBeGreaterThan(prev);
+      prev = idx;
+    }
+
+    const withoutRefsHtml = renderToStaticMarkup(
+      createElement(TailoredResume, {
+        resume: { units: demoResumeUnits(), theme: editorial },
+        profile: { ...base, references: [] },
+        paper: "A4",
+        followThemeLayout: false,
+        atsMode: true,
+        showPhoto: false,
+        language: "English",
+        includeReferences: true,
+        sections: { order: ["summary", "experience", "projects", "education", "references", "skills", "languages"], off: [] },
+        fit: 2,
+      }),
+    );
+    const { text: withoutText } = await extractPdfText(browser!, withoutRefsHtml, printCss(editorial, "A4", 2));
+    expect(withoutText).not.toContain("References");
   }, 60_000);
 });

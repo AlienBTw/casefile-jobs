@@ -48,7 +48,7 @@ describe("stored settings", () => {
       dailyNote: null,
       dailyNoteAi: true,
       fileNamePattern: "{name} – {company} – {doc}",
-      includeRefs: false,
+      includeRefs: true,
       atsMode: false,
       documentsToWrite: "both",
       nightlyBackup: true,

@@ -74,7 +74,7 @@ describe("resumeContent", () => {
     expect(content.languages).toBe("Dutch: Native · English: Fluent (C2) · German: Intermediate (B1)");
   });
 
-  it("includes references only when asked", () => {
+  it("includes references only when asked, and filters out blank entries", () => {
     expect(resumeContent(profile).references).toEqual([]);
     expect(resumeContent(profile, { includeReferences: true }).references[0]).toEqual({
       id: "r1",
@@ -82,6 +82,19 @@ describe("resumeContent", () => {
       role: "Former manager, Northwind Logistics",
       contact: "john.doe@example.com",
     });
+    const withBlank = {
+      ...profile,
+      references: [...profile.references, { id: "r-blank", name: "  ", relation: "", company: "", email: " ", phone: "" }],
+    };
+    expect(resumeContent(withBlank, { includeReferences: true }).references).toHaveLength(1);
+    const onlyBlank = {
+      ...profile,
+      references: [{ id: "r-blank", name: " ", relation: "", company: "", email: "", phone: "" }],
+    };
+    const emptyContent = resumeContent(onlyBlank, { includeReferences: true });
+    expect(emptyContent.references).toEqual([]);
+    expect(sectionsWithContent(emptyContent)).not.toContain("references");
+    expect(resumeContent(profile, { units: demoResumeUnits(), includeReferences: true }).references).toHaveLength(1);
   });
 
   it("leaves an empty profile empty, apart from a placeholder name", () => {
