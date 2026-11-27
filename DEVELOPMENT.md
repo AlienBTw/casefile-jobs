@@ -37,6 +37,13 @@ docker/bin/yarn install   # after pulling changes to yarn.lock
 docker/bin/yarn lint
 ```
 
+### Running directly on the host
+
+If you run Casefile Jobs directly on Node.js (`corepack yarn install`, `corepack yarn generate`, `corepack yarn dev`) instead of Docker Compose, `yarn install` runs `scripts/install-chromium.mjs` (`postinstall`) automatically so Playwright's `chromium-headless-shell` is ready for PDF export without a separate manual `playwright install` step.
+
+- **Linux system libraries:** on a fresh Debian/Ubuntu host without Docker, also run `node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium` once so Chromium's shared libraries and fonts are installed.
+- **Skip or override:** set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to skip the `postinstall` download (used in `Dockerfile` and CI before `--with-deps`), or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use an existing Chromium/Chrome binary.
+
 ## Database
 
 Define models in `prisma/schema.prisma`, then create and apply a migration:
@@ -323,7 +330,7 @@ It has its own `package.json` and `yarn.lock`, so the image doesn't carry Electr
 
 The window has no title bar or menu row of the system's. `desktop/bar/` is the app's own top bar, with the system's window buttons drawn over it, and the page is a view below it, so no server version has to know about the bar. The bar takes its colours from the page's `body` (`bar-colors.ts`), read again when the page loads and when the `dossier_theme` cookie changes.
 
-On this computer runs the same standalone server as the image, on a plain Node binary that ships inside the app, and on SQLite in the user's app folder. So nothing native is built for Electron, and an Electron update, which is how Chromium's security fixes arrive, can't be held back by it. `desktop/scripts/prepare-server.mjs` puts it together for one platform, checking every download against a pinned hash, and the app's own Chromium prints the PDFs (`print-service.ts`, `src/lib/pdf/desktop-print.ts`). The server listens on 127.0.0.1 only. The app makes a secret on first launch and a token at each launch, and signs itself in with the token (`src/lib/desktop.ts`): there's no password, but the sign-in page stays, so other programs reaching the port get nowhere.
+On this computer runs the same standalone server as the image, on a plain Node binary that ships inside the app, and on SQLite in the user's app folder. So nothing native is built for Electron, and an Electron update, which is how Chromium's security fixes arrive, can't be held back by it. `desktop/scripts/prepare-server.mjs` puts it together for one platform, checking every download against a pinned hash, and the app's own built-in Chromium prints the PDFs (`print-service.ts`, `src/lib/pdf/desktop-print.ts`) via `DOSSIER_DESKTOP_PRINT_URL` — so the desktop app never ships or downloads Playwright browsers. The server listens on 127.0.0.1 only. The app makes a secret on first launch and a token at each launch, and signs itself in with the token (`src/lib/desktop.ts`): there's no password, but the sign-in page stays, so other programs reaching the port get nowhere.
 
 Migrations run without Prisma's tools (`server-tools/migrate.mjs`) and **not in a transaction**, because SQLite ignores the files' `PRAGMA foreign_keys=OFF` inside one, and rebuilding a table would then delete the rows that point at it. It copies the database first, and refuses a database from a newer version.
 

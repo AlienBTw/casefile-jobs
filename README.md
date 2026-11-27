@@ -116,6 +116,8 @@ Without that volume, the next upgrade deletes the data, and the container warns 
 
 To put Casefile Jobs on a server, on your own domain with HTTPS, follow the [installation guide](https://github.com/AlienBTw/casefile-jobs/wiki#self-host-on-a-server): a plain Ubuntu server with Docker Compose and Caddy (or Node.js, without Docker), CapRover, Coolify or Dokploy. Give the server at least 2 vCPUs and 2 GB of memory (see [Performance and sizing](#performance-and-sizing)).
 
+When installing from source with Node.js (without Docker), `corepack yarn install` installs Playwright's `chromium-headless-shell` automatically for PDF export; on a fresh Linux host without Docker, also run `node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium` once for its OS libraries.
+
 ## Documentation
 
 The [wiki](https://github.com/AlienBTw/casefile-jobs/wiki) has what comes after installing:
