@@ -147,8 +147,8 @@ export async function loadDocuments(id: string) {
     letter: documentData(DocumentKind.COVER_LETTER),
     /** The email's units, once it's been written (Email tab). */
     email: documentData(DocumentKind.EMAIL)?.units ?? null,
-    /** Settings → "Include references", when the posting asks for them (SET-9). */
-    includeReferences: (copy ? copy.includeReferences : settings.includeRefs && extracted?.asksForReferences === true) || sections.withReferences === true,
+    /** Settings → "Include references" (SET-9), or added by hand via Sections. */
+    includeReferences: (copy ? copy.includeReferences : settings.includeRefs) || sections.withReferences === true,
     /** Its sections' order and which are off: its own, or the base resume's (#297). */
     sections,
     ownSections: ownSections !== null,

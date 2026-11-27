@@ -148,7 +148,7 @@ export const writeApplicationJob = defineJob({
       letter,
       tone: application.tone,
       note: facts[0] ?? "",
-      references: !settings.includeRefs ? "setting-off" : extracted.asksForReferences ? "included" : "not-asked",
+      references: settings.includeRefs && !own.resumeSections.off.includes("references") ? "included" : "setting-off",
       strict: settings.strict,
       showChanges: settings.showDiff,
     });

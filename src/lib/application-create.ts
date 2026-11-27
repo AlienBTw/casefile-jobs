@@ -98,7 +98,7 @@ export async function createApplicationFromDocuments({ reading, documents, match
     letter: documents.letter,
     tone,
     note,
-    references: !settings.includeRefs ? "setting-off" : extracted.asksForReferences ? "included" : "not-asked",
+    references: settings.includeRefs && !own.resumeSections.off.includes("references") ? "included" : "setting-off",
     strict: settings.strict,
     showChanges: settings.showDiff,
   });

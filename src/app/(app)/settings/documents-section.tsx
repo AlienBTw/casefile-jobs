@@ -214,7 +214,7 @@ export function DocumentsSection({
         <Toggle
           className="py-4"
           label="Include references"
-          description="Add your references to resumes when a posting asks for them. Otherwise they're left out."
+          description="Add the references from your profile to resumes when you have any. Turn off to leave them out unless you add the section on a resume."
           checked={settings.includeRefs}
           onCheckedChange={(includeRefs) => change({ includeRefs })}
         />

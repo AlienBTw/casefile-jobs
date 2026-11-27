@@ -92,6 +92,7 @@ export function GroupDetail({
   paper,
   atsMode: initialAtsMode = false,
   atsTarget = null,
+  includeReferences,
   sections,
   themes,
   versions,
@@ -120,6 +121,7 @@ export function GroupDetail({
   paper: PaperSize;
   atsMode?: boolean;
   atsTarget?: AtsTarget | null;
+  includeReferences?: boolean;
   sections: SectionLayout;
   themes: ThemeData[];
   versions: VersionEntry[];
@@ -282,6 +284,8 @@ export function GroupDetail({
     }
   };
 
+  const showReferences = includeReferences ?? sections.withReferences === true;
+
   const atsReport = evaluateAtsReadiness({
     profile,
     units,
@@ -289,7 +293,7 @@ export function GroupDetail({
     effectiveLayout: effectiveResumeLayout(theme.layout, { atsMode, followThemeLayout: followLayout }),
     sections,
     language: group.language,
-    includeReferences: sections.withReferences === true,
+    includeReferences: showReferences,
     target: atsTarget,
   });
   const atsActionCount = atsReport.errorCount + atsReport.warningCount;
@@ -303,7 +307,7 @@ export function GroupDetail({
       effectiveLayout: effectiveResumeLayout(theme.layout, { atsMode, followThemeLayout: followLayout }),
       sections,
       language: group.language,
-      includeReferences: sections.withReferences === true,
+      includeReferences: showReferences,
       target: atsTarget,
     });
     return findingsForUnit(nextReport, unitId);
@@ -691,7 +695,7 @@ export function GroupDetail({
               atsMode={atsMode}
               showPhoto={showPhoto}
               language={group.language}
-              includeReferences={sections.withReferences === true}
+              includeReferences={showReferences}
               sections={sections}
               fit={fit}
               renderUnit={renderUnit}

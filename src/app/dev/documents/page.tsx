@@ -46,7 +46,7 @@ export default async function DevDocumentsPage({ searchParams }: PageProps<"/dev
       <div className="grid grid-cols-[repeat(auto-fill,minmax(420px,1fr))] gap-8">
         {themes.map((theme) => (
           <Preview key={theme.id} label={`${theme.name} · base resume`}>
-            <ResumeDocument theme={theme} profile={profile} paper={settings.paper} />
+            <ResumeDocument theme={theme} profile={profile} paper={settings.paper} includeReferences={settings.includeRefs} />
           </Preview>
         ))}
         {!mine && (
