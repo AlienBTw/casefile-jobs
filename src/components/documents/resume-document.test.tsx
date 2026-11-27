@@ -122,6 +122,16 @@ describe("ResumeDocument", () => {
     expect(screen.getByText("Mar 2021 – Present")).toBeInTheDocument();
   });
 
+  it("keeps English section headings and labels by default even when the profile text is non-English", () => {
+    const germanProfile = {
+      ...profile,
+      basics: { ...profile.basics, summary: "Produktdesignerin mit Fokus auf komplexe Werkzeuge." },
+    };
+    render(<ResumeDocument theme={theme("editorial")} profile={germanProfile} paper="A4" today={today} includeReferences />);
+    expect(sectionTitles()).toEqual(["Profile", "Experience", "Projects", "Education", "Certifications", "Publications", "References", "Skills", "Languages"]);
+    expect(screen.getByText("Mar 2021 – Present")).toBeInTheDocument();
+  });
+
   it("adds references only when enabled, omits when profile has none, and stacks linearly in ATS mode", () => {
     const { rerender } = render(<ResumeDocument theme={theme("editorial")} profile={profile} paper="A4" />);
     expect(screen.queryByRole("heading", { name: "References" })).not.toBeInTheDocument();

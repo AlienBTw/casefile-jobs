@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { DOCUMENT_LANGUAGES, detectDirection, documentLanguage, hasRightToLeft } from "./document-language";
+import {
+  DEFAULT_DOCUMENT_LANGUAGE,
+  DOCUMENT_LANGUAGES,
+  POSTING_LANGUAGE_SETTING,
+  detectDirection,
+  documentLanguage,
+  documentLanguageSettingLabel,
+  hasRightToLeft,
+  resolveDocumentLanguage,
+} from "./document-language";
 
 describe("documentLanguage", () => {
   it("knows every built-in language (SET-7)", () => {
@@ -41,5 +50,29 @@ describe("text direction", () => {
   it("spots right-to-left letters", () => {
     expect(hasRightToLeft("تهران, ایران")).toBe(true);
     expect(hasRightToLeft("sample@example.com")).toBe(false);
+  });
+});
+
+describe("resolveDocumentLanguage", () => {
+  it("defaults to English even when the posting is in another language", () => {
+    expect(resolveDocumentLanguage({ postingLanguage: "German" })).toBe(DEFAULT_DOCUMENT_LANGUAGE);
+    expect(resolveDocumentLanguage({ override: "", setting: null, postingLanguage: "Dutch" })).toBe("English");
+  });
+
+  it("uses the persisted setting, or a per-generation override when provided", () => {
+    expect(resolveDocumentLanguage({ setting: "French", postingLanguage: "German" })).toBe("French");
+    expect(resolveDocumentLanguage({ override: "Dutch", setting: "English", postingLanguage: "German" })).toBe("Dutch");
+  });
+
+  it("only follows the posting language when explicitly opted in, falling back to English", () => {
+    expect(resolveDocumentLanguage({ setting: POSTING_LANGUAGE_SETTING, postingLanguage: "German" })).toBe("German");
+    expect(resolveDocumentLanguage({ setting: POSTING_LANGUAGE_SETTING, postingLanguage: null })).toBe("English");
+    expect(documentLanguage(POSTING_LANGUAGE_SETTING, "Jane Doe, Amsterdam")).toEqual({ lang: undefined, dir: "ltr" });
+  });
+
+  it("formats Settings status labels clearly", () => {
+    expect(documentLanguageSettingLabel(null)).toBe("English");
+    expect(documentLanguageSettingLabel("Dutch")).toBe("Dutch");
+    expect(documentLanguageSettingLabel(POSTING_LANGUAGE_SETTING)).toBe("The posting's language");
   });
 });

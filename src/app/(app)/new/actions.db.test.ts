@@ -127,8 +127,16 @@ describe("startWritingApplication (E31-4)", () => {
     expect(await prisma().application.count()).toBe(0);
   });
 
-  it("writes in the language chosen, else Settings', else the posting's (E31-3)", async () => {
+  it("defaults to English even when the posting is in another language, and respects Settings or override (E31-3)", async () => {
     await finishedJobs();
+    await prisma().job.update({
+      where: { id: "read-job" },
+      data: { result: { extracted: { ...extracted, language: "German" }, extractedWith: "extract-posting@1", match, matchedWith: "match-requirements@1" } },
+    });
+    const defaulted = await startWritingApplication(writing);
+    expect(await prisma().application.findUniqueOrThrow({ where: { id: defaulted.ok ? defaulted.data : "" } })).toMatchObject({ language: "English" });
+
+    await prisma().job.update({ where: { id: "read-job" }, data: { key: null, applicationId: null } });
     const dutch = await startWritingApplication({ ...writing, language: "Dutch" });
     expect(await prisma().application.findUniqueOrThrow({ where: { id: dutch.ok ? dutch.data : "" } })).toMatchObject({ language: "Dutch" });
   });

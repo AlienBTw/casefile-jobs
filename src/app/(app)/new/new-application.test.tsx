@@ -287,11 +287,11 @@ describe("the review (E31-3)", () => {
   };
   const posting = "Ledgerly is hiring.\n- 5+ years of product design\n- Experience with payments";
 
-  async function review(extra: Partial<Parameters<typeof NewApplication>[0]> = {}) {
+  async function review(extra: Partial<Parameters<typeof NewApplication>[0]> = {}, readResult = read) {
     render(<NewApplication {...props} {...extra} />);
     await userEvent.type(screen.getByLabelText("Job posting"), posting);
     await userEvent.click(screen.getByRole("button", { name: "Read the posting" }));
-    emit({ status: "DONE", result: read });
+    emit({ status: "DONE", result: readResult });
   }
 
   it("shows what was read, and leaves what the posting doesn't say empty; Edit makes it fields", async () => {
@@ -383,7 +383,7 @@ describe("the review (E31-3)", () => {
     expect(within(tones).getByRole("radio", { name: "Formal" })).toBeChecked();
     expect(screen.getByText("Traditional and polished.")).toBeInTheDocument();
     await userEvent.click(within(tones).getByRole("radio", { name: "Direct" }));
-    expect(screen.getByLabelText("Language")).toHaveDisplayValue("English, like the posting");
+    expect(screen.getByLabelText("Language")).toHaveDisplayValue("English, from Settings");
     await userEvent.selectOptions(screen.getByLabelText("Language"), "Dutch");
     await userEvent.click(within(screen.getByRole("radiogroup", { name: "Write" })).getByRole("radio", { name: "Resume" }));
     // No tone for a resume.
@@ -393,9 +393,20 @@ describe("the review (E31-3)", () => {
     expect(startWritingApplication).toHaveBeenCalledWith(expect.objectContaining({ tone: "DIRECT", language: "Dutch", write: "resume" }));
   });
 
-  it("names the language from Settings when there is one", async () => {
-    await review({ docLanguage: "German" });
+  it("defaults to English even when the posting is in another language, unless changed in Settings or per application", async () => {
+    await review({}, { ...read, extracted: { ...read.extracted, language: "German" } });
+    expect(screen.getByLabelText("Language")).toHaveDisplayValue("English, from Settings");
+  });
+
+  it("names the language from Settings when there is one, including custom languages", async () => {
+    await review({ docLanguage: "German", customLanguages: ["Hebrew"] });
     expect(screen.getByLabelText("Language")).toHaveDisplayValue("German, from Settings");
+    expect([...(screen.getByLabelText("Language") as HTMLSelectElement).options].map((option) => option.text)).toContain("Hebrew");
+  });
+
+  it("names the posting's language when Settings explicitly opts into it", async () => {
+    await review({ docLanguage: "__posting" }, { ...read, extracted: { ...read.extracted, language: "German" } });
+    expect(screen.getByLabelText("Language")).toHaveDisplayValue("German, like the posting");
   });
 
   it("saves the posting for later instead, into Positions (E31-3)", async () => {

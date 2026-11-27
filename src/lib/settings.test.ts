@@ -43,7 +43,7 @@ describe("stored settings", () => {
       paper: "A4",
       dateFormat: "DAY_MONTH_YEAR",
       defaultTone: "WARM",
-      docLanguage: null,
+      docLanguage: "English",
       customLanguages: [],
       dailyNote: null,
       dailyNoteAi: true,
