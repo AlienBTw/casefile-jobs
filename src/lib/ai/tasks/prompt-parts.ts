@@ -2,6 +2,7 @@ import type { Creativity } from "@/generated/prisma/enums";
 import type { Extracted, Match } from "@/lib/application-data";
 import { atsRulesForPrompt, extractSupportedTargetTerms, stripUnsafeAtsMarkup, type AtsTarget } from "@/lib/ats-readiness";
 import { citationText } from "@/lib/citation";
+import { DEFAULT_DOCUMENT_LANGUAGE, POSTING_LANGUAGE_SETTING, resolveDocumentLanguage } from "@/lib/document-language";
 import { factTexts, formatDateRange, formatMonthYear, languageLevelLabel, resumeCertifications, resumeCustomSections, resumePublications, type ProfileData } from "@/lib/profile";
 
 import type { AIProvider } from "../provider";
@@ -35,7 +36,7 @@ export type TaskOptions = {
   creativity: "FAITHFUL" | "BALANCED" | "EXPRESSIVE";
   /** SET-4 "Never invent experience", on by default. */
   strict: boolean;
-  /** SET-7: the language to write in, e.g. "Dutch"; the posting's language decides when null. */
+  /** SET-7: the language to write in, e.g. "Dutch"; defaults to English when null. */
   language: string | null;
   signal?: AbortSignal;
 };
@@ -209,11 +210,21 @@ export const CREATIVITY: Record<Creativity, string> = {
   EXPRESSIVE: "Write with personality and varied phrasing. Only the wording is free: the facts stay exactly as they are.",
 };
 
-/** SET-7: which language to write in. */
-export function languageRule(language: string | null): string {
-  return language
-    ? `Write everything in ${language}.`
-    : "Write everything in the same language as the job posting.";
+/** Resolves the concrete target language (defaulting to English) and prompt language token. */
+export function taskLanguage(setting: string | null | undefined, postingLanguage?: string | null): { targetLanguage: string; promptLanguage: string } {
+  const targetLanguage = resolveDocumentLanguage({ setting, postingLanguage });
+  const promptLanguage = setting?.trim() === POSTING_LANGUAGE_SETTING && !postingLanguage?.trim() ? POSTING_LANGUAGE_SETTING : targetLanguage;
+  return { targetLanguage, promptLanguage };
+}
+
+/** SET-7: which language to write in (defaults to English regardless of profile or posting language). */
+export function languageRule(language: string | null | undefined): string {
+  const chosen = language?.trim();
+  if (chosen === POSTING_LANGUAGE_SETTING) {
+    return "Write everything in the same language as the job posting, using only facts from the candidate's profile.";
+  }
+  const target = chosen || DEFAULT_DOCUMENT_LANGUAGE;
+  return `Write everything in ${target}, even if the candidate's profile or the job posting is in another language. Translate or adapt only facts already in the profile; never invent new facts.`;
 }
 
 /**
