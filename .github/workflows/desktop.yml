@@ -36,6 +36,8 @@ jobs:
       TAG: ${{ inputs.tag }}
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       NEXT_TELEMETRY_DISABLED: "1"
+      # Desktop "On this computer" prints PDFs with Electron's own Chromium, not Playwright's.
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       BUILDER: electronuserland/builder:wine@sha256:f3a8d451994c881d0972e7b1846ee4d4fdc15eb41fc6b1f350b38cbf99ca90fe
     steps:
       - uses: actions/checkout@v7
