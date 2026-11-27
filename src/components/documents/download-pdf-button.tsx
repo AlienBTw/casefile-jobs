@@ -59,7 +59,9 @@ export function DownloadPdfButton({
       const response = await fetch(href, held ? { method: "POST" } : undefined);
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        toast(body?.error ?? messages.unexpected);
+        const message = body?.error ?? messages.unexpected;
+        if (response.status === 503 && body?.error) toast(message, { persist: true });
+        else toast(message);
         return;
       }
       if (held) {

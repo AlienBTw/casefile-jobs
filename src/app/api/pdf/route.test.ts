@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSession } from "@/lib/auth/session";
+import { PdfBrowserError } from "@/lib/pdf/errors";
 import { renderPdf } from "@/lib/pdf/render";
 import { prisma } from "@/lib/prisma";
 import { loadProfileName } from "@/lib/profile-data";
@@ -96,6 +97,19 @@ describe("GET /api/pdf", () => {
     const response = await get("?doc=base");
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: expect.stringMatching(/^Something went wrong/) });
+  });
+
+  it("answers 503 with the next-step message when headless Chromium is missing", async () => {
+    const missing = PdfBrowserError.missingBrowser();
+    vi.mocked(renderPdf).mockRejectedValue(missing);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const getResponse = await get("?doc=base");
+    expect(getResponse.status).toBe(503);
+    expect(await getResponse.json()).toEqual({ error: missing.message });
+
+    const postResponse = await post("?doc=base");
+    expect(postResponse.status).toBe(503);
+    expect(await postResponse.json()).toEqual({ error: missing.message });
   });
 
   it("downloads an application's tailored resume and cover letter (APP-12)", async () => {

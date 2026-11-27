@@ -93,7 +93,10 @@ export function DataSection({
 
   // E10-5: follow the zip; when it's ready, offer it.
   const zip = useJob<ZipResult>(zipJob, 0, (job: JobView<ZipResult>) => {
-    if (job.status === "FAILED") toast(job.error ?? "The zip couldn't be made. Try again.");
+    if (job.status === "FAILED") {
+      const error = job.error ?? "The zip couldn't be made. Try again.";
+      toast(error, job.error ? { persist: true } : undefined);
+    }
     if (job.status === "DONE" && job.result) {
       toast(`${job.result.fileName} is ready.`, {
         action: { label: "Download", onClick: () => downloadFrom(`/api/downloads/${job.id}`) },
@@ -209,6 +212,11 @@ export function DataSection({
               <a href={`/api/downloads/${zip.id}`} download className={buttonClassName("text", "sm", "underline underline-offset-2")}>
                 Download {zip.result.fileName}
               </a>
+            </p>
+          )}
+          {zip?.status === "FAILED" && (
+            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+              {zip.error ?? "The zip couldn't be made. Try again."}
             </p>
           )}
         </DataRow>

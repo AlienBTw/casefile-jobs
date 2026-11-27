@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A fake Chromium: each page waits until the test lets it print.
 const fake = vi.hoisted(() => {
@@ -11,8 +11,10 @@ const fake = vi.hoisted(() => {
     routes: [] as string[],
     disconnect: undefined as Handler | undefined,
     redirected: false,
+    launchError: null as Error | null,
   };
   const launch = async () => {
+    if (state.launchError) throw state.launchError;
     state.launches += 1;
     return {
       on: (event: string, handler: Handler) => {
@@ -51,6 +53,7 @@ const fake = vi.hoisted(() => {
 vi.mock("playwright-core", () => ({ chromium: { launch: fake.launch } }));
 vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32) } }));
 
+const { PdfBrowserError } = await import("./errors");
 const { MAX_CONCURRENT_RENDERS, renderPdf } = await import("./render");
 
 /** Lets the pages that are printing finish, one tick at a time. */
@@ -64,6 +67,11 @@ async function settle() {
 beforeEach(() => {
   fake.state.routes = [];
   fake.state.maxPrinting = 0;
+  fake.state.launchError = null;
+});
+
+afterEach(() => {
+  delete process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 });
 
 describe("renderPdf", () => {
@@ -104,5 +112,22 @@ describe("renderPdf", () => {
     await settle();
     await rendering;
     expect(fake.state.launches).toBe(launches + 1);
+  });
+
+  it("raises PdfBrowserError with a next step when Playwright's browser is missing, and retries on the next call", async () => {
+    fake.state.disconnect?.();
+    fake.state.launchError = new Error("browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell");
+    await expect(renderPdf("/print/base")).rejects.toThrow(PdfBrowserError);
+
+    fake.state.launchError = null;
+    const rendering = renderPdf("/print/base");
+    await settle();
+    expect(await rendering).toEqual(new Uint8Array([37, 80, 68, 70]));
+  });
+
+  it("raises PdfBrowserError when PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH points to a missing file", async () => {
+    fake.state.disconnect?.();
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "/nonexistent/path/to/chromium";
+    await expect(renderPdf("/print/base")).rejects.toThrow(/PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH/);
   });
 });

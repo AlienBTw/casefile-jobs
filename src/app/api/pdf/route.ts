@@ -4,8 +4,10 @@ import { DocumentKind } from "@/generated/prisma/enums";
 import { resolveFileName } from "@/lib/file-name";
 import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { holdPdf, pdfDownload } from "@/lib/pdf/downloads";
+import { PdfBrowserError } from "@/lib/pdf/errors";
 import { countPdfPages, printBasePath } from "@/lib/pdf/pages";
 import { renderPdf } from "@/lib/pdf/render";
+import { logServerError } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { loadProfileName } from "@/lib/profile-data";
 import { loadProfileSettings, profileIdOr } from "@/lib/profiles";
@@ -28,7 +30,7 @@ const notFound = (error: string) => NextResponse.json({ error }, { status: 404 }
  * with Settings → PDF file name (SET-8).
  */
 export const GET = route(async (request) => {
-  const rendered = await renderRequested(request);
+  const rendered = await renderSafely(request);
   return rendered instanceof Response ? rendered : pdfDownload(rendered.pdf, rendered.fileName);
 });
 
@@ -38,10 +40,22 @@ export const GET = route(async (request) => {
  * this, so the browser saves the file from a link of its own.
  */
 export const POST = route(async (request) => {
-  const rendered = await renderRequested(request);
+  const rendered = await renderSafely(request);
   if (rendered instanceof Response) return rendered;
   return NextResponse.json({ url: `/api/pdf/${holdPdf(rendered.pdf, rendered.fileName)}` });
 });
+
+async function renderSafely(request: NextRequest): Promise<{ pdf: Uint8Array; fileName: string } | Response> {
+  try {
+    return await renderRequested(request);
+  } catch (error) {
+    if (error instanceof PdfBrowserError) {
+      logServerError("pdf render", error);
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
+    throw error;
+  }
+}
 
 /** The PDF and file name of the document the query asks for, or a 404 response. */
 async function renderRequested(request: NextRequest): Promise<{ pdf: Uint8Array; fileName: string } | Response> {

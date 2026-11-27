@@ -79,6 +79,16 @@ describe("Download all PDFs (E10-5)", () => {
     await user.click(screen.getByRole("button", { name: "Download" }));
     expect(toast).toHaveBeenLastCalledWith("There are no tailored documents to download yet.");
   });
+
+  it("shows the job error inline and in a persistent toast when zipping PDFs fails", async () => {
+    const user = userEvent.setup();
+    render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+    await user.click(screen.getByRole("button", { name: "Download" }));
+
+    act(() => jobs.report?.({ id: "zip-1", type: "zip-pdfs", status: "FAILED", step: null, error: "PDF export needs headless Chromium.", result: null }));
+    expect(screen.getByRole("alert")).toHaveTextContent("PDF export needs headless Chromium.");
+    expect(toast).toHaveBeenLastCalledWith("PDF export needs headless Chromium.", { persist: true });
+  });
 });
 
 describe("Import (E10-6)", () => {
