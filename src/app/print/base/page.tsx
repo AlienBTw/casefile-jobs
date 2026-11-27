@@ -39,6 +39,7 @@ export default async function PrintBaseResumePage({ searchParams }: PageProps<"/
         profile={profile}
         paper={settings.paper}
         layout={settings.atsMode ? ThemeLayout.SINGLE : undefined}
+        atsMode={settings.atsMode}
         includeReferences={settings.includeRefs}
         sections={own.resumeSections}
         language={own.resumeLanguage}
