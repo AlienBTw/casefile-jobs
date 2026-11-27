@@ -50,6 +50,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - **Profile links (`#87`, `#140`)**: Added an ordered, labelled `ProfileLink` editor on Profile → Basics (add, edit, reorder, undo-on-delete) with first-class GitHub support, HTTP/HTTPS validation, and escaped clickable hyperlinks across single-column/sidebar resumes, cover letters, and headless Chromium PDFs.
 - **Theme link style**: Added a per-theme `Link style` option (`LABEL` vs short `ADDRESS`, default `LABEL`) in the theme builder and live preview, along with export schema `v17`, reversible PostgreSQL/SQLite migrations (`20261126100000_profile_links`), and AI resume import `links` extraction (`extract-profile@8`).
 - `NOTICE` and `CHANGELOG.md` documenting upstream Dossier attribution, fork point, and modification history.
+- Added consistent Dossier base-project attribution and fork-change summaries across `README.md` (**Built on Dossier**), `DEVELOPMENT.md`, `CONTRIBUTING.md`, and the `site/index.html` footer.
 - `THIRD_PARTY_NOTICES.md` inventorying npm and desktop dependency licenses and bundled OFL-1.1 fonts.
 - `password.txt` and `scratch/` rules in `.gitignore`.
 - Optional `offset` pagination, empty search-name filtering, and edge-case/auth tests for the read-only `list_agent_candidates` MCP connector tool (`#117`).

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>Built on top of <a href="https://github.com/AienTech/dossier">Dossier</a> by AienTech.</strong>
+  <strong>A modified fork of <a href="https://github.com/AienTech/dossier">Dossier</a> by AienTech (AGPL-3.0-only).</strong>
 </p>
 
 <p align="center">
@@ -157,9 +157,18 @@ What protects your data, how to run Casefile Jobs safely and how to report a pro
 
 Working on Casefile Jobs itself: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Credits
+## Built on Dossier
 
-Casefile Jobs is built on top of **[Dossier](https://github.com/AienTech/dossier)** by **AienTech** (`Alien <hi@aien.me>`) and contributors, licensed under AGPL-3.0-only. Upstream attribution and modification history are preserved in [`NOTICE`](NOTICE) and [`CHANGELOG.md`](CHANGELOG.md).
+Casefile Jobs is a modified fork of **[Dossier](https://github.com/AienTech/dossier)** (forked from `v1.15.0`) by **AienTech** (`Alien <hi@aien.me>`) and contributors, licensed under **AGPL-3.0-only**. Upstream attribution and copyright notices are preserved in [`NOTICE`](NOTICE), and the full modification history is tracked in [`CHANGELOG.md`](CHANGELOG.md).
+
+### What Casefile Jobs adds and changes
+
+- **Standalone identity & privacy defaults:** Rebranded as **Casefile Jobs** with a self-hosted product tour and documentation screenshots, while disabling upstream AienTech-hosted telemetry, announcement, and portal-catalog endpoints unless `DOSSIER_API_URL` is explicitly configured (keeping `DOSSIER_*` environment variables, database names, and export/theme identifiers for compatibility).
+- **Recruiter & hiring-contact finder:** Deterministic contact and email extraction, DNS MX-only domain verification, corporate email pattern guessing, and optional bring-your-own-key Hunter and Apollo providers (`src/lib/recruiter/`, Settings → Recruiter contacts).
+- **ATS optimizations:** Deterministic, zero-AI ATS readiness checks (`AtsReadinessPanel` and inline hints), AI generation guardrails, and an opt-in ATS-safe single-column mode (`settings.atsMode`).
+- **Resume groups:** Group comparable roles across different companies and cities under **Resume groups**, tailor one shared resume across drafts, and freeze an immutable snapshot when an application is marked Sent.
+- **Cross-portal duplicate filtering & exclude keywords:** Multi-signal duplicate listing merging with a **Show duplicates** toggle and **Not the same job** ungroup tracking, plus negative keyword filtering across Find Jobs, recurring agent searches, Positions, and the MCP `search_jobs` tool.
+- **Profile links & MCP additions:** Ordered, labelled clickable profile links (`ProfileLink`), per-theme `Link style` (`LABEL` vs `ADDRESS`), and the read-only `list_agent_candidates` MCP connector tool.
 
 ## License
 

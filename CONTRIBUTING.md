@@ -2,6 +2,8 @@
 
 Thanks for wanting to help. Bugs and ideas go in the issue forms; this page is about pull requests. How to set Casefile Jobs up and run its checks is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
+Casefile Jobs is a modified fork of [Dossier](https://github.com/AienTech/dossier) by AienTech (licensed under AGPL-3.0-only); see [NOTICE](NOTICE) and [CHANGELOG.md](CHANGELOG.md) for upstream attribution and changes.
+
 Please read the four rules below before you start. I'll close a pull request that doesn't follow them, however much work went into it.
 
 ## 1. For a new feature, open an issue first
