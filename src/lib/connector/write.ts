@@ -10,6 +10,7 @@ import { withoutFrame } from "@/lib/ai/tasks/write-cover-letter";
 import { createApplicationFromDocuments } from "@/lib/application-create";
 import { extractedOf, SIGN_OFF_UNIT, trimmedSchema, unitsSchema, type Extracted, type Match, type Trimmed, type Unit } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
+import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
 import { FRAME_LABELS, isFrameUnit, withFrame, type Frame } from "@/lib/letter-frame";
 import { prisma } from "@/lib/prisma";
@@ -172,6 +173,7 @@ export async function saveWrittenApplication(input: WrittenApplication): Promise
     note: input.note,
     claim: { kind: "connector", postingId: input.postingId },
     profileId: input.profileId,
+    language: details.language.trim() || DEFAULT_DOCUMENT_LANGUAGE,
   });
   return { applicationId, unverified: unverifiedOf([...resume, ...letter]) };
 }

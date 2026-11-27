@@ -7,6 +7,7 @@ import { getAiProvider } from "@/lib/ai";
 import { loadTaskOptions } from "@/lib/ai/task-options";
 import { answerQuestion, refineChat, type ChatTurn } from "@/lib/ai/tasks";
 import { extractedOf, matchSchema, servesAfterEdit, unitsSchema, type Unit, type UnitEdit } from "@/lib/application-data";
+import { resolveDocumentLanguage } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
 import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { withoutPrivateParts } from "@/lib/letter-frame";
@@ -89,13 +90,15 @@ export const refineJob = defineJob({
     const targetUnit = target && unitsOf(target.document).find((unit) => unit.id === target.unitId);
 
     const [provider, options, profile, facts] = await Promise.all([getAiProvider(), loadTaskOptions(), profileOfApplication(application.frozen, application.profileId), loadFactTexts(applicationId)]);
+    const extracted = extractedOf(application);
+    const language = resolveDocumentLanguage({ override: application.language, setting: options.language, postingLanguage: extracted.language });
 
     if (mode === "ask") {
       // An answer changes nothing and makes no version; the notes never go along.
       const { data, promptVersion } = await answerQuestion(
         provider,
-        { question: request, history, profile, extracted: extractedOf(application), facts, posting: application.postingText },
-        { ...options, language: application.language || options.language, signal },
+        { question: request, history, profile, extracted, facts, posting: application.postingText },
+        { ...options, language, signal },
       );
       const reply = await prisma.chatMessage.create({ data: { applicationId, role: ChatRole.AI, text: data, writtenWith: promptVersion }, select: { id: true } });
       return { messageId: reply.id, edited: [] };
@@ -111,14 +114,14 @@ export const refineJob = defineJob({
         letter,
         email: unitsOf(DocumentKind.EMAIL),
         profile,
-        extracted: extractedOf(application),
+        extracted,
         match: readMatch(application.match),
         tone: application.tone,
         facts,
         posting: application.postingText,
       },
       // The documents are in this language, so edits are too.
-      { ...options, language: application.language || options.language, signal },
+      { ...options, language, signal },
     );
 
     return updateDocuments(applicationId, async (documents, tx) => {

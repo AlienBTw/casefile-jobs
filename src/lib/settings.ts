@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AiProvider, Creativity, DateFormat, PaperSize, Tone } from "@/generated/prisma/enums";
+import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { announcementFeedSchema } from "@/lib/announcements/contract";
 import { JOB_SOURCES, JSEARCH_HOSTS } from "@/lib/job-search/search";
 import { setupGuideSchema } from "@/lib/setup-guide";
@@ -160,8 +161,8 @@ const settingsSchema = z.object({
   paper: z.enum(PaperSize).catch(PaperSize.A4),
   dateFormat: z.enum(DateFormat).catch(DateFormat.DAY_MONTH_YEAR),
   defaultTone: z.enum(Tone).catch(Tone.WARM),
-  /** Language for generated documents; null means "the posting's language" (SET-7). */
-  docLanguage: z.string().nullable().catch(null),
+  /** Language for generated documents; defaults to English (SET-7). */
+  docLanguage: z.string().trim().min(1).catch(DEFAULT_DOCUMENT_LANGUAGE),
   /** Languages added with "Other language…", kept in the list. */
   customLanguages: stringList.catch([]),
   fileNamePattern: z.string().catch("{name} – {company} – {doc}"),

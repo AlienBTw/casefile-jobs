@@ -8,6 +8,7 @@ import { getAiProvider } from "@/lib/ai";
 import { loadTaskOptions } from "@/lib/ai/task-options";
 import { tailorResume } from "@/lib/ai/tasks";
 import { extractedOf, matchSchema, trimmedSchema, type Extracted, type Match, type Requirement, type Trimmed } from "@/lib/application-data";
+import { resolveDocumentLanguage } from "@/lib/document-language";
 import { saveGroupVersion } from "@/lib/group-resumes";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
@@ -110,7 +111,12 @@ export const tailorGroupResumeJob = defineJob({
       .slice(0, 12_000) || group.name;
 
     await step("Tailoring shared resume");
-    const taskOptions = { ...options, language: group.language || options.language, signal };
+    const language = resolveDocumentLanguage({
+      override: group.language,
+      setting: options.language,
+      postingLanguage: extracted.language,
+    });
+    const taskOptions = { ...options, language, signal };
     const written = await tailorResume(
       provider,
       {
@@ -143,6 +149,7 @@ export const tailorGroupResumeJob = defineJob({
           units: nextUnits as Prisma.InputJsonValue,
           writtenWith: written.promptVersion,
           trimmed: nextTrimmed.length > 0 ? (nextTrimmed as Prisma.InputJsonValue) : Prisma.DbNull,
+          ...(!group.language.trim() ? { language } : {}),
         },
       });
       await saveGroupVersion(tx, groupResumeId, nextUnits, {

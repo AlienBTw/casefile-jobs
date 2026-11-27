@@ -9,11 +9,13 @@ export async function loadSettings(db: PrismaClient | Prisma.TransactionClient =
   return settingsFromRows(await db.setting.findMany());
 }
 
+export type SettingsPatch = { [K in keyof SettingsData]?: SettingsData[K] | null };
+
 /**
  * Saves the given settings together; null removes one, so it reads as not
  * set. Pass a transaction client to save them as part of that transaction.
  */
-export async function saveSettings(changes: Partial<SettingsData>, db?: Prisma.TransactionClient): Promise<void> {
+export async function saveSettings(changes: SettingsPatch, db?: Prisma.TransactionClient): Promise<void> {
   if (!db) return prisma.$transaction((tx) => saveSettings(changes, tx));
   for (const [key, change] of Object.entries(changes)) {
     if (change === undefined) continue;
