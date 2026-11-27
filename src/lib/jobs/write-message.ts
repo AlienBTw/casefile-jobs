@@ -9,6 +9,7 @@ import { writeMessage } from "@/lib/ai/tasks";
 import { extractedOf, unitsSchema } from "@/lib/application-data";
 import { emailParts } from "@/lib/application-email";
 import { formatCalendarDate, formatDay } from "@/lib/dates";
+import { resolveDocumentLanguage } from "@/lib/document-language";
 import { profileOfApplication } from "@/lib/frozen-copy";
 import { MESSAGE_KINDS, messageDraftSchema } from "@/lib/message-draft";
 import { prisma } from "@/lib/prisma";
@@ -43,18 +44,19 @@ export const writeMessageJob = defineJob({
       lastKnownTimeZone(),
     ]);
     const { offer } = application;
+    const extracted = extractedOf(application);
     const { data, promptVersion } = await writeMessage(
       provider,
       {
         kind,
         name: profile.basics.name,
         profile,
-        extracted: extractedOf(application),
+        extracted,
         sent: application.sentAt ? formatDay(application.sentAt, timeZone) : null,
         offer: kind === "follow-up" ? null : { salary: offer?.salary ?? "", startDate: offer?.startDate ? formatCalendarDate(offer.startDate) : null, postedSalary: application.salary },
         facts,
       },
-      { ...options, language: application.language || options.language, signal },
+      { ...options, language: resolveDocumentLanguage({ override: application.language, setting: options.language, postingLanguage: extracted.language }), signal },
     );
     // To whoever the application's email went to, when there is one.
     const units = unitsSchema.safeParse(application.documents[0]?.units);

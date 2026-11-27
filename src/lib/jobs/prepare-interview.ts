@@ -6,6 +6,7 @@ import { getAiProvider } from "@/lib/ai";
 import { loadTaskOptions } from "@/lib/ai/task-options";
 import { prepareInterview } from "@/lib/ai/tasks";
 import { extractedOf, matchSchema } from "@/lib/application-data";
+import { resolveDocumentLanguage } from "@/lib/document-language";
 import { profileOfApplication } from "@/lib/frozen-copy";
 import { prepSchema } from "@/lib/interviews";
 import { prisma } from "@/lib/prisma";
@@ -36,16 +37,17 @@ export const prepareInterviewJob = defineJob({
       profileOfApplication(application.frozen, application.profileId),
       loadFactTexts(applicationId),
     ]);
+    const extracted = extractedOf(application);
     const { data, promptVersion } = await prepareInterview(
       provider,
       {
         profile,
-        extracted: extractedOf(application),
+        extracted,
         match: match.success ? match.data : null,
         interview: { round: interview.round, minutes: interview.minutes, place: interview.place, people: interview.people },
         facts,
       },
-      { ...options, language: application.language || options.language, signal },
+      { ...options, language: resolveDocumentLanguage({ override: application.language, setting: options.language, postingLanguage: extracted.language }), signal },
     );
     const prep = data.map((item) => ({ ...item, done: false }));
     await prisma.interview.update({ where: { id: interviewId }, data: { prep, prepWrittenWith: promptVersion } });

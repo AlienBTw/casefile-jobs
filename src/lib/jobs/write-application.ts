@@ -11,7 +11,7 @@ import { tailorResume, writeCoverLetter } from "@/lib/ai/tasks";
 import { calendarDay } from "@/lib/application-documents";
 import { extractedOf, matchSchema, unitsSchema, type Extracted, type Unit } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
-import { documentLanguage } from "@/lib/document-language";
+import { documentLanguage, resolveDocumentLanguage } from "@/lib/document-language";
 import { saveVersion } from "@/lib/document-versions";
 import { newFrame, withFrame } from "@/lib/letter-frame";
 import { emit } from "@/lib/notifications/notify";
@@ -93,7 +93,12 @@ export const writeApplicationJob = defineJob({
     const parsed = matchSchema.safeParse(application.match);
     const match = parsed.success ? parsed.data : { items: [] };
     const posting = application.postingText;
-    const taskOptions = { ...options, language: application.language || options.language, signal };
+    const resolvedLanguage = resolveDocumentLanguage({
+      override: application.language,
+      setting: options.language,
+      postingLanguage: extracted.language,
+    });
+    const taskOptions = { ...options, language: resolvedLanguage, signal };
     // On a retry, what was written before stays.
     const before = (kind: DocumentKind) => {
       const document = application.documents.find((entry) => entry.kind === kind);
@@ -129,8 +134,8 @@ export const writeApplicationJob = defineJob({
             location: application.location,
             date: calendarDay(),
             dateFormat: settings.dateFormat,
-            lang: documentLanguage(application.language, written.data.map((unit) => unit.text).join(" ")).lang,
-            labels: documentLabels(application.language),
+            lang: documentLanguage(resolvedLanguage, written.data.map((unit) => unit.text).join(" ")).lang,
+            labels: documentLabels(resolvedLanguage),
           }),
         );
         await saveDocument(applicationId, DocumentKind.COVER_LETTER, letter, written.promptVersion, own.baseThemeId);
