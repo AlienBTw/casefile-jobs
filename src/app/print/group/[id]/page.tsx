@@ -55,7 +55,7 @@ export default async function PrintGroupResumePage({ params, searchParams }: Pag
         atsMode={settings.atsMode}
         showPhoto={group.showPhoto}
         language={group.language}
-        includeReferences={sections.withReferences === true}
+        includeReferences={settings.includeRefs || sections.withReferences === true}
         sections={sections}
         fit={fit}
       />

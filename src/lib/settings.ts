@@ -165,7 +165,7 @@ const settingsSchema = z.object({
   /** Languages added with "Other language…", kept in the list. */
   customLanguages: stringList.catch([]),
   fileNamePattern: z.string().catch("{name} – {company} – {doc}"),
-  includeRefs: flag(false),
+  includeRefs: flag(true),
   /** Opt-in ATS-safe single-column mode for resumes and exported PDFs; preserves theme margins and Fit to one page. */
   atsMode: flag(false),
   /** What New application writes unless chosen there (#367). */

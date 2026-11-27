@@ -105,6 +105,7 @@ export default async function GroupDetailPage({ params, searchParams }: PageProp
       paper={settings.paper}
       atsMode={settings.atsMode}
       atsTarget={atsTarget}
+      includeReferences={settings.includeRefs || sections.withReferences === true}
       sections={sections}
       themes={themes}
       versions={versions.map((v) => ({ id: v.id, cause: v.cause, detail: v.detail, createdAt: v.createdAt.toISOString() }))}

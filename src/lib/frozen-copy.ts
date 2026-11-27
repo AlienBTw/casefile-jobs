@@ -21,13 +21,13 @@ import {
   ThemeFont,
   ThemeLayout,
 } from "@/generated/prisma/enums";
-import { extractedSchema, trimmedSchema, unitsSchema } from "@/lib/application-data";
+import { trimmedSchema, unitsSchema } from "@/lib/application-data";
 import { prisma } from "@/lib/prisma";
 import { BASICS_FIELDS, type Basics, type ProfileData, type ProfileLinkItem } from "@/lib/profile";
 import { loadProfile } from "@/lib/profile-data";
 import type { ProfileSettings } from "@/lib/profile-settings";
 import { loadProfileSettings } from "@/lib/profiles";
-import { sectionOfUnit } from "@/lib/resume-sections";
+import { sectionLayoutSchema, sectionOfUnit } from "@/lib/resume-sections";
 import { THEME_STYLE_DEFAULTS, BUILT_IN_THEMES, type ThemeData } from "@/lib/themes";
 import { loadSettings } from "@/lib/settings-data";
 import { THEME_FIELDS } from "@/lib/theme-data";
@@ -199,14 +199,14 @@ async function frozenData(db: Db, applicationId: string, { profile, settings, ow
     application.documents.find((document) => document.kind === kind)?.theme ??
     (kind === DocumentKind.RESUME ? application.groupResume?.theme : null) ??
     baseTheme;
-  const extracted = extractedSchema.safeParse(application.extracted);
+  const parsedSections = sectionLayoutSchema.safeParse(application.sections);
   const copy: FrozenCopy = {
     // The schema keeps what it knows, which leaves out the photo.
     profile: frozenProfileSchema.parse(profile),
     themes: { RESUME: themeOf(DocumentKind.RESUME), COVER_LETTER: themeOf(DocumentKind.COVER_LETTER) },
     paper: settings.paper,
     dateFormat: settings.dateFormat,
-    includeReferences: settings.includeRefs && extracted.success && extracted.data.asksForReferences === true,
+    includeReferences: settings.includeRefs || (parsedSections.success && parsedSections.data.withReferences === true),
     followedBase: application.sections === null,
   };
   const group = application.groupResume;
