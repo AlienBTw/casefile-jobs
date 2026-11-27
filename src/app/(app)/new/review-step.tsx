@@ -120,8 +120,8 @@ export function ReviewStep({
   /** "" for the default. */
   language: string;
   onLanguage: (language: string) => void;
-  /** What the default is: "English, like the posting". */
-  languages: { fallback: string };
+  /** What the default is: "English, from Settings". */
+  languages: { fallback: string; custom?: readonly string[] };
   note: string;
   onNote: (note: string) => void;
   groupResumes?: readonly GroupResumeSummary[];
@@ -296,6 +296,7 @@ export function ReviewStep({
                     language={language}
                     onLanguage={onLanguage}
                     fallback={languages.fallback}
+                    customLanguages={languages.custom}
                     note={note}
                     onNote={onNote}
                     groupResumes={groupResumes}
@@ -447,6 +448,7 @@ function HowToWrite({
   language,
   onLanguage,
   fallback,
+  customLanguages,
   note,
   onNote,
   groupResumes,
@@ -461,6 +463,7 @@ function HowToWrite({
   language: string;
   onLanguage: (language: string) => void;
   fallback: string;
+  customLanguages?: readonly string[];
   note: string;
   onNote: (note: string) => void;
   groupResumes: readonly GroupResumeSummary[];
@@ -583,11 +586,13 @@ function HowToWrite({
           className="h-9 max-w-[260px] rounded-control border border-line-control bg-input px-2.5 text-sm text-ink"
         >
           <option value="">{fallback}</option>
-          {DOCUMENT_LANGUAGES.filter((entry) => !fallback.startsWith(`${entry.name},`)).map((entry) => (
-            <option key={entry.name} value={entry.name}>
-              {entry.name}
-            </option>
-          ))}
+          {[...new Set([...DOCUMENT_LANGUAGES.map((entry) => entry.name), ...(customLanguages ?? [])])]
+            .filter((name) => !fallback.startsWith(`${name},`))
+            .map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
         </select>
       </div>
       <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[150px_1fr]">
