@@ -147,15 +147,31 @@ if (floats.length && stage) {
 const player = document.querySelector("[data-player]");
 const theatre = document.querySelector("[data-theatre]");
 const tourVideo = player?.querySelector("[data-tour-video]");
+const videoError = document.querySelector("[data-video-error]");
 const playLinks = [...document.querySelectorAll("[data-video-play]")];
 const chapterLinks = playLinks.filter((el) => el.dataset.start !== undefined);
 
+const setVideoError = (message) => {
+  if (!videoError) return;
+  videoError.textContent = message;
+  videoError.hidden = !message;
+};
+
 const showVideo = (start) => {
   if (!tourVideo || !player || !theatre) return;
+  setVideoError("");
   theatre.classList.add("is-playing");
   if (Number.isFinite(start)) tourVideo.currentTime = start;
-  tourVideo.play().catch(() => {});
-  tourVideo.focus({ preventScroll: true });
+  tourVideo
+    .play()
+    .then(() => {
+      tourVideo.focus({ preventScroll: true });
+    })
+    .catch((error) => {
+      if (error?.name === "AbortError") return;
+      theatre.classList.remove("is-playing");
+      setVideoError("Playback could not start in this browser. Try again or download the MP4 below.");
+    });
   const box = player.getBoundingClientRect();
   if (box.top < 88 || box.bottom > window.innerHeight) {
     player.scrollIntoView({ block: "center", behavior: reducedMotion.matches ? "auto" : "smooth" });
@@ -163,7 +179,17 @@ const showVideo = (start) => {
 };
 
 if (tourVideo) {
-  tourVideo.addEventListener("play", () => theatre?.classList.add("is-playing"));
+  tourVideo.addEventListener("play", () => {
+    setVideoError("");
+    theatre?.classList.add("is-playing");
+  });
+  tourVideo.addEventListener("pause", () => {
+    if (!tourVideo.seeking) theatre?.classList.remove("is-playing");
+  });
+  tourVideo.addEventListener("ended", () => {
+    theatre?.classList.remove("is-playing");
+    for (const link of chapterLinks) link.removeAttribute("aria-current");
+  });
   tourVideo.addEventListener("timeupdate", () => {
     const t = tourVideo.currentTime;
     let active = null;

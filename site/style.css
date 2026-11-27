@@ -531,8 +531,8 @@ h3 {
   max-width: 1160px;
 }
 
-/* The tour video: a poster made of the page's own type and screenshot, so nothing
-   comes from YouTube before someone presses play. */
+/* The tour video: a poster made of the page's own type and screenshot, over the
+   self-hosted video player. */
 
 .theatre {
   position: relative;
@@ -674,6 +674,13 @@ h3 {
   fill: currentColor;
   stroke: none;
   transform: translateX(5%);
+}
+.player__error {
+  margin-top: 14px;
+  color: var(--accent);
+  font-size: 13.5px;
+  text-align: center;
+  text-wrap: pretty;
 }
 .player__note {
   margin-top: 18px;
