@@ -9,6 +9,7 @@ import { action, ActionError } from "@/lib/action";
 import { isAiConfigured } from "@/lib/ai/config";
 import { draftReplyJob, replyJobKey } from "@/lib/jobs/draft-reply";
 import { findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
+import { PdfBrowserError } from "@/lib/pdf/errors";
 import { prisma } from "@/lib/prisma";
 import { applySecretChange, GOOGLE_CLIENT_SECRET } from "@/lib/secrets";
 import { loadSettings, saveSettings } from "@/lib/settings-data";
@@ -29,12 +30,12 @@ import { checkInboxNow, readReply } from "./sync";
 
 const refreshEverything = () => revalidatePath("/", "layout");
 
-/** Runs `work`, turning a GoogleError into a message for the user. */
+/** Runs `work`, turning a GoogleError or PdfBrowserError into a message for the user. */
 async function google<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof GoogleError) throw new ActionError(error.message);
+    if (error instanceof GoogleError || error instanceof PdfBrowserError) throw new ActionError(error.message);
     throw error;
   }
 }

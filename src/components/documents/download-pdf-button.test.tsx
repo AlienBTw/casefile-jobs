@@ -101,6 +101,14 @@ describe("DownloadPdfButton", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it("keeps 503 missing-browser errors visible with persist: true so the user can read the next step", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Install headless Chromium first." }, { status: 503 })));
+    render(<DownloadPdfButton href="/api/pdf?doc=base">Download PDF</DownloadPdfButton>);
+    await userEvent.click(screen.getByRole("link", { name: "Download PDF" }));
+    expect(toast).toHaveBeenLastCalledWith("Install headless Chromium first.", { persist: true });
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("says what it's rendering when told (E8-8)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "/api/pdf/held-2" })));
     render(
