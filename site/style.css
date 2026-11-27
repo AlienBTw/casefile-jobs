@@ -682,6 +682,9 @@ h3 {
   text-align: center;
   text-wrap: pretty;
 }
+.player__error:empty {
+  margin-top: 0;
+}
 .player__note {
   margin-top: 18px;
   color: var(--muted);

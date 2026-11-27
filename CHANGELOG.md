@@ -62,6 +62,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - **Connector `update_application` omissions (`#165`, `#166`)**: Preserved left-out resume parts and reconciled Fit-to-one-page bullet omissions when updating a Draft (ported from upstream Dossier 1.15.2 `f0f70f5`), with DB regression tests.
 - **Positions/Startups/Agent layout (`#168`, `#169`)**: Constrained list and preview scroll panes to stay within the viewport and gave `SourceBar` chip lists a flex basis so chips wrap cleanly without overlapping the search note (ported from upstream Dossier 1.15.2 `f0f70f5`).
 - Fixed tour video UI state in `site/main.js` so `is-playing` is removed on `pause` and `ended`, and `tourVideo.play()` rejections restore the poster state and show an accessible playback error notice instead of failing silently.
+- Fixed the static site tour player (`site/`) so clicking the poster resumes from the paused position, failed `play()` calls clear `aria-current` on chapter links, and the `role="status"` playback-error live region stays in the accessibility tree from page load.
 - Replaced remaining user-facing `Dossier` strings in the password-hash helper, webhook `User-Agent` header (`CasefileJobs/<version>`), MCP connector and notification webhook hints, and email conversation test fixture.
 - Stabilized React 19 async transition state updates in `RecurringSearches` / `SearchEditor` and widened `timed-fetch` test server delays beyond undici's `FastTimer` 499 ms tick granularity.
 
