@@ -15,12 +15,14 @@ FROM base AS dev
 RUN chown node:node /app
 USER node
 COPY --chown=node:node package.json yarn.lock .yarnrc.yml ./
-RUN yarn install --immutable && mkdir .next
+COPY --chown=node:node scripts/install-chromium.mjs ./scripts/
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 yarn install --immutable && mkdir .next
 # Chromium for PDFs, matching the installed playwright-core, with the system
 # libraries and fonts it needs (installing those takes root). Only the
 # headless shell: printing needs nothing more.
 USER root
 RUN node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+  && chown -R node:node /ms-playwright \
   && rm -rf /var/lib/apt/lists/*
 USER node
 EXPOSE 3000
@@ -34,7 +36,8 @@ CMD ["sh", "-c", "yarn generate && yarn prisma migrate deploy && yarn prisma db 
 
 FROM base AS deps
 COPY package.json yarn.lock .yarnrc.yml ./
-RUN yarn install --immutable
+COPY scripts/install-chromium.mjs ./scripts/
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 yarn install --immutable
 
 FROM deps AS build
 ENV NEXT_TELEMETRY_DISABLED=1

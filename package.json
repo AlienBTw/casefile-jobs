@@ -14,6 +14,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "hash-password": "tsx scripts/hash-password.ts",
+    "postinstall": "node scripts/install-chromium.mjs",
     "generate": "prisma generate && prisma generate --schema prisma/sqlite/schema.prisma",
     "sqlite-schema": "tsx prisma/sqlite/derive.ts",
     "portal-schema": "tsx src/lib/portals/write-schema.ts",
