@@ -49,7 +49,7 @@ describe("loadSettingsStatus (E34-1)", () => {
   it("reads every section from what's stored", async () => {
     const status = await loadSettingsStatus(now);
     expect(Object.keys(status)).toEqual(["ai", "documents", "scoring", "jobs", "agent", "recruiter", "google", "notifications", "connector", "data", "about"]);
-    expect(status.documents.state).toBe("A4 · The posting's language · warm tone");
+    expect(status.documents.state).toBe("A4 · English · warm tone");
     expect(status.jobs.tone).toBe("off");
     expect(status.agent.tone).toBe("off");
     expect(status.notifications.tone).toBe("off");

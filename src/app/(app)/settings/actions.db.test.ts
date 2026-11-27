@@ -169,11 +169,13 @@ describe("updateSettings (E10-2, E10-3)", () => {
     expect(await settings()).toMatchObject({ creativity: "EXPRESSIVE", strict: false, showDiff: true, paper: "A4" });
   });
 
-  it("goes back to the posting's language with null", async () => {
+  it("defaults back to English with null, and stores explicit posting opt-in", async () => {
     await updateSettings({ docLanguage: "Dutch" });
     expect((await settings()).docLanguage).toBe("Dutch");
     await updateSettings({ docLanguage: null });
-    expect((await settings()).docLanguage).toBeNull();
+    expect((await settings()).docLanguage).toBe("English");
+    await updateSettings({ docLanguage: "__posting" });
+    expect((await settings()).docLanguage).toBe("__posting");
   });
 
   it("refuses settings it doesn't manage, like the API key", async () => {

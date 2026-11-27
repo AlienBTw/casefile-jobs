@@ -43,10 +43,10 @@ describe("settings and themes", () => {
     expect(await loadSettings()).toMatchObject({ provider: "LOCAL", strict: false, customLanguages: ["Farsi"], docLanguage: "Dutch", paper: "A4" });
   });
 
-  it("removes a setting saved as null, so it reads as not set", async () => {
+  it("removes a setting saved as null, so docLanguage defaults back to English", async () => {
     await saveSettings({ docLanguage: "Dutch", paper: "LETTER" });
     await saveSettings({ docLanguage: null });
-    expect(await loadSettings()).toMatchObject({ docLanguage: null, paper: "LETTER" });
+    expect(await loadSettings()).toMatchObject({ docLanguage: "English", paper: "LETTER" });
     expect(await prisma().setting.count()).toBe(1);
   });
 
