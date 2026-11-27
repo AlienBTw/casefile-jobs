@@ -163,7 +163,7 @@ Casefile Jobs is a modified fork of **[Dossier](https://github.com/AienTech/doss
 
 ### What Casefile Jobs adds and changes
 
-- **Standalone identity & privacy defaults:** Rebranded as **Casefile Jobs** with a self-hosted product tour and documentation screenshots, while disabling upstream AienTech-hosted telemetry, announcement, and portal-catalog endpoints unless `DOSSIER_API_URL` is explicitly configured (keeping `DOSSIER_*` environment variables, database names, and export/theme identifiers for compatibility).
+- **Standalone identity & privacy defaults:** Rebranded as **Casefile Jobs** with a self-hosted product tour and documentation screenshots. Upstream AienTech usage-ping telemetry is disabled by default (sent only if an operator explicitly supplies `DOSSIER_USAGE_PING_TEST_URL` for testing), and optional announcement and portal-catalog requests are disabled by default unless an operator sets `DOSSIER_API_URL` (`api.dossier.aien.me` is never queried). `DOSSIER_*` environment variables, database names, and export/theme identifiers are preserved for compatibility.
 - **Recruiter & hiring-contact finder:** Deterministic contact and email extraction, DNS MX-only domain verification, corporate email pattern guessing, and optional bring-your-own-key Hunter and Apollo providers (`src/lib/recruiter/`, Settings → Recruiter contacts).
 - **ATS optimizations:** Deterministic, zero-AI ATS readiness checks (`AtsReadinessPanel` and inline hints), AI generation guardrails, and an opt-in ATS-safe single-column mode (`settings.atsMode`).
 - **Resume groups:** Group comparable roles across different companies and cities under **Resume groups**, tailor one shared resume across drafts, and freeze an immutable snapshot when an application is marked Sent.

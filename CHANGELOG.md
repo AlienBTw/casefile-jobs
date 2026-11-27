@@ -9,7 +9,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
-## [Unreleased] - 2026-11-24
+## [Unreleased] - 2026-11-27
 
 ### Changed
 - Rebranded the standalone project identity to **Casefile Jobs** (`AlienBTw/casefile-jobs`) across the web app, desktop app, static site, documentation, package manifests, Docker Compose, and GitHub workflows.
@@ -23,6 +23,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Retook all 11 documentation screenshots in `.github/images/` against a production build (removing the Next.js dev badge) with populated demo states for `calendar.png`, `inbox.png`, `find-jobs.png`, and `settings.png`, and removed the orphaned `e2e/readme-video.ts` generator.
 - Fixed stale documentation and example URLs in `DEVELOPMENT.md`, `.env.example`, `src/lib/env.ts`, and `site/index.html`.
 - Preserved `DOSSIER_*` environment variables, database names, cookies, export/theme format identifiers, and internal code symbols for compatibility with existing self-hosted setups and data exports.
+- Cleaned public landing site (`site/`) wording to present only **Casefile Jobs** and GNU AGPL-3.0 without fork/Dossier/YouTube references, while keeping Dossier base-project attribution in GitHub documentation (`README.md`, `NOTICE`, `CHANGELOG.md`, `DEVELOPMENT.md`, `CONTRIBUTING.md`) and clarifying `DOSSIER_API_URL` vs. disabled usage-ping telemetry in `README.md`.
 - Migrated legacy `website`, `linkedin`, and `github` `ProfileField` rows (and `schemaVersion <= 16` exports) into ordered `ProfileLink` entries without data loss, while keeping personal link URLs redacted from MCP connector profile output.
 
 ### Added
@@ -50,7 +51,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - **Profile links (`#87`, `#140`)**: Added an ordered, labelled `ProfileLink` editor on Profile → Basics (add, edit, reorder, undo-on-delete) with first-class GitHub support, HTTP/HTTPS validation, and escaped clickable hyperlinks across single-column/sidebar resumes, cover letters, and headless Chromium PDFs.
 - **Theme link style**: Added a per-theme `Link style` option (`LABEL` vs short `ADDRESS`, default `LABEL`) in the theme builder and live preview, along with export schema `v17`, reversible PostgreSQL/SQLite migrations (`20261126100000_profile_links`), and AI resume import `links` extraction (`extract-profile@8`).
 - `NOTICE` and `CHANGELOG.md` documenting upstream Dossier attribution, fork point, and modification history.
-- Added consistent Dossier base-project attribution and fork-change summaries across `README.md` (**Built on Dossier**), `DEVELOPMENT.md`, `CONTRIBUTING.md`, and the `site/index.html` footer.
+- Added consistent Dossier base-project attribution and fork-change summaries across `README.md` (**Built on Dossier**), `DEVELOPMENT.md`, and `CONTRIBUTING.md`.
 - `THIRD_PARTY_NOTICES.md` inventorying npm and desktop dependency licenses and bundled OFL-1.1 fonts.
 - `password.txt` and `scratch/` rules in `.gitignore`.
 - Optional `offset` pagination, empty search-name filtering, and edge-case/auth tests for the read-only `list_agent_candidates` MCP connector tool (`#117`).
@@ -60,6 +61,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - **SQLite Settings upgrade crash (`#167`)**: Ported the SQLite migration repairing empty-string JSON array defaults on `PostingSearch` and `PortalCatalog` from upstream Dossier 1.15.2 (`f0f70f5`, AGPL-3.0-only) as `20261127100000_json_array_defaults` (shifted past `20261126100000_profile_links`), along with SQLite migration regression tests (`prisma/sqlite/migrations.test.ts`).
 - **Connector `update_application` omissions (`#165`, `#166`)**: Preserved left-out resume parts and reconciled Fit-to-one-page bullet omissions when updating a Draft (ported from upstream Dossier 1.15.2 `f0f70f5`), with DB regression tests.
 - **Positions/Startups/Agent layout (`#168`, `#169`)**: Constrained list and preview scroll panes to stay within the viewport and gave `SourceBar` chip lists a flex basis so chips wrap cleanly without overlapping the search note (ported from upstream Dossier 1.15.2 `f0f70f5`).
+- Fixed tour video UI state in `site/main.js` so `is-playing` is removed on `pause` and `ended`, and `tourVideo.play()` rejections restore the poster state and show an accessible playback error notice instead of failing silently.
 - Replaced remaining user-facing `Dossier` strings in the password-hash helper, webhook `User-Agent` header (`CasefileJobs/<version>`), MCP connector and notification webhook hints, and email conversation test fixture.
 - Stabilized React 19 async transition state updates in `RecurringSearches` / `SearchEditor` and widened `timed-fetch` test server delays beyond undici's `FastTimer` 499 ms tick granularity.
 
