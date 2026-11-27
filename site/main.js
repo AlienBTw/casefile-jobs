@@ -154,7 +154,10 @@ const chapterLinks = playLinks.filter((el) => el.dataset.start !== undefined);
 const setVideoError = (message) => {
   if (!videoError) return;
   videoError.textContent = message;
-  videoError.hidden = !message;
+};
+
+const clearCurrentChapter = () => {
+  for (const link of chapterLinks) link.removeAttribute("aria-current");
 };
 
 const showVideo = (start) => {
@@ -170,6 +173,7 @@ const showVideo = (start) => {
     .catch((error) => {
       if (error?.name === "AbortError") return;
       theatre.classList.remove("is-playing");
+      clearCurrentChapter();
       setVideoError("Playback could not start in this browser. Try again or download the MP4 below.");
     });
   const box = player.getBoundingClientRect();
@@ -188,7 +192,7 @@ if (tourVideo) {
   });
   tourVideo.addEventListener("ended", () => {
     theatre?.classList.remove("is-playing");
-    for (const link of chapterLinks) link.removeAttribute("aria-current");
+    clearCurrentChapter();
   });
   tourVideo.addEventListener("timeupdate", () => {
     const t = tourVideo.currentTime;
@@ -207,9 +211,11 @@ for (const link of playLinks) {
   link.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    showVideo(Number(link.dataset.start ?? 0));
+    const rawStart = link.dataset.start;
+    const start = rawStart !== undefined && rawStart !== "" ? Number(rawStart) : undefined;
+    showVideo(start);
     for (const other of playLinks) other.removeAttribute("aria-current");
-    if (link.dataset.start) link.setAttribute("aria-current", "true");
+    if (rawStart !== undefined && rawStart !== "") link.setAttribute("aria-current", "true");
   });
 }
 
