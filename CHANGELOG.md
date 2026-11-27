@@ -25,6 +25,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Preserved `DOSSIER_*` environment variables, database names, cookies, export/theme format identifiers, and internal code symbols for compatibility with existing self-hosted setups and data exports.
 - Cleaned public landing site (`site/`) wording to present only **Casefile Jobs** and GNU AGPL-3.0 without fork/Dossier/YouTube references, while keeping Dossier base-project attribution in GitHub documentation (`README.md`, `NOTICE`, `CHANGELOG.md`, `DEVELOPMENT.md`, `CONTRIBUTING.md`) and clarifying `DOSSIER_API_URL` vs. disabled usage-ping telemetry in `README.md`.
 - Migrated legacy `website`, `linkedin`, and `github` `ProfileField` rows (and `schemaVersion <= 16` exports) into ordered `ProfileLink` entries without data loss, while keeping personal link URLs redacted from MCP connector profile output.
+- **Resume references**: Enabled `Include references` (`settings.includeRefs`) by default and rendered profile references on base, tailored, frozen, and group resumes (and exported PDFs) whenever the profile has non-empty references and the section is not turned off, omitting the section when empty, stacking references linearly in ATS-safe single-column mode, and wrapping long entries cleanly without horizontal overflow.
 
 ### Added
 - **Recruiter / hiring-contact finder**:
