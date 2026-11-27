@@ -2,6 +2,8 @@
 
 Next.js 16 (App Router) + Prisma 7 + PostgreSQL 18, run with Docker Compose and Yarn 4. Nothing runs on the host: every command goes through the containers. For installing and running Casefile Jobs, see the [README](README.md); for how it's secured, [SECURITY.md](SECURITY.md).
 
+Casefile Jobs is a modified fork of [Dossier](https://github.com/AienTech/dossier) by AienTech (licensed under AGPL-3.0-only); see [NOTICE](NOTICE) and [CHANGELOG.md](CHANGELOG.md) for upstream attribution and changes.
+
 ## Getting started
 
 ```bash
