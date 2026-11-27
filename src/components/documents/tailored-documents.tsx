@@ -48,6 +48,7 @@ export function TailoredResume({
       paper={paper}
       units={resume.units}
       layout={effectiveResumeLayout(resume.theme.layout, { atsMode, followThemeLayout })}
+      atsMode={atsMode}
       showPhoto={showPhoto}
       language={language}
       includeReferences={includeReferences}

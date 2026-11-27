@@ -20,6 +20,8 @@ type ResumeDocumentProps = ResumeOptions & {
   paper: PaperSize;
   /** Overrides the theme's layout, e.g. a tailored resume in a single column. */
   layout?: ThemeLayout;
+  /** ATS-safe single-column mode: stacks multi-column grids like references linearly. */
+  atsMode?: boolean;
   /** The sections' order and which are off (#297); without it, the order resumes have always had. */
   sections?: SectionLayout;
   /** The language it's written in (SET-7), for its headings too; without one, it's read from the text and the headings are English. */
@@ -49,7 +51,7 @@ const sampleText = (content: ResumeContent) =>
  * Sections without content are left out. Each tailored part is drawn by
  * `renderUnit` with its unit id, for editing it in place (E8-3).
  */
-export function ResumeDocument({ theme, profile, paper, layout, sections = DEFAULT_SECTION_LAYOUT, language, renderUnit = plainUnit, fit = 0, ...options }: ResumeDocumentProps) {
+export function ResumeDocument({ theme, profile, paper, layout, atsMode = false, sections = DEFAULT_SECTION_LAYOUT, language, renderUnit = plainUnit, fit = 0, ...options }: ResumeDocumentProps) {
   const resolved = resolveTheme(theme, layout, fit);
   const labels = documentLabels(language);
   const content = resumeContent(profile, { ...options, linkStyle: options.linkStyle ?? theme.linkStyle }, labels);
@@ -221,10 +223,10 @@ export function ResumeDocument({ theme, profile, paper, layout, sections = DEFAU
     ),
     references: content.references.length > 0 && (
       <DocumentSection key="references" title={sectionHeading(sections, "references", labels.references)}>
-        <div className={styles.references}>
+        <div className={cn(styles.references, atsMode && styles.referencesSingle)}>
           {content.references.map((reference) => (
             <div key={reference.id}>
-              <p className={styles.entryTitle}>{reference.name}</p>
+              {reference.name && <p className={styles.entryTitle}>{reference.name}</p>}
               {reference.role && <p className={styles.muted}>{reference.role}</p>}
               {reference.contact && <p>{reference.contact}</p>}
             </div>

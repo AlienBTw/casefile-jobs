@@ -289,6 +289,7 @@ export function ResumeWorkspace({
             profile={profile}
             paper={paper}
             layout={atsMode ? ThemeLayout.SINGLE : undefined}
+            atsMode={atsMode}
             includeReferences={includeReferences}
             language={language}
             sections={sections}

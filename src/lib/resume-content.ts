@@ -258,12 +258,14 @@ export function resumeContent(
     skills: skillsText(inEditorOrder(profile.skills)),
     languages: languagesLine(profile.languages, labels),
     references: includeReferences
-      ? profile.references.map((reference) => ({
-          id: reference.id,
-          name: reference.name.trim(),
-          role: [reference.relation, reference.company].map((part) => part.trim()).filter(Boolean).join(", "),
-          contact: [reference.email, reference.phone].map((part) => part.trim()).filter(Boolean).join(" · "),
-        }))
+      ? profile.references
+          .map((reference) => ({
+            id: reference.id,
+            name: reference.name.trim(),
+            role: [reference.relation, reference.company].map((part) => part.trim()).filter(Boolean).join(", "),
+            contact: [reference.email, reference.phone].map((part) => part.trim()).filter(Boolean).join(" · "),
+          }))
+          .filter((reference) => Boolean(reference.name || reference.role || reference.contact))
       : [],
   };
 
