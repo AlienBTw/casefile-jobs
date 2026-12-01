@@ -258,4 +258,19 @@ describe("recurring search actions", () => {
     expect(await prisma().agentSearch.count()).toBe(2);
     expect(await loadSettings()).not.toHaveProperty("agentQuery");
   });
+
+  it("rejects setting a daily portal cap smaller than the enabled-search batch and blocks manual runs if a search is added later", async () => {
+    await saveSettings({ agentEnabled: true, agentMaxRequestsPerPortalPerDay: 24 });
+    await saveRecurringSearch({ name: "Second", query, enabled: true });
+    expect(await saveAgentSettings({ maxRequestsPerPortalPerDay: 1 })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Set the daily cap to at least 2"),
+    });
+
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 1 });
+    expect(await runAgentNow({})).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("exceeds your daily cap of 1 per portal"),
+    });
+  });
 });

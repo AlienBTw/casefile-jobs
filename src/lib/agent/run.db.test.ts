@@ -629,4 +629,24 @@ describe("the agent on many portals (E22-8)", () => {
     ]);
     expect((await listLibrary(agentFilters, { now })).postings.map((posting) => posting.externalId)).toEqual(["a", "b", "c"]);
   });
+
+  it("runs 4+ scheduled scans in 24 hours through runAgentScan when hourly interval mode is configured", async () => {
+    await saveSettings({ agentEnabled: true, agentScheduleMode: "interval", agentIntervalMinutes: 60, agentMaxRequestsPerPortalPerDay: 24 });
+    for (let index = 0; index < 5; index++) {
+      const result = await runAgentScan({ manual: false }, context(), new Date(now.getTime() + index * hour));
+      expect(result.found).toBe(3);
+    }
+    expect(fake.searches).toBe(5);
+    expect((await loadSettings()).agentRuns).toHaveLength(5);
+  });
+
+  it("stops gracefully without throwing when the daily portal cap is smaller than the enabled batch", async () => {
+    await saveSettings({ agentEnabled: true, agentMaxRequestsPerPortalPerDay: 1 });
+    await saveAgentSearch({ name: "Second", query, sort: 1, enabled: true });
+    const result = await runAgentScan({ manual: false }, context(), now);
+    expect(result.scored).toBe(0);
+    expect(result.message).toContain("exceeds your daily cap of 1 per portal");
+    expect(fake.searches).toBe(0);
+    expect((await loadSettings()).agentRuns).toEqual([]);
+  });
 });

@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EMPTY_QUERY } from "@/lib/job-search/search";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase } from "@/test/db";
 
@@ -64,5 +65,26 @@ describe("loadSettingsStatus (E34-1)", () => {
     }
     const { jobs } = await loadSettingsStatus(now);
     expect(jobs).toMatchObject({ tone: "look", note: "FreeHire stopped working", problem: { summary: "FreeHire has failed since 15 Nov", fix: "Fix FreeHire" } });
+  });
+
+  it("defers agent nextRun in overview status when batch slots exceed remaining 24h portal cap", async () => {
+    const recentRunAt = new Date(now.getTime() - 2 * 3_600_000).toISOString();
+    await saveSettings({
+      provider: "LOCAL",
+      model: "llama3",
+      agentEnabled: true,
+      agentScheduleMode: "interval",
+      agentIntervalMinutes: 60,
+      agentMaxRequestsPerPortalPerDay: 3,
+      portals: { FREEHIRE: { on: true, fields: {}, acceptedAt: null } },
+      agentRuns: [{ at: recentRunAt, manual: false, message: "Done", sourceRequests: 2, sourceRequestPortals: ["FREEHIRE", "FREEHIRE"] }],
+    });
+    for (let index = 0; index < 2; index++) {
+      await prisma().agentSearch.create({
+        data: { name: `Search ${index}`, query: { ...EMPTY_QUERY, keywords: "designer", country: "nl" }, enabled: true, sort: index },
+      });
+    }
+    const { agent } = await loadSettingsStatus(now);
+    expect(agent.meta).toBe("Next run Wed 18 Nov, 08:00");
   });
 });
