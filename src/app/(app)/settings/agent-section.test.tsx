@@ -255,15 +255,55 @@ describe("Settings → Job agent", () => {
     const customInput = screen.getByLabelText("Custom interval (minutes)");
     await user.clear(customInput);
     await user.type(customInput, "15");
-    await user.click(screen.getAllByRole("button", { name: "Apply" })[0]);
+    await user.click(screen.getByRole("button", { name: "Apply custom interval" }));
     expect(customInput).toHaveAccessibleDescription(/Between 30 and 1440 minutes/);
     expect(saveAgentSettings).toHaveBeenCalledTimes(2);
 
     await user.clear(customInput);
     await user.type(customInput, "45");
-    await user.click(screen.getAllByRole("button", { name: "Apply" })[0]);
+    await user.click(screen.getByRole("button", { name: "Apply custom interval" }));
     expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval", intervalMinutes: 45 });
     expect(screen.getByText(/Short intervals under 60 minutes/)).toBeInTheDocument();
     expect(screen.getByText(/exceeds your cap of 24/)).toBeInTheDocument();
+  });
+
+  it("rolls back custom-to-preset, custom interval, and daily cap changes on save failure and validates daily cap", async () => {
+    const user = userEvent.setup();
+    open({ initial: { ...initial, enabled: false, scheduleMode: "interval", intervalMinutes: 45 }, nextRun: null });
+
+    await user.click(screen.getByRole("switch", { name: "Run the job agent" }));
+    expect(screen.getByText(/Next scheduled run:/).parentElement).toHaveTextContent("Updating...");
+
+    expect(screen.getByRole("button", { name: "Apply custom interval" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply daily cap" })).toBeInTheDocument();
+
+    vi.mocked(saveAgentSettings).mockResolvedValueOnce({ ok: false, error: "Could not save preset." });
+    await user.selectOptions(screen.getByLabelText("Run every"), "120");
+    await waitFor(() => {
+      expect(screen.getByLabelText("Run every")).toHaveValue("custom");
+      expect(screen.getByLabelText("Custom interval (minutes)")).toHaveValue(45);
+    });
+    expect(toast).toHaveBeenCalledWith("Could not save preset.");
+
+    const customInput = screen.getByLabelText("Custom interval (minutes)");
+    vi.mocked(saveAgentSettings).mockResolvedValueOnce({ ok: false, error: "Could not save custom interval." });
+    await user.clear(customInput);
+    await user.type(customInput, "90");
+    await user.click(screen.getByRole("button", { name: "Apply custom interval" }));
+    await waitFor(() => expect(screen.getByLabelText("Custom interval (minutes)")).toHaveValue(45));
+    expect(toast).toHaveBeenCalledWith("Could not save custom interval.");
+
+    const capInput = screen.getByLabelText("Max requests per portal per day");
+    await user.clear(capInput);
+    await user.type(capInput, "0");
+    await user.click(screen.getByRole("button", { name: "Apply daily cap" }));
+    expect(capInput).toHaveAccessibleDescription(/Enter a whole number between 1 and 144/);
+
+    vi.mocked(saveAgentSettings).mockResolvedValueOnce({ ok: false, error: "Raise the daily cap to at least 2." });
+    await user.clear(capInput);
+    await user.type(capInput, "1");
+    await user.click(screen.getByRole("button", { name: "Apply daily cap" }));
+    await waitFor(() => expect(screen.getByLabelText("Max requests per portal per day")).toHaveValue(24));
+    expect(toast).toHaveBeenCalledWith("Raise the daily cap to at least 2.");
   });
 });

@@ -142,4 +142,15 @@ describe("the Agent screen's data (E16-6)", () => {
       nextRun: null,
     });
   });
+
+  it("reports a clear limit problem when the daily portal cap is smaller than the enabled batch", async () => {
+    const first = await prisma().agentSearch.findFirstOrThrow();
+    await prisma().agentSearch.create({ data: { name: "Second", query: first.query as object, enabled: true, sort: 1 } });
+    await saveSettings({ agentEnabled: true, agentMaxRequestsPerPortalPerDay: 1 });
+    expect(await loadAgentView(now)).toMatchObject({
+      limitReached: true,
+      nextEligibility: "Cap too low",
+      limitProblem: expect.stringContaining("exceeds your daily cap of 1 per portal"),
+    });
+  });
 });

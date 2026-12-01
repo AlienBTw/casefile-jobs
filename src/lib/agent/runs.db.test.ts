@@ -124,7 +124,10 @@ describe("durable source-request budget", () => {
     expect(runLimitProblem(runs, now, { manual: false, slots: ["ADZUNA", ...slots(2, "JSEARCH")], maxRequestsPerDay: 3 })).toBe(
       "The agent needs 2 requests to JSearch this run, but may send each portal only 3 in 24 hours. Next eligible: Wed 21 Oct, 07:00 (UTC).",
     );
-    await expect(reserveRun(now, false, slots(4, "FREEHIRE"))).rejects.toThrow("Invalid Agent source reservation");
+    expect(await reserveRun(now, false, slots(4, "FREEHIRE"))).toBe(
+      "The agent needs 4 requests to FreeHire per run, which exceeds your daily cap of 3 per portal. Raise the cap or disable a search in Settings → Job agent.",
+    );
+    await expect(reserveRun(now, false, slots(61, "FREEHIRE"))).rejects.toThrow("Invalid Agent source reservation");
   });
 
   it("counts a slot from before against every portal", async () => {
@@ -144,5 +147,13 @@ describe("durable source-request budget", () => {
     const runs = (await loadSettings()).agentRuns;
     expect(runs).toHaveLength(12);
     expect(sourceRequestsInPastDay(runs, later, "JSEARCH")).toBe(12);
+  });
+
+  it("skips scheduled runs without looping when the daily cap is smaller than the enabled batch", async () => {
+    await saveSettings({ agentEnabled: true, agentMaxRequestsPerPortalPerDay: 1, portals: FREEHIRE_ON });
+    await saveAgentSearch({ name: "Search 1", query: { ...EMPTY_QUERY, keywords: "Job 1", country: "nl" }, sort: 0, enabled: true });
+    await saveAgentSearch({ name: "Search 2", query: { ...EMPTY_QUERY, keywords: "Job 2", country: "nl" }, sort: 1, enabled: true });
+    expect(await startDueRun(now)).toBeNull();
+    expect(await reserveRun(now, false, slots(2, "FREEHIRE"), "UTC", 1)).toContain("exceeds your daily cap of 1 per portal");
   });
 });

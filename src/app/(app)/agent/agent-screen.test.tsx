@@ -184,6 +184,7 @@ describe("AgentScreen (E16-6)", () => {
 
     open({ limitReached: true });
     expect(screen.getByRole("note")).toHaveTextContent("The whole batch needs more source requests than are available.");
+    expect(screen.getByRole("link", { name: "Adjust in Settings → Job agent" })).toHaveAttribute("href", "/settings?section=agent");
   });
 
   it("links missing Jev credentials to the scoring settings", () => {
