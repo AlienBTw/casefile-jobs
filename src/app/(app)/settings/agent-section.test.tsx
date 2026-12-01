@@ -15,7 +15,17 @@ vi.mock("../agent/actions", () => ({
 }));
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (result: { ok: boolean; error?: string }) => (result.ok ? result : (toast(result.error!), result)) }));
 
-const initial: AgentSettings = { enabled: false, hour: 7, covers: "two-thirds", maxScores: 15, maxDrafts: 3, autoDraft: false };
+const initial: AgentSettings = {
+  enabled: false,
+  scheduleMode: "daily",
+  hour: 7,
+  intervalMinutes: 60,
+  maxRequestsPerPortalPerDay: 24,
+  covers: "two-thirds",
+  maxScores: 15,
+  maxDrafts: 3,
+  autoDraft: false,
+};
 const search: SavedAgentSearch = { id: "one", name: "Data roles", query: { keywords: "Data scientist", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any", excludeKeywords: [] }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
 const countries = [{ code: "de", name: "Germany" }, { code: "nl", name: "Netherlands" }];
 const open = (props: Partial<Parameters<typeof AgentSection>[0]> = {}) => render(<AgentSection initial={initial} searches={[search]} source="JSEARCH" sources={["JSEARCH"]} scoring={{ scorer: "AI", ready: true }} countries={countries} timeZone="Europe/Berlin" {...props} />);
@@ -228,5 +238,32 @@ describe("Settings → Job agent", () => {
         query: expect.objectContaining({ excludeKeywords: ["senior manager", "C++", ".NET"] }),
       }),
     );
+  });
+
+  it("switches to interval schedule, validates custom intervals, shows daily request estimates and quota warnings", async () => {
+    const user = userEvent.setup();
+    open({ initial: { ...initial, enabled: true }, nextRun: "Today, 09:00" });
+    expect(screen.getByText(/Next scheduled run:/).parentElement).toHaveTextContent("Today, 09:00");
+    expect(screen.getByText(/Estimated daily requests:/).parentElement).toHaveTextContent("1 request/day per portal");
+
+    await user.click(screen.getByRole("radio", { name: "Interval" }));
+    expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval" });
+    await user.selectOptions(screen.getByLabelText("Run every"), "120");
+    expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval", intervalMinutes: 120 });
+
+    await user.selectOptions(screen.getByLabelText("Run every"), "custom");
+    const customInput = screen.getByLabelText("Custom interval (minutes)");
+    await user.clear(customInput);
+    await user.type(customInput, "15");
+    await user.click(screen.getAllByRole("button", { name: "Apply" })[0]);
+    expect(customInput).toHaveAccessibleDescription(/Between 30 and 1440 minutes/);
+    expect(saveAgentSettings).toHaveBeenCalledTimes(2);
+
+    await user.clear(customInput);
+    await user.type(customInput, "45");
+    await user.click(screen.getAllByRole("button", { name: "Apply" })[0]);
+    expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval", intervalMinutes: 45 });
+    expect(screen.getByText(/Short intervals under 60 minutes/)).toBeInTheDocument();
+    expect(screen.getByText(/exceeds your cap of 24/)).toBeInTheDocument();
   });
 });

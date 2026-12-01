@@ -166,6 +166,7 @@ describe("runAgentScan (E16-3)", () => {
   });
 
   it("reconciles a crashed scan only after acquiring scan ownership, even when admission is refused", async () => {
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 3 });
     await reserveRun(now, false, ["JSEARCH", "JSEARCH", "JSEARCH"]);
     const result = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + hour));
     expect(result.message).toContain("needs 1 request to JSearch");
@@ -208,6 +209,7 @@ describe("runAgentScan (E16-3)", () => {
 
   it("continues after an individual source error and keeps its durable result", async () => {
     const { searchPostings } = await import("@/lib/job-search");
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 3 });
     await saveAgentSearch({ name: "Second", query, sort: 1, enabled: true });
     vi.mocked(searchPostings).mockRejectedValueOnce(new Error("socket hang up"));
     const result = await runAgentScan({ manual: false }, context(), now);
@@ -218,6 +220,7 @@ describe("runAgentScan (E16-3)", () => {
   });
 
   it("keeps source collection success separate from model failure, without inventing candidate attribution", async () => {
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 3 });
     await saveAgentSearch({ name: "Overlap", query, sort: 1, enabled: true });
     fake.postings = [page[1]];
     fake.failOn = page[1].title;
@@ -495,7 +498,7 @@ describe("runAgentScan (E16-3)", () => {
   });
 
   it("holds the daily limit from its own record, whatever the task-data sweep deletes", async () => {
-    await saveSettings({ jobRetentionHours: 1 });
+    await saveSettings({ jobRetentionHours: 1, agentMaxRequestsPerPortalPerDay: 3 });
     for (const hours of [0, 2, 4]) {
       // Each run's Job row, as the runner leaves it, which the sweep deletes an hour later.
       const at = new Date(now.getTime() + hours * hour);
@@ -603,6 +606,7 @@ describe("the agent on many portals (E22-8)", () => {
   });
 
   it("budgets each portal apart: three requests a day each", async () => {
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 3 });
     fake.extra = ["FREEHIRE"];
     for (let index = 0; index < 3; index++) await runAgentScan({ manual: true }, context(), new Date(now.getTime() + index * 2 * hour));
     expect(fake.searches).toBe(6);

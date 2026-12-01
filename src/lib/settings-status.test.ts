@@ -107,6 +107,11 @@ describe("settingsStatus (E34-1)", () => {
     const quota = settingsStatus({ ...healthy, jobs: { ...healthy.jobs, runs: [{ at: daysAgo(1), portals: [answer("JSEARCH", "skipped", "quota")] }] } }).jobs;
     expect(quota.problem?.summary).toBe("JSearch is out of searches");
     expect(settingsStatus({ ...healthy, agent: { ...healthy.agent, setupProblem: "Switch on a portal first." } }).agent).toMatchObject({ tone: "look", meta: "Switch on a portal first." });
+    expect(settingsStatus({ ...healthy, agent: { ...healthy.agent, scheduleMode: "interval", intervalMinutes: 60 } }).agent).toMatchObject({
+      tone: "on",
+      state: "3 searches, every 1 hour · up to 2 drafts",
+      note: "On · every 1 hour",
+    });
     expect(settingsStatus({ ...healthy, data: { ...healthy.data, problem: "The disk is full." } }).data).toMatchObject({ tone: "look", note: "Backup failed" });
     expect(problemsBanner(settingsStatus({ ...healthy, about: { ...healthy.about, update: "1.16.0" } }))).toEqual({ title: "One thing to look at.", summary: "Casefile Jobs 1.16.0 is out.", fix: { label: "See what's new", section: "about" } });
   });
