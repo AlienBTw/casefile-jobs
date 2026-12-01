@@ -38,7 +38,9 @@ beforeEach(() => {
 describe("RecruiterCard", () => {
   it("renders idle state and starts lookup only when clicked", async () => {
     render(<RecruiterCard posting="Senior Engineer at Acme" company="Acme GmbH" postingUrl="https://acme.de/jobs/1" />);
-    expect(screen.getByText("Emails that might exist — verify before use.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Looks for published emails in the posting, on the verified company website, and via your configured services."),
+    ).toBeInTheDocument();
     expect(actionsMock.startFindRecruiterContacts).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Find recruiter contacts" }));
@@ -51,7 +53,21 @@ describe("RecruiterCard", () => {
     );
   });
 
-  it("renders Found and Guess labels, source badges, mailto links, and per-contact Forget", async () => {
+  it("passes optional company domain when entered", async () => {
+    render(<RecruiterCard posting="Senior Engineer at Acme" company="Acme GmbH" postingUrl="https://acme.de/jobs/1" />);
+    fireEvent.change(screen.getByLabelText("Company domain (optional)"), { target: { value: "acme.de" } });
+    fireEvent.click(screen.getByRole("button", { name: "Find recruiter contacts" }));
+    await waitFor(() =>
+      expect(actionsMock.startFindRecruiterContacts).toHaveBeenCalledWith({
+        posting: "Senior Engineer at Acme",
+        company: "Acme GmbH",
+        postingUrl: "https://acme.de/jobs/1",
+        domain: "acme.de",
+      }),
+    );
+  });
+
+  it("renders Found contacts with clickable sourceUrl and MX badge separately from Unverified guesses", async () => {
     render(
       <RecruiterCard
         posting="Hiring"
@@ -63,9 +79,11 @@ describe("RecruiterCard", () => {
             name: "Jane Doe",
             role: "Recruiter",
             email: "jane@acme.de",
-            source: "hunter",
+            source: "site",
+            sourceUrl: "https://acme.de/contact",
             confidence: "found",
             domain: "acme.de",
+            mxStatus: "valid",
             foundAt: new Date("2026-11-25T12:00:00Z"),
           },
           {
@@ -75,25 +93,27 @@ describe("RecruiterCard", () => {
             role: "",
             email: "jobs@acme.de",
             source: "pattern",
+            sourceUrl: "",
             confidence: "guess",
             domain: "acme.de",
+            mxStatus: "valid",
             foundAt: new Date("2026-11-25T12:00:00Z"),
           },
         ]}
       />,
     );
 
+    expect(screen.getByText("1 found contact saved")).toBeInTheDocument();
     expect(screen.getByText("Found")).toBeInTheDocument();
-    expect(screen.getByText("Guess")).toBeInTheDocument();
-    expect(screen.getByText("Hunter")).toBeInTheDocument();
-    expect(screen.getByText("Pattern")).toBeInTheDocument();
-    expect(screen.getByText("Jane Doe")).toBeInTheDocument();
-    expect(screen.getByText("General inbox")).toBeInTheDocument();
+    expect(screen.getByText("Company site")).toBeInTheDocument();
+    expect(screen.getByText("MX valid")).toBeInTheDocument();
+    const sourceLink = screen.getByRole("link", { name: "Source for jane@acme.de" });
+    expect(sourceLink).toHaveAttribute("href", "https://acme.de/contact");
+    expect(sourceLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    expect(screen.getByText("Unverified guesses (not found)")).toBeInTheDocument();
+    expect(screen.getByText("Unverified guess")).toBeInTheDocument();
     expect(screen.getByText("jobs@acme.de")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Email Jane Doe" })).toHaveAttribute("href", "mailto:jane@acme.de");
-    expect(screen.getByRole("link", { name: "Email General inbox" })).toHaveAttribute("href", "mailto:jobs@acme.de");
-    expect(screen.getByRole("button", { name: "Copy jobs@acme.de" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Forget jobs@acme.de" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Forget jane@acme.de" }));
     await waitFor(() => expect(actionsMock.forgetRecruiterContacts).toHaveBeenCalledWith({ ids: ["c1"] }));
@@ -113,8 +133,10 @@ describe("RecruiterCard", () => {
             role: "",
             email: "careers@acme.de",
             source: "text",
+            sourceUrl: "",
             confidence: "found",
             domain: "acme.de",
+            mxStatus: "",
             foundAt: new Date("2026-11-25T12:00:00Z"),
           },
         ]}
@@ -125,8 +147,6 @@ describe("RecruiterCard", () => {
     expect(screen.getByText("Found")).toBeInTheDocument();
     expect(screen.getByText("Posting")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Email General inbox" })).toHaveAttribute("href", "mailto:careers@acme.de");
-    expect(screen.getByRole("button", { name: "Copy careers@acme.de" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Forget careers@acme.de" })).toBeInTheDocument();
   });
 
   it("renders error alert with Retry and Back buttons when job fails", () => {
@@ -137,11 +157,19 @@ describe("RecruiterCard", () => {
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   });
 
-  it("renders MX-failure empty message when job finishes with domain null", async () => {
-    jobHook.current = { id: "job-1", type: "find-recruiter-contacts", status: "DONE", step: null, error: null, result: { contacts: [], domain: null } };
+  it("renders actionable empty message when job finishes with no published contacts", async () => {
+    jobHook.current = {
+      id: "job-1",
+      type: "find-recruiter-contacts",
+      status: "DONE",
+      step: null,
+      error: null,
+      result: { contacts: [], guesses: [], domain: null, mxStatus: "unknown" },
+    };
     render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" />);
     await waitFor(() =>
-      expect(screen.getByText("Couldn't verify a mail server for this company — pattern guesses need one.")).toBeInTheDocument(),
+      expect(screen.getByText("No published recruiter or hiring emails were found for Acme.")).toBeInTheDocument(),
     );
+    expect(screen.getByRole("link", { name: "Settings → Recruiter contacts" })).toHaveAttribute("href", "/settings");
   });
 });

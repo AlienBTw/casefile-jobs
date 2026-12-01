@@ -19,9 +19,9 @@ export const WRITE_APPLICATION_STEPS = [
 ] as const;
 
 export const RECRUITER_STEPS = [
-  "Extracting contacts and emails from the posting text",
-  "Inferring the company domain",
-  "Verifying the domain has mail servers",
-  "Guessing email patterns",
-  "Asking the email services",
+  "Extracting contacts from the posting text",
+  "Checking the company domain and website",
+  "Scanning public company pages for published emails",
+  "Checking DNS mail records",
+  "Querying configured email services",
 ] as const;
