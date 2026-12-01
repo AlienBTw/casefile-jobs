@@ -17,6 +17,7 @@ import {
   dismissFoundPosting,
   loadFullText,
   removeJobSearch,
+  rescanDuplicatePostings,
   restorePosting,
   runJobSearch,
   savePostingForLater,
@@ -44,6 +45,7 @@ vi.mock("./actions", () => ({
   startApplicationFrom: vi.fn(),
   runJobSearch: vi.fn(),
   removeJobSearch: vi.fn(),
+  rescanDuplicatePostings: vi.fn(),
   showMorePostings: vi.fn(),
   loadFullText: vi.fn(),
   savePostingForLater: vi.fn(),
@@ -654,6 +656,33 @@ describe("the same job on several portals (E22-6)", () => {
     expect(active.getByText(/Duplicate of “Designer a” on JSearch\./)).toBeInTheDocument();
     await user.click(active.getByRole("button", { name: "Not the same job" }));
     expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-dup" });
+  });
+
+  it("shows same-portal reposts with listing count, links, and Not the same job", async () => {
+    const reposts = [
+      { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/1" },
+      { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/2" },
+    ];
+    const grouped = posting("repost", { url: reposts[0].url, state: { ...state, postingId: "p-repost", foundOn: reposts } });
+    vi.mocked(splitSameJob).mockResolvedValue({ ok: true, data: { count: 1 } });
+    renderScreen({ library: { postings: [grouped], total: 1, more: false } });
+
+    const row = screen.getByRole("button", { name: /^Designer repost/ });
+    expect(row).toHaveTextContent("2 listings");
+    expect(row).toHaveTextContent("JSearch (2 listings)");
+    const line = screen.getByText(/Found on/);
+    expect(within(line).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(reposts.map((entry) => entry.url));
+
+    await userEvent.click(screen.getByRole("button", { name: "Not the same job" }));
+    expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-repost" });
+  });
+
+  it("rescans duplicates from Positions and refreshes when groups change", async () => {
+    vi.mocked(rescanDuplicatePostings).mockResolvedValue({ ok: true, data: { count: 2 } });
+    renderScreen({ counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
+    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    expect(rescanDuplicatePostings).toHaveBeenCalledWith({});
+    await waitFor(() => expect(router.refresh).toHaveBeenCalled());
   });
 });
 

@@ -13,7 +13,7 @@ import { foundPostingSchema, LIBRARY_SHOWS, LIBRARY_SORTS, POSTED_WITHIN, search
 import { findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
 import { scoreJobKey, scorePostingJob, scoreProfilesSchema } from "@/lib/jobs/score-posting";
 import { scoreLevelsProblem, type LevelsProblem } from "@/lib/profiles";
-import { libraryIds, listLibrary, markAllSeen, markSeen, splitPosting } from "@/lib/library";
+import { fillMatchKeys, libraryIds, listLibrary, markAllSeen, markSeen, rescanMerges, splitPosting } from "@/lib/library";
 import { COVERS } from "@/lib/posting-coverage";
 import { removeSearch, retryPortal, runSearch, showMoreFor } from "@/lib/posting-searches";
 import { canonicalFoundPosting, dismissPosting, savePosting, storePosting, unmarkPosting } from "@/lib/postings";
@@ -105,6 +105,20 @@ export const splitSameJob = action(z.object({ postingId: z.string().min(1).max(1
   const count = await splitPosting(postingId);
   if (count === 0) throw new ActionError("That posting isn't shown as the same job as another.");
   toast(count === 1 ? "Shown apart. The other posting is in the list on its own." : `Shown apart. The ${count} other postings are in the list on their own.`);
+  return { count };
+});
+
+/** "Rescan duplicates": re-keys companies if needed and groups matching listings. */
+export const rescanDuplicatePostings = action(z.object({}), async (_input, { toast }) => {
+  await fillMatchKeys();
+  const count = await rescanMerges();
+  toast(
+    count === 0
+      ? "No new duplicate listings found."
+      : count === 1
+        ? "Grouped 1 duplicate listing."
+        : `Grouped ${count} duplicate listings.`,
+  );
   return { count };
 });
 
