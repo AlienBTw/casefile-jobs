@@ -673,28 +673,39 @@ function PostingDetail({
           </Link>
         </p>
       )}
-      {state.foundOn.length > 1 && (
-        <p className="rounded-card bg-track px-4 py-3 text-meta text-muted">
-          Found on{" "}
-          {state.foundOn.map((entry, index) => (
-            <span key={`${entry.portal}-${entry.url}-${index}`}>
-              {index > 0 && (index === state.foundOn.length - 1 ? " and " : ", ")}
-              {entry.url ? (
-                <a href={entry.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">
-                  {sourceInfo(entry.portal).name}
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              ) : (
-                sourceInfo(entry.portal).name
-              )}
-            </span>
-          ))}
-          , as the same job.{" "}
-          <button type="button" onClick={onSplit} className="underline underline-offset-2 hover:text-ink">
-            Not the same job
-          </button>
-        </p>
-      )}
+      {state.foundOn.length > 1 && (() => {
+        const portalTotals = new Map<string, number>();
+        for (const entry of state.foundOn) portalTotals.set(entry.portal, (portalTotals.get(entry.portal) ?? 0) + 1);
+        const portalSeen = new Map<string, number>();
+        return (
+          <p className="rounded-card bg-track px-4 py-3 text-meta text-muted">
+            Found on{" "}
+            {state.foundOn.map((entry, index) => {
+              const seenCount = (portalSeen.get(entry.portal) ?? 0) + 1;
+              portalSeen.set(entry.portal, seenCount);
+              const name = sourceInfo(entry.portal).name;
+              const label = (portalTotals.get(entry.portal) ?? 1) > 1 ? `${name} (${seenCount})` : name;
+              return (
+                <span key={`${entry.portal}-${entry.url}-${index}`}>
+                  {index > 0 && (index === state.foundOn.length - 1 ? " and " : ", ")}
+                  {entry.url ? (
+                    <a href={entry.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">
+                      {label}
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  ) : (
+                    label
+                  )}
+                </span>
+              );
+            })}
+            , as the same job.{" "}
+            <button type="button" onClick={onSplit} className="underline underline-offset-2 hover:text-ink">
+              Not the same job
+            </button>
+          </p>
+        );
+      })()}
       {state.duplicateOf && (
         <p role="note" className="rounded-card bg-track px-4 py-3 text-meta text-muted">
           Duplicate of “{state.duplicateOf.title || "Untitled posting"}” on {sourceInfo(state.duplicateOf.portal).name}.{" "}

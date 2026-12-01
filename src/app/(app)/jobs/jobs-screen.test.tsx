@@ -658,7 +658,7 @@ describe("the same job on several portals (E22-6)", () => {
     expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-dup" });
   });
 
-  it("shows same-portal reposts with listing count, links, and Not the same job", async () => {
+  it("shows same-portal reposts with distinct link labels, listing count, and Not the same job", async () => {
     const reposts = [
       { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/1" },
       { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/2" },
@@ -672,17 +672,51 @@ describe("the same job on several portals (E22-6)", () => {
     expect(row).toHaveTextContent("JSearch (2 listings)");
     const line = screen.getByText(/Found on/);
     expect(within(line).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(reposts.map((entry) => entry.url));
+    expect(screen.getByRole("link", { name: /^JSearch \(1\)/ })).toHaveAttribute("href", reposts[0].url);
+    expect(screen.getByRole("link", { name: /^JSearch \(2\)/ })).toHaveAttribute("href", reposts[1].url);
 
     await userEvent.click(screen.getByRole("button", { name: "Not the same job" }));
     expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-repost" });
   });
 
-  it("rescans duplicates from Positions and refreshes when groups change", async () => {
-    vi.mocked(rescanDuplicatePostings).mockResolvedValue({ ok: true, data: { count: 2 } });
-    renderScreen({ counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
+  it("handles split errors without refreshing", async () => {
+    const grouped = posting("err", {
+      state: {
+        ...state,
+        postingId: "p-err",
+        foundOn: [
+          { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/1" },
+          { portal: "ADZUNA", url: "https://www.adzuna.de/details/2" },
+        ],
+      },
+    });
+    vi.mocked(splitSameJob).mockResolvedValue({ ok: false, error: "Split failed" });
+    renderScreen({ library: { postings: [grouped], total: 1, more: false } });
+    await userEvent.click(screen.getByRole("button", { name: "Not the same job" }));
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("rescans duplicates from Positions: refreshes on merge, skips refresh on zero, and recovers on failure", async () => {
+    const counts = { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 };
+    vi.mocked(rescanDuplicatePostings).mockResolvedValueOnce({ ok: true, data: { count: 2 } });
+    renderScreen({ counts });
     await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
     expect(rescanDuplicatePostings).toHaveBeenCalledWith({});
-    await waitFor(() => expect(router.refresh).toHaveBeenCalled());
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+
+    vi.mocked(rescanDuplicatePostings).mockResolvedValueOnce({ ok: true, data: { count: 0 } });
+    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    await waitFor(() => expect(rescanDuplicatePostings).toHaveBeenCalledTimes(2));
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+
+    let rejectRescan!: (err: Error) => void;
+    vi.mocked(rescanDuplicatePostings).mockReturnValueOnce(new Promise((_, reject) => { rejectRescan = reject; }));
+    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    const busy = screen.getByRole("button", { name: "Rescanning…" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    rejectRescan(new Error("network"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rescan duplicates" })).not.toHaveAttribute("aria-disabled"));
+    expect(toast).toHaveBeenCalledWith("Couldn't rescan duplicates. Try again.");
   });
 });
 
