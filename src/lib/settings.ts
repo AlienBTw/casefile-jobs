@@ -7,7 +7,16 @@ import { JOB_SOURCES, JSEARCH_HOSTS } from "@/lib/job-search/search";
 import { setupGuideSchema } from "@/lib/setup-guide";
 import { SCORERS } from "@/lib/scoring/scorers";
 import { startupsRefreshSchema } from "@/lib/startups/types";
-import { AGENT_MAX_SLOTS_PER_RUN } from "@/lib/agent/limits";
+import {
+  AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
+  AGENT_INTERVAL_DEFAULT_MINUTES,
+  AGENT_INTERVAL_MAX_MINUTES,
+  AGENT_INTERVAL_MIN_MINUTES,
+  AGENT_MAX_SLOTS_PER_RUN,
+  AGENT_PORTAL_DAILY_CAP_MAX,
+  AGENT_PORTAL_DAILY_CAP_MIN,
+  AGENT_SCHEDULE_MODES,
+} from "@/lib/agent/limits";
 import { AI_TIMEOUT_LIMITS } from "@/lib/ai/provider-options";
 import { COVERS, coversFromScore, type Covers } from "@/lib/posting-coverage";
 
@@ -128,8 +137,8 @@ const agentRunSchema = z.object({
   searches: z.array(agentSearchRunSchema).optional(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
-/** How many runs are kept: more than a day's worth, for the limit and the screen. */
-export const AGENT_RUNS_KEPT = 10;
+/** How many runs are kept: enough for 30-min intervals over 24h, for the limit and the screen. */
+export const AGENT_RUNS_KEPT = 100;
 
 /** The dashboard's daily note (E28-6, DB2): today's only, replaced the next day. */
 const dailyNoteSchema = z.object({
@@ -230,11 +239,22 @@ const settingsSchema = z.object({
   openrouterScoringKeyEnc: z.string().nullable().catch(null),
   /** The OpenRouter model that scores; null for the default (OPENROUTER_SCORING_MODEL). */
   openrouterScoringModel: z.string().trim().min(1).max(200).nullable().catch(null),
-  // Job agent (E16): recurring searches, run once a day. Off until turned on.
+  // Job agent (E16): recurring searches, daily or on an interval. Off until turned on.
   // It asks the source in Settings → Job search, with its key.
   agentEnabled: flag(false),
-  /** The hour of the day it runs, in the user's time zone. */
+  /** Whether the agent runs once a day at `agentHour` or every `agentIntervalMinutes`. */
+  agentScheduleMode: z.enum(AGENT_SCHEDULE_MODES).catch("daily"),
+  /** The hour of the day it runs in daily mode, in the user's time zone. */
   agentHour: z.coerce.number().int().min(0).max(23).catch(7),
+  /** Minutes between scheduled runs in interval mode (30–1440). */
+  agentIntervalMinutes: z.coerce.number().int().min(AGENT_INTERVAL_MIN_MINUTES).max(AGENT_INTERVAL_MAX_MINUTES).catch(AGENT_INTERVAL_DEFAULT_MINUTES),
+  /** Rolling 24-hour request cap per portal (1–144, default 24). */
+  agentMaxRequestsPerPortalPerDay: z.coerce
+    .number()
+    .int()
+    .min(AGENT_PORTAL_DAILY_CAP_MIN)
+    .max(AGENT_PORTAL_DAILY_CAP_MAX)
+    .catch(AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY),
   /** The 0–100 minimum from before coverage (E32-2); it gives agentCovers until that's set. */
   agentMinScore: z.coerce.number().int().min(0).max(100).catch(70),
   /** How much of a posting's requirements the profile must cover for the queue (E32-2); null follows agentMinScore. */

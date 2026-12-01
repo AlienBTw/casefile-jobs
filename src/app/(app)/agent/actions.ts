@@ -6,6 +6,13 @@ import { z } from "zod";
 import { AgentCandidateStatus } from "@/generated/prisma/enums";
 import { agentDraftJob, approveCandidate, dismissCandidate, draftJobKey, restoreCandidate } from "@/lib/agent/draft";
 import { AGENT_JOB_KEY, agentScanJob } from "@/lib/agent/jobs";
+import {
+  AGENT_INTERVAL_MAX_MINUTES,
+  AGENT_INTERVAL_MIN_MINUTES,
+  AGENT_PORTAL_DAILY_CAP_MAX,
+  AGENT_PORTAL_DAILY_CAP_MIN,
+  AGENT_SCHEDULE_MODES,
+} from "@/lib/agent/limits";
 import { agentSetupProblem, agentSlots } from "@/lib/agent/run";
 import { runLimitProblem } from "@/lib/agent/runs";
 import { agentSearchInputSchema, agentSearchSetupProblem } from "@/lib/agent/search";
@@ -27,7 +34,20 @@ import { COVERS } from "@/lib/posting-coverage";
 export const saveAgentSettings = action(
   z.object({
     enabled: z.boolean().optional(),
+    scheduleMode: z.enum(AGENT_SCHEDULE_MODES).optional(),
     hour: z.number().int().min(0).max(23).optional(),
+    intervalMinutes: z
+      .number()
+      .int("Enter a whole number of minutes between 30 and 1440.")
+      .min(AGENT_INTERVAL_MIN_MINUTES, `Interval must be at least ${AGENT_INTERVAL_MIN_MINUTES} minutes.`)
+      .max(AGENT_INTERVAL_MAX_MINUTES, `Interval must be at most ${AGENT_INTERVAL_MAX_MINUTES} minutes (24 hours).`)
+      .optional(),
+    maxRequestsPerPortalPerDay: z
+      .number()
+      .int("Enter a whole number between 1 and 144.")
+      .min(AGENT_PORTAL_DAILY_CAP_MIN, `Daily cap must be at least ${AGENT_PORTAL_DAILY_CAP_MIN}.`)
+      .max(AGENT_PORTAL_DAILY_CAP_MAX, `Daily cap must be at most ${AGENT_PORTAL_DAILY_CAP_MAX}.`)
+      .optional(),
     /** The queue's cut-off (E32-2). */
     covers: z.enum(COVERS).optional(),
     maxScores: z.number().int().min(1).max(30).optional(),
@@ -41,7 +61,10 @@ export const saveAgentSettings = action(
     }
     await saveSettings({
       agentEnabled: changes.enabled,
+      agentScheduleMode: changes.scheduleMode,
       agentHour: changes.hour,
+      agentIntervalMinutes: changes.intervalMinutes,
+      agentMaxRequestsPerPortalPerDay: changes.maxRequestsPerPortalPerDay,
       agentCovers: changes.covers,
       agentMaxScores: changes.maxScores,
       agentMaxDrafts: changes.maxDrafts,
@@ -84,7 +107,7 @@ export const moveRecurringSearch = action(z.object({ id: searchId, direction: z.
 });
 
 /**
- * Run all now: at most once an hour after the previous run and only when
+ * Run all now: at most once every 5 minutes after the previous run and only when
  * the whole enabled batch fits the rolling request quota. An unfinished job is
  * reused rather than started again.
  */
@@ -95,7 +118,12 @@ export const runAgentNow = action(z.object({}), async () => {
   if (setup) throw new ActionError(setup);
   const [unfinished] = await findUnfinishedJobs(AGENT_JOB_KEY);
   if (unfinished) return { jobId: unfinished.id, reused: true };
-  const limit = runLimitProblem(settings.agentRuns, new Date(), { manual: true, slots: await agentSlots(), timeZone: await lastKnownTimeZone() });
+  const limit = runLimitProblem(settings.agentRuns, new Date(), {
+    manual: true,
+    slots: await agentSlots(),
+    timeZone: await lastKnownTimeZone(),
+    maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+  });
   if (limit) throw new ActionError(limit);
   const jobId = await startJob(agentScanJob, { manual: true }, { key: AGENT_JOB_KEY });
   revalidatePath("/agent");

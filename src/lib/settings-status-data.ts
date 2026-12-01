@@ -5,7 +5,7 @@ import { isAiConfigured, loadAiSettingsView } from "@/lib/ai/config";
 import { providerOption } from "@/lib/ai/provider-options";
 import { agentSetupProblem } from "@/lib/agent/run";
 import { interruptedRunMessage } from "@/lib/agent/runs";
-import { nextAgentRun } from "@/lib/agent/schedule";
+import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
 import { listAgentSearches } from "@/lib/agent/searches";
 import { listBackups } from "@/lib/backups";
 import { isSqliteUrl } from "@/lib/database";
@@ -96,15 +96,29 @@ async function jobsInputs(): Promise<StatusInputs["jobs"]> {
 }
 
 async function agentInputs(settings: SettingsData, now: Date): Promise<StatusInputs["agent"]> {
-  if (!settings.agentEnabled) return { enabled: false, searches: 0, hour: settings.agentHour, maxDrafts: settings.agentMaxDrafts, nextRun: null, lastRun: null, setupProblem: null };
+  if (!settings.agentEnabled) {
+    return {
+      enabled: false,
+      searches: 0,
+      scheduleMode: settings.agentScheduleMode,
+      hour: settings.agentHour,
+      intervalMinutes: settings.agentIntervalMinutes,
+      maxDrafts: settings.agentMaxDrafts,
+      nextRun: null,
+      lastRun: null,
+      setupProblem: null,
+    };
+  }
   const [searches, timeZone, setupProblem] = await Promise.all([listAgentSearches(), lastKnownTimeZone(), agentSetupProblem()]);
   const last = settings.agentRuns.findLast((run) => run.message !== null);
   return {
     enabled: true,
     searches: searches.filter((search) => search.enabled).length,
+    scheduleMode: settings.agentScheduleMode,
     hour: settings.agentHour,
+    intervalMinutes: settings.agentIntervalMinutes,
     maxDrafts: settings.agentMaxDrafts,
-    nextRun: formatDateTime(nextAgentRun(now, settings.agentHour, timeZone, settings.agentRuns), timeZone, now),
+    nextRun: formatDateTime(nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns), timeZone, now),
     lastRun: last ? { at: new Date(last.at), failed: runFailed(last), message: last.message } : null,
     setupProblem,
   };
