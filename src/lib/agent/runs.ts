@@ -45,6 +45,20 @@ function perPortal(slots: readonly string[]): Map<string, number> {
   return counts;
 }
 
+/** Highest number of slots needed on any single portal in a batch. */
+export function maxSlotsPerPortal(slots: readonly string[]): number {
+  let max = 0;
+  for (const count of perPortal(slots).values()) {
+    if (count > max) max = count;
+  }
+  return max;
+}
+
+/** Whether any portal in the batch needs more requests than the daily cap allows. */
+export function batchExceedsPortalCap(slots: readonly string[], maxRequestsPerDay: number): boolean {
+  return maxSlotsPerPortal(slots) > maxRequestsPerDay;
+}
+
 export function interruptedRunMessage(run: AgentRun): string {
   const requests = run.sourceRequests ?? 1;
   return `The agent scan was interrupted. All ${requests} reserved source ${requests === 1 ? "request still counts" : "requests still count"} toward the 24-hour limit, including any not sent.`;
@@ -113,6 +127,11 @@ export function runLimitProblem(
     maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
   }: { manual: boolean; slots?: readonly string[]; timeZone?: string; maxRequestsPerDay?: number },
 ): string | null {
+  const impossible = [...perPortal(slots)].filter(([, requests]) => requests > maxRequestsPerDay);
+  if (impossible.length > 0) {
+    const asks = impossible.map(([portal, requests]) => `${requests} ${requests === 1 ? "request" : "requests"} to ${sourceInfo(portal).name}`).join(" and ");
+    return `The agent needs ${asks} per run, which exceeds your daily cap of ${maxRequestsPerDay} per portal. Raise the cap or disable a search in Settings → Job agent.`;
+  }
   const free = nextSourceBudgetAt(runs, now, slots, maxRequestsPerDay);
   if (free > now) {
     const full = [...perPortal(slots)].filter(([portal, requests]) => portalFreeAt(runs, now, portal, requests, maxRequestsPerDay) > now);
@@ -146,9 +165,6 @@ export async function reserveRun(
     const parsed = settingsFromRows(await tx.setting.findMany({ where: { key: { in: ["agentRuns", "agentMaxRequestsPerPortalPerDay"] } } }));
     const runs = parsed.agentRuns;
     const cap = maxRequestsPerDay ?? parsed.agentMaxRequestsPerPortalPerDay;
-    if ([...perPortal(slots).values()].some((count) => count > cap)) {
-      throw new Error("Invalid Agent source reservation");
-    }
     const problem = runLimitProblem(runs, now, { manual, slots, timeZone, maxRequestsPerDay: cap });
     if (problem) return problem;
     const run: AgentRun = {

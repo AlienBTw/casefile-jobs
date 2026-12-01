@@ -3,7 +3,7 @@ import "server-only";
 import { AiProvider } from "@/generated/prisma/enums";
 import { isAiConfigured, loadAiSettingsView } from "@/lib/ai/config";
 import { providerOption } from "@/lib/ai/provider-options";
-import { agentSetupProblem } from "@/lib/agent/run";
+import { agentSetupProblem, agentSlots } from "@/lib/agent/run";
 import { interruptedRunMessage } from "@/lib/agent/runs";
 import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
 import { listAgentSearches } from "@/lib/agent/searches";
@@ -109,7 +109,7 @@ async function agentInputs(settings: SettingsData, now: Date): Promise<StatusInp
       setupProblem: null,
     };
   }
-  const [searches, timeZone, setupProblem] = await Promise.all([listAgentSearches(), lastKnownTimeZone(), agentSetupProblem()]);
+  const [searches, timeZone, setupProblem, slots] = await Promise.all([listAgentSearches(), lastKnownTimeZone(), agentSetupProblem(), agentSlots()]);
   const last = settings.agentRuns.findLast((run) => run.message !== null);
   return {
     enabled: true,
@@ -118,7 +118,7 @@ async function agentInputs(settings: SettingsData, now: Date): Promise<StatusInp
     hour: settings.agentHour,
     intervalMinutes: settings.agentIntervalMinutes,
     maxDrafts: settings.agentMaxDrafts,
-    nextRun: formatDateTime(nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns), timeZone, now),
+    nextRun: formatDateTime(nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns, slots), timeZone, now),
     lastRun: last ? { at: new Date(last.at), failed: runFailed(last), message: last.message } : null,
     setupProblem,
   };
