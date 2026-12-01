@@ -8,10 +8,11 @@ import { useTrackSave } from "@/components/save-tracker";
 import { toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { controlClassName, FieldShell, useField } from "@/components/ui/field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
+import { cn } from "@/lib/cn";
 import {
   AGENT_INTERVAL_MAX_MINUTES,
   AGENT_INTERVAL_MIN_MINUTES,
@@ -246,10 +247,15 @@ export function AgentSection({
                 return;
               }
               const minutes = Number(value);
+              const prevCustomMode = customMode;
+              const prevCustomInput = customIntervalInput;
               setCustomMode(false);
               setCustomIntervalInput(String(minutes));
               setIntervalError(null);
-              change({ scheduleMode: "interval", intervalMinutes: minutes });
+              change({ scheduleMode: "interval", intervalMinutes: minutes }, () => {
+                setCustomMode(prevCustomMode);
+                setCustomIntervalInput(prevCustomInput);
+              });
             }}
           >
             {AGENT_INTERVAL_PRESETS.map((minutes) => (
@@ -262,60 +268,36 @@ export function AgentSection({
         )}
 
         {settings.scheduleMode === "interval" && customMode && (
-          <div className="flex items-end gap-2">
-            <Input
-              className="flex-1"
-              label="Custom interval (minutes)"
-              type="number"
-              min={AGENT_INTERVAL_MIN_MINUTES}
-              max={AGENT_INTERVAL_MAX_MINUTES}
-              step={1}
-              value={customIntervalInput}
-              hint={`Between ${AGENT_INTERVAL_MIN_MINUTES} and ${AGENT_INTERVAL_MAX_MINUTES} minutes (24 hours).`}
-              error={intervalError ?? undefined}
-              onChange={(event) => {
-                setCustomIntervalInput(event.target.value);
-                if (intervalError) setIntervalError(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  applyCustomInterval();
-                }
-              }}
-            />
-            <Button type="button" variant="secondary" size="sm" className="mb-6 h-10" onClick={applyCustomInterval}>
-              Apply
-            </Button>
-          </div>
+          <NumberWithApplyField
+            label="Custom interval (minutes)"
+            min={AGENT_INTERVAL_MIN_MINUTES}
+            max={AGENT_INTERVAL_MAX_MINUTES}
+            value={customIntervalInput}
+            hint={`Between ${AGENT_INTERVAL_MIN_MINUTES} and ${AGENT_INTERVAL_MAX_MINUTES} minutes (24 hours).`}
+            error={intervalError ?? undefined}
+            applyLabel="Apply custom interval"
+            onChange={(value) => {
+              setCustomIntervalInput(value);
+              if (intervalError) setIntervalError(null);
+            }}
+            onApply={applyCustomInterval}
+          />
         )}
 
-        <div className="flex items-end gap-2">
-          <Input
-            className="flex-1"
-            label="Max requests per portal per day"
-            type="number"
-            min={AGENT_PORTAL_DAILY_CAP_MIN}
-            max={AGENT_PORTAL_DAILY_CAP_MAX}
-            step={1}
-            value={capInput}
-            hint={`Rolling 24-hour cap per portal (${AGENT_PORTAL_DAILY_CAP_MIN}–${AGENT_PORTAL_DAILY_CAP_MAX}, default 24).`}
-            error={capError ?? undefined}
-            onChange={(event) => {
-              setCapInput(event.target.value);
-              if (capError) setCapError(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                applyDailyCap();
-              }
-            }}
-          />
-          <Button type="button" variant="secondary" size="sm" className="mb-6 h-10" onClick={applyDailyCap}>
-            Apply
-          </Button>
-        </div>
+        <NumberWithApplyField
+          label="Max requests per portal per day"
+          min={AGENT_PORTAL_DAILY_CAP_MIN}
+          max={AGENT_PORTAL_DAILY_CAP_MAX}
+          value={capInput}
+          hint={`Rolling 24-hour cap per portal (${AGENT_PORTAL_DAILY_CAP_MIN}–${AGENT_PORTAL_DAILY_CAP_MAX}, default 24).`}
+          error={capError ?? undefined}
+          applyLabel="Apply daily cap"
+          onChange={(value) => {
+            setCapInput(value);
+            if (capError) setCapError(null);
+          }}
+          onApply={applyDailyCap}
+        />
 
         <Select
           label="Keep postings that cover"
@@ -364,7 +346,7 @@ export function AgentSection({
         <div aria-live="polite" className="flex flex-col gap-1 border-t border-line pt-4 text-meta text-muted sm:col-span-2">
           <p>
             <strong className="font-medium text-ink">Next scheduled run:</strong>{" "}
-            {settings.enabled ? (nextRun ?? "Due now") : "Off"}
+            {settings.enabled ? (nextRun ?? "Updating...") : "Off"}
           </p>
           <p>
             <strong className="font-medium text-ink">Estimated daily requests:</strong>{" "}
@@ -392,6 +374,56 @@ export function AgentSection({
         {settings.autoDraft ? ` and prepares up to ${plural(settings.maxDrafts, "draft", "drafts")}` : ""}. Scoring uses the provider in Settings → Scoring; drafts use your AI provider. Both receive your profile; the portals only get the search.
       </p>
     </>
+  );
+}
+
+/** Numeric field with an inline Apply button aligned to the input row regardless of hint/error height. */
+function NumberWithApplyField({
+  label,
+  min,
+  max,
+  value,
+  hint,
+  error,
+  applyLabel,
+  onChange,
+  onApply,
+}: {
+  label: string;
+  min: number;
+  max: number;
+  value: string;
+  hint: string;
+  error?: string;
+  applyLabel: string;
+  onChange: (value: string) => void;
+  onApply: () => void;
+}) {
+  const field = useField({ hint, error });
+  return (
+    <FieldShell {...field} label={label} hint={hint} error={error}>
+      <div className="flex items-center gap-2">
+        <input
+          {...field.controlProps}
+          type="number"
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          className={cn(controlClassName, "h-10 flex-1 px-3")}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onApply();
+            }
+          }}
+        />
+        <Button type="button" variant="secondary" size="sm" className="h-10 shrink-0" aria-label={applyLabel} onClick={onApply}>
+          Apply
+        </Button>
+      </div>
+    </FieldShell>
   );
 }
 
