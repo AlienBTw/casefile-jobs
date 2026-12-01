@@ -251,7 +251,12 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
         ),
       });
       const groupIds = new Set(groupResumes.map((group) => group.id));
-      await tx.recruiterContact.createMany({ data: data.recruiterContacts ?? [] });
+      await tx.recruiterContact.createMany({
+        data: (data.recruiterContacts ?? []).map((c) => ({
+          ...c,
+          confidence: c.source === "pattern" ? "guess" : c.confidence,
+        })),
+      });
       await tx.application.createMany({
         data: applications.map((application) => ({
           ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote"),
