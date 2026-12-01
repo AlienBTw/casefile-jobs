@@ -224,6 +224,18 @@ function canonicalRank(row: { applicationId: string | null; savedAt: Date | null
   return 4;
 }
 
+/** Re-keys company match keys and backfills duplicate merges, serialized with keepFound. */
+export function rescanLibraryMerges(db: Db = prisma): Promise<number> {
+  const run = async () => {
+    await fillMatchKeys(db);
+    return rescanMerges(db);
+  };
+  if (db !== prisma) return run();
+  const turn = keeping.then(run);
+  keeping = turn.catch(() => {});
+  return turn;
+}
+
 /**
  * Backfills duplicate merges across existing unmerged postings, blocked by
  * normalized company (`matchCompany`) so work stays bounded and deterministic.

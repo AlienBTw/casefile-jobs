@@ -100,7 +100,10 @@ describe("the same job (E22-6)", () => {
     expect(companyKey("Acme Technologies")).toBe("acme");
     expect(companyKey("SAP Deutschland SE & Co. KG")).toBe("sap");
     expect(companyKey("Deutsche Bank AG")).toBe("deutsche bank");
+    expect(companyKey("Apex Consulting")).toBe("apex consulting");
+    expect(companyKey("Apex Media")).toBe("apex media");
     expect(titleKey("Sr. Full-Stack Engineer (m/w/d)")).toBe("senior fullstack engineer");
+    expect(titleKey("Working Student Machine Learning")).toBe("working student machine learning");
     expect(titleKey("Front-End Developer")).toBe("frontend developer");
     expect(titleKey("Back-End Engineer")).toBe("backend engineer");
     expect(cityKey("München")).toBe("munich");
@@ -109,6 +112,7 @@ describe("the same job (E22-6)", () => {
     expect(cityKey("Wien")).toBe("vienna");
     expect(cityKey("Zürich")).toBe("zurich");
     expect(cityKey("Remote, Berlin")).toBe("berlin");
+    expect(cityKey("(Remote) Berlin")).toBe("berlin");
     expect(cityKey("Remote")).toBe("");
   });
 
@@ -143,11 +147,25 @@ describe("the same job (E22-6)", () => {
     expect(sameJob(posting({ url: "", title: "Senior Fullstack Frontend Engineer", description: boilerplate }), posting({ url: "", title: "Senior Fullstack Backend Engineer", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", title: "iOS Engineer", description: boilerplate }), posting({ url: "", title: "Android Engineer", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", title: "Product Manager", description: boilerplate }), posting({ url: "", title: "Project Manager", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Java Engineer", description: boilerplate }), posting({ url: "", title: "Senior Python Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Frontend Engineer", description: boilerplate }), posting({ url: "", title: "Senior Fullstack Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Data Engineer", description: boilerplate }), posting({ url: "", title: "Senior Security Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Marketing Manager", description: boilerplate }), posting({ url: "", title: "Senior Finance Manager", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Product Designer", description: boilerplate }), posting({ url: "", title: "Senior Brand Designer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Sales Engineer", description: boilerplate }), posting({ url: "", title: "Senior Solutions Engineer", description: boilerplate }))).toBeNull();
+    // Reused employer careers URL must NOT merge distinct roles at Layer 2.
+    expect(
+      sameJob(
+        posting({ url: "https://careers.northwind.example/apply", title: "Senior Java Engineer", description: "" }),
+        posting({ url: "https://careers.northwind.example/apply", title: "Senior Python Engineer", description: "" }),
+      ),
+    ).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ company: "Contoso GmbH", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", company: "Deutsche Bank AG", description: boilerplate }), posting({ url: "", company: "Deutsche Post AG", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ place: "Hamburg", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", place: "München", description: boilerplate }), posting({ url: "", place: "Berlin", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", place: "Berlin", remote: false }), posting({ url: "", place: "Remote", remote: true }))).toBeNull();
+    expect(sameJob(posting({ url: "", place: "Remote", remote: null, description: boilerplate }), posting({ url: "", place: "", remote: false, description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ title: "Junior Frontend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ title: "Frontend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", title: "Intern Frontend", description: boilerplate }), posting({ url: "", title: "Working Student Frontend", description: boilerplate }))).toBeNull();

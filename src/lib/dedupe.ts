@@ -21,14 +21,13 @@ const COMPANY_SUFFIXES = new Set([
   ...LEGAL_FORMS,
   "germany", "deutschland", "uk", "usa", "us", "de", "europe", "eu", "dach", "emea", "international", "global",
   "switzerland", "schweiz", "austria", "osterreich", "france", "netherlands", "spain", "italy", "poland", "canada", "australia",
-  "technologies", "technology", "tech", "software", "solutions", "labs", "lab", "systems", "digital", "services",
-  "consulting", "studio", "studios", "ventures", "media", "network", "networks", "platform", "platforms",
+  "technologies", "technology", "tech", "software", "solutions", "labs", "lab",
 ]);
 
 /** Gender tags on titles: "(m/w/d)", "(f/m/x)", "(all genders)", "m/f/d", "(h/f)". */
 const GENDER_TAGS = /\(\s*(?:[mwfdxhn]\s*[/|,]\s*){1,3}[mwfdxhn]\s*\)|\b(?:[mwfdxhn]\s*\/\s*){1,3}[mwfdxhn]\b|\(\s*all\s+genders?\s*\)|\(\s*gn\s*\)|\*\s*in\b/gi;
 
-/** Canonicalize level synonyms so "Sr." == "Senior", "Praktikum" == "Intern", etc. */
+/** Canonicalize level synonyms for dedupe matching ("Sr." == "Senior", "Praktikum" == "Intern"). */
 const LEVEL_SYNONYMS: Record<string, string> = {
   sr: "senior",
   jr: "junior",
@@ -36,12 +35,17 @@ const LEVEL_SYNONYMS: Record<string, string> = {
   praktikum: "intern",
   praktikant: "intern",
   praktikantin: "intern",
-  werkstudent: "workingstudent",
-  werkstudentin: "workingstudent",
   einsteiger: "entry",
   berufseinsteiger: "entry",
   teamleiterin: "teamleiter",
   leiterin: "leiter",
+};
+
+/** Additional level aliases normalized only inside dedupe (preserving `titleKey` for posting-groups). */
+const DEDUPE_LEVEL_ALIASES: Record<string, string> = {
+  ...LEVEL_SYNONYMS,
+  werkstudent: "workingstudent",
+  werkstudentin: "workingstudent",
 };
 
 /** Words that say a level: postings for different levels are different jobs. */
@@ -109,16 +113,20 @@ const CITY_ALIASES: Record<string, string> = {
   sf: "san francisco",
 };
 
-/** Opposing role/discipline pairs that must never merge even with shared boilerplate. */
+/** Opposing role/discipline/stack pairs that must never merge even with shared boilerplate. */
 const ROLE_CONFLICTS: readonly [string, string][] = [
   ["frontend", "backend"],
+  ["frontend", "fullstack"],
+  ["backend", "fullstack"],
   ["ios", "android"],
   ["designer", "engineer"],
   ["designer", "developer"],
   ["design", "engineering"],
   ["product", "project"],
+  ["product", "brand"],
   ["data", "frontend"],
   ["data", "backend"],
+  ["data", "security"],
   ["devops", "frontend"],
   ["devops", "backend"],
   ["qa", "frontend"],
@@ -127,6 +135,15 @@ const ROLE_CONFLICTS: readonly [string, string][] = [
   ["mobile", "backend"],
   ["sales", "engineer"],
   ["sales", "engineering"],
+  ["sales", "solutions"],
+  ["marketing", "finance"],
+  ["java", "python"],
+  ["java", "javascript"],
+  ["java", "typescript"],
+  ["python", "golang"],
+  ["python", "go"],
+  ["react", "angular"],
+  ["react", "vue"],
 ];
 
 const words = (value: string) =>
@@ -147,12 +164,17 @@ function normalizeTitleText(title: string): string {
     .replace(/\bfront[\s-]+end\b/gi, "frontend")
     .replace(/\bback[\s-]+end\b/gi, "backend")
     .replace(/\bdev[\s-]+ops\b/gi, "devops")
-    .replace(/\be[\s-]+commerce\b/gi, "ecommerce")
-    .replace(/\bworking[\s-]+student\b/gi, "workingstudent");
+    .replace(/\be[\s-]+commerce\b/gi, "ecommerce");
 }
 
 function canonicalTitleWords(title: string): string[] {
   return words(normalizeTitleText(title)).map((word) => LEVEL_SYNONYMS[word] ?? word);
+}
+
+function dedupeTitleWords(title: string): string[] {
+  return words(normalizeTitleText(title).replace(/\bworking[\s-]+student\b/gi, "workingstudent")).map(
+    (word) => DEDUPE_LEVEL_ALIASES[word] ?? word,
+  );
 }
 
 /** "Zalando SE", "Acme Germany GmbH & Co. KG" and "zalando", "acme": legal, country and descriptor suffixes drop out. */
@@ -167,9 +189,9 @@ export function titleKey(title: string): string {
   return canonicalTitleWords(title).join(" ");
 }
 
-/** "10115 Berlin, Germany", "Remote, Berlin", "Berlin / Hybrid" and "München" -> canonical city without postcodes or mode prefixes. */
+/** "10115 Berlin, Germany", "Remote, Berlin", "(Remote) Berlin", "Berlin / Hybrid" and "München" -> canonical city. */
 export function cityKey(place: string): string {
-  const parts = place.split(/[,/•|(]| - /);
+  const parts = place.split(/[,/•|()]| - /);
   for (const part of parts) {
     const cleaned = words(part)
       .filter((word) => !/^\d+$/.test(word))
@@ -205,13 +227,13 @@ export function isBoardLink(url: string): boolean {
 
 /** The canonical level words in a title. */
 function levelsOf(title: string): string {
-  return [...new Set(canonicalTitleWords(title).filter((word) => LEVEL_WORDS.has(word)))]
+  return [...new Set(dedupeTitleWords(title).filter((word) => LEVEL_WORDS.has(word)))]
     .toSorted()
     .join(" ");
 }
 
 function matchKeys(posting: { url: string; company: string; title: string; place: string }): MatchKeys {
-  return { link: linkKey(posting.url), company: companyKey(posting.company), title: titleKey(posting.title), city: cityKey(posting.place) };
+  return { link: linkKey(posting.url), company: companyKey(posting.company), title: dedupeTitleWords(posting.title).join(" "), city: cityKey(posting.place) };
 }
 
 /** How much two texts share, from 0 to 1: the overlap of their three-word runs. */
@@ -242,11 +264,26 @@ export function wordJaccard(a: string, b: string): number {
 
 function hasConflictingRole(a: Set<string>, b: Set<string>): boolean {
   return ROLE_CONFLICTS.some(
-    ([x, y]) => (a.has(x) && !a.has(y) && b.has(y) && !b.has(x)) || (a.has(y) && !a.has(x) && b.has(x) && !b.has(y)),
+    ([x, y]) => (a.has(x) && !b.has(x) && b.has(y) && !a.has(y)) || (a.has(y) && !b.has(y) && b.has(x) && !a.has(x)),
   );
 }
 
-/** Whether two titles are alike enough to be the same role (subset or Jaccard >= 0.5, never across conflicting disciplines). */
+/** Whether every word of the shorter title is in the other, without conflicting disciplines. */
+function titleWithin(a: string, b: string): boolean {
+  const wordsA = new Set(a.split(" ").filter(Boolean));
+  const wordsB = new Set(b.split(" ").filter(Boolean));
+  if (wordsA.size === 0 || wordsB.size === 0) return false;
+  if (hasConflictingRole(wordsA, wordsB)) return false;
+  const [shorter, longer] = wordsA.size <= wordsB.size ? [wordsA, wordsB] : [wordsB, wordsA];
+  for (const word of shorter) if (!longer.has(word)) return false;
+  return true;
+}
+
+/**
+ * Whether two titles are alike enough to be the same role when descriptions match:
+ * strict subset, Jaccard >= 0.6, or >= 3 shared tokens (with >= 2 non-level tokens)
+ * at Jaccard >= 0.5, never across conflicting disciplines.
+ */
 function titleAlike(a: string, b: string): boolean {
   const wordsA = new Set(a.split(" ").filter(Boolean));
   const wordsB = new Set(b.split(" ").filter(Boolean));
@@ -254,10 +291,16 @@ function titleAlike(a: string, b: string): boolean {
   if (hasConflictingRole(wordsA, wordsB)) return false;
   const [shorter, longer] = wordsA.size <= wordsB.size ? [wordsA, wordsB] : [wordsB, wordsA];
   let shared = 0;
-  for (const word of shorter) if (longer.has(word)) shared++;
+  let nonLevelShared = 0;
+  for (const word of shorter) {
+    if (!longer.has(word)) continue;
+    shared++;
+    if (!LEVEL_WORDS.has(word)) nonLevelShared++;
+  }
   if (shared === shorter.size) return true;
   const jaccard = shared / (wordsA.size + wordsB.size - shared);
-  return shared >= 2 && jaccard >= 0.5;
+  if (shared >= 2 && jaccard >= 0.6) return true;
+  return shared >= 3 && nonLevelShared >= 2 && jaccard >= 0.5;
 }
 
 export type Comparable = { url: string; company: string; title: string; place: string; remote: boolean | null; description: string };
@@ -277,11 +320,11 @@ export function sameJob(a: Comparable, b: Comparable): 2 | 3 | 4 | 5 | null {
   const remoteB = b.remote === true || hasRemoteMarker(b.place);
   if (cityA && cityB && cityA !== cityB) return null;
   if ((!cityA && remoteA && cityB && b.remote === false) || (!cityB && remoteB && cityA && a.remote === false)) return null;
-  if (!cityA && !cityB && a.remote !== null && b.remote !== null && a.remote !== b.remote) return null;
+  if (!cityA && !cityB && ((a.remote === false && remoteB) || (b.remote === false && remoteA))) return null;
   if (levelsOf(a.title) !== levelsOf(b.title)) return null;
   const sameLocation = cityA ? cityA === cityB : !cityB && remoteA && remoteB;
-  // 2: the employer's own apply link (not a job board), tracking parameters aside; with alike titles.
-  if (one.link && one.link === other.link && !isBoardLink(a.url) && !isBoardLink(b.url) && titleAlike(one.title, other.title)) return 2;
+  // 2: the employer's own apply link (not a job board), tracking parameters aside; strict title subset.
+  if (one.link && one.link === other.link && !isBoardLink(a.url) && !isBoardLink(b.url) && titleWithin(one.title, other.title)) return 2;
   // 3: the same title in the same city (or both remote, with no city).
   if (one.title && one.title === other.title && sameLocation) return 3;
   // 4 & 5: alike title + compatible location (or missing-location fallback with high description similarity).
