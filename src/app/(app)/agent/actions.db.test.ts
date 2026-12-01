@@ -76,17 +76,17 @@ describe("Run now (E16-4)", () => {
     expect(await runAgentNow({})).toMatchObject({ ok: false, error: "Switch on a portal in Settings → Job search first." });
   });
 
-  it("waits an hour after the previous run, and keeps to 3 a day", async () => {
+  it("waits 5 minutes after the previous run, and keeps to the configured per-portal daily cap", async () => {
     const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-    await saveSettings({ agentRuns: [{ at: at(20), manual: false, message: null }] });
-    expect(await runAgentNow({})).toEqual({ ok: false, error: "The agent ran less than an hour ago. Try again in 40 minutes." });
-    await saveSettings({ agentRuns: [at(70), at(200), at(400)].map((time) => ({ at: time, manual: true, message: null })) });
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 3, agentRuns: [{ at: at(2), manual: false, message: null }] });
+    expect(await runAgentNow({})).toEqual({ ok: false, error: "The agent ran less than 5 minutes ago. Try again in 3 minutes." });
+    await saveSettings({ agentRuns: [at(10), at(200), at(400)].map((time) => ({ at: time, manual: true, message: null })) });
     expect(await runAgentNow({})).toMatchObject({ ok: false, error: expect.stringMatching(/^The agent needs 1 request to /) });
   });
 
   it("formats quota eligibility in the same user timezone as the Agent view", async () => {
     const at = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-    await saveSettings({ agentRuns: [{ at, manual: true, message: "Done", sourceRequests: 3 }] });
+    await saveSettings({ agentMaxRequestsPerPortalPerDay: 3, agentRuns: [{ at, manual: true, message: "Done", sourceRequests: 3 }] });
     const result = await runAgentNow({});
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining("(Europe/Berlin)") });
     expect(result).not.toMatchObject({ error: expect.stringMatching(/\d{4}-\d{2}-\d{2}T/) });
@@ -157,6 +157,18 @@ describe("saving the agent's settings (E16-7)", () => {
     expect(await saveAgentSettings({ hour: 9, covers: "two-thirds", autoDraft: true, maxDrafts: 5 })).toEqual({ ok: true, data: null });
     expect(await loadSettings()).toMatchObject({ agentEnabled: true, agentHour: 9, agentCovers: "two-thirds", agentAutoDraft: true, agentMaxDrafts: 5, agentMaxScores: 15 });
     expect(await saveAgentSettings({ maxScores: 31 })).toMatchObject({ ok: false });
+  });
+
+  it("validates schedule mode, interval bounds, and daily portal cap strictly on the server", async () => {
+    expect(await saveAgentSettings({ scheduleMode: "interval", intervalMinutes: 60, maxRequestsPerPortalPerDay: 12 })).toEqual({ ok: true, data: null });
+    expect(await loadSettings()).toMatchObject({ agentScheduleMode: "interval", agentIntervalMinutes: 60, agentMaxRequestsPerPortalPerDay: 12 });
+
+    expect(await saveAgentSettings({ intervalMinutes: 29 })).toMatchObject({ ok: false, fieldErrors: { intervalMinutes: [expect.stringContaining("30")] } });
+    expect(await saveAgentSettings({ intervalMinutes: 1441 })).toMatchObject({ ok: false, fieldErrors: { intervalMinutes: [expect.stringContaining("1440")] } });
+    expect(await saveAgentSettings({ intervalMinutes: 45.5 })).toMatchObject({ ok: false, fieldErrors: { intervalMinutes: [expect.stringContaining("whole number")] } });
+    expect(await saveAgentSettings({ maxRequestsPerPortalPerDay: 0 })).toMatchObject({ ok: false, fieldErrors: { maxRequestsPerPortalPerDay: [expect.stringContaining("1")] } });
+    expect(await saveAgentSettings({ maxRequestsPerPortalPerDay: 145 })).toMatchObject({ ok: false, fieldErrors: { maxRequestsPerPortalPerDay: [expect.stringContaining("144")] } });
+    expect(await loadSettings()).toMatchObject({ agentScheduleMode: "interval", agentIntervalMinutes: 60, agentMaxRequestsPerPortalPerDay: 12 });
   });
 
   it("distinguishes disabled searches from missing searches and names an incomplete enabled search", async () => {

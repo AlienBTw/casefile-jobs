@@ -46,6 +46,10 @@ const view: AgentView = {
   searchHistory: [],
   searchResults: [],
   enabled: true,
+  scheduleMode: "daily",
+  intervalMinutes: 60,
+  maxRequestsPerPortalPerDay: 3,
+  estimatedDailyRequests: 0,
   autoDraft: false,
   covers: "two-thirds",
   maxScores: 15,
@@ -191,5 +195,12 @@ describe("AgentScreen (E16-6)", () => {
     open({ drafts: [], finds: [], skipped: [], waiting: 0, lastRun: null, autoDraft: true });
     expect(screen.getByText("No drafts yet. After a run, the best new postings get a draft here.")).toBeInTheDocument();
     expect(screen.getByText("Last run").nextElementSibling).toHaveTextContent("Not yet");
+  });
+
+  it("shows interval schedule, estimated daily requests, and custom per-portal cap", () => {
+    open({ scheduleMode: "interval", intervalMinutes: 60, maxRequestsPerPortalPerDay: 24, estimatedDailyRequests: 24, budget: [{ portal: "JSEARCH", name: "JSearch", used: 4 }] });
+    expect(screen.getByText("Schedule").nextElementSibling).toHaveTextContent("Every 1 hour");
+    expect(screen.getByText("Estimated daily requests").nextElementSibling).toHaveTextContent("24 per portal");
+    expect(screen.getByText("Requests left in 24 hours").nextElementSibling).toHaveTextContent("JSearch: 20 of 24");
   });
 });
