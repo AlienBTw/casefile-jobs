@@ -25,9 +25,9 @@ import { workplaceFrom } from "@/lib/profile-workplace";
 
 export const EXPORT_FORMAT = "dossier-export";
 /** Bump when the file's shape changes; imports refuse versions they don't know. 2 added Find jobs' postings and keys (E14-9), 3 projects (PRO-13) and the job agent (E16), 4 facts (PRO-14, APP-15), 5 publications (#218), the profile photo's theme and application options (#224) and Startups (#222), 6 the line about a role's company (#257), 7 skill groups (#280), 8 certifications (#293) and volunteering (#294), 9 resume section order (#297), custom sections (#298) and what sent applications were sent with (#299), and the board's order (public issue 60), 10 the tailored resume's score (#370), 11 the job agent's recurring searches and which found each candidate (public PR 61), 12 the positions library and the portals (E22, E23), 13 several profiles (E24-1), 14 the gaps the user doesn't have (E30-5), 15 interview rounds, offers and drafted messages (E30-6, E30-7, E30-8), 16 the job agent's coverage per candidate and why it skipped one (E32-2, E32-5), 17 labelled profile links (#87, #140) and theme link style, 18 shared group resumes, versions, assignments and frozen group snapshots. */
-export const EXPORT_SCHEMA_VERSION = 19;
+export const EXPORT_SCHEMA_VERSION = 20;
 /** The versions imports can read. */
-export const EXPORT_SCHEMA_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+export const EXPORT_SCHEMA_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
 /** The setting that holds the encrypted API key, which only this server can read. */
 const API_KEY_SETTING = "apiKeyEnc";
@@ -495,7 +495,7 @@ const groupResume = z.object({
 /** An export file as read back (E10-6). */
 export const exportSchema = z.object({
   format: z.literal(EXPORT_FORMAT),
-  schemaVersion: z.literal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]),
+  schemaVersion: z.literal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
   appVersion: text,
   exportedAt: date,
   /** From version 13 (E24-1): every profile; the rows below say whose they are. Before, one profile, made from the headline, summary and Base resume settings. */
@@ -532,7 +532,7 @@ export const exportSchema = z.object({
   portalKeys: z.record(z.string().max(40), z.record(z.string().max(40), text)).optional(),
   /** Shared group resumes and their versions; absent before version 18. */
   groupResumes: z.array(groupResume).default([]),
-  /** Saved recruiter contacts (Feature 5); absent before version 19. */
+  /** Saved recruiter contacts (Feature 5); absent before version 19, provenance fields added in version 20. */
   recruiterContacts: z
     .array(
       z.object({
@@ -542,8 +542,10 @@ export const exportSchema = z.object({
         role: text.default(""),
         email: text,
         source: text.default(""),
+        sourceUrl: text.default(""),
         confidence: text.default("found"),
         domain: text.default(""),
+        mxStatus: text.default(""),
         foundAt: date,
         createdAt: date,
         updatedAt: date,

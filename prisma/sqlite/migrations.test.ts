@@ -83,4 +83,20 @@ describe("the SQLite migrations", () => {
       db.close();
     }
   });
+
+  it("adds sourceUrl and mxStatus to existing RecruiterContact rows cleanly", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "", "20261201100000_recruiter_provenance");
+      db.exec(`INSERT INTO "RecruiterContact" ("id", "company", "email", "source", "confidence", "updatedAt") VALUES ('rc-1', 'Acme', 'jobs@acme.de', 'pattern', 'guess', CURRENT_TIMESTAMP)`);
+
+      migrate(db, "20261201100000_recruiter_provenance");
+      expect(one(db, `SELECT "sourceUrl", "mxStatus" FROM "RecruiterContact" WHERE "id" = 'rc-1'`)).toEqual({
+        sourceUrl: "",
+        mxStatus: "",
+      });
+    } finally {
+      db.close();
+    }
+  });
 });

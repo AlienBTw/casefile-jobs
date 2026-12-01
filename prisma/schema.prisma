@@ -1470,11 +1470,15 @@ model RecruiterContact {
   name       String   @default("")
   role       String   @default("")
   email      String
-  /// "text" | "pattern" | "hunter" | "apollo"
+  /// "text" | "site" | "pattern" | "hunter" | "apollo"
   source     String   @default("")
+  /// URL of the page or posting where the address was found, or ""
+  sourceUrl  String   @default("")
   /// "found" | "guess"
   confidence String   @default("found")
   domain     String   @default("")
+  /// DNS MX signal: "valid" | "none" | "unknown" | ""
+  mxStatus   String   @default("")
   foundAt    DateTime @default(now())
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
