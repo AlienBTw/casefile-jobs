@@ -228,8 +228,12 @@ export async function postingStates(found: readonly (PostingRef & { url: string 
           applicationId: row?.applicationId ?? parent?.applicationId ?? ((link && byLink.get(link)) || null),
           score: bestFit(scoresList),
           scores: scoresList,
-          foundOn: [{ portal: posting.source, url: posting.url }, ...(row?.merged ?? []).map((other) => ({ portal: other.source, url: other.url }))].filter(
-            (entry, index, all) => all.findIndex((first) => first.portal === entry.portal) === index,
+          foundOn: [
+            { portal: posting.source, url: posting.url },
+            ...(row?.merged ?? []).map((other) => ({ portal: other.source, url: other.url })),
+          ].filter(
+            (entry, index, all) =>
+              !entry.url || all.findIndex((first) => first.portal === entry.portal && first.url === entry.url) === index,
           ),
           ...(parent ? { duplicateOf: { postingId: parent.id, portal: parent.source, title: parent.title } } : {}),
           archived: Boolean(row?.archivedAt || parent?.archivedAt),

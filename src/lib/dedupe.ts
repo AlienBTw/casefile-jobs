@@ -16,16 +16,118 @@ const LEGAL_FORMS = new Set([
   "group", "holding", "holdings",
 ]);
 
+/** Subsidiary country/region and generic descriptor suffixes that boards often add or drop. */
+const COMPANY_SUFFIXES = new Set([
+  ...LEGAL_FORMS,
+  "germany", "deutschland", "uk", "usa", "us", "de", "europe", "eu", "dach", "emea", "international", "global",
+  "switzerland", "schweiz", "austria", "osterreich", "france", "netherlands", "spain", "italy", "poland", "canada", "australia",
+  "technologies", "technology", "tech", "software", "solutions", "labs", "lab", "systems", "digital", "services",
+  "consulting", "studio", "studios", "ventures", "media", "network", "networks", "platform", "platforms",
+]);
+
 /** Gender tags on titles: "(m/w/d)", "(f/m/x)", "(all genders)", "m/f/d", "(h/f)". */
 const GENDER_TAGS = /\(\s*(?:[mwfdxhn]\s*[/|,]\s*){1,3}[mwfdxhn]\s*\)|\b(?:[mwfdxhn]\s*\/\s*){1,3}[mwfdxhn]\b|\(\s*all\s+genders?\s*\)|\(\s*gn\s*\)|\*\s*in\b/gi;
 
+/** Canonicalize level synonyms so "Sr." == "Senior", "Praktikum" == "Intern", etc. */
+const LEVEL_SYNONYMS: Record<string, string> = {
+  sr: "senior",
+  jr: "junior",
+  internship: "intern",
+  praktikum: "intern",
+  praktikant: "intern",
+  praktikantin: "intern",
+  werkstudent: "workingstudent",
+  werkstudentin: "workingstudent",
+  einsteiger: "entry",
+  berufseinsteiger: "entry",
+  teamleiterin: "teamleiter",
+  leiterin: "leiter",
+};
+
 /** Words that say a level: postings for different levels are different jobs. */
 const LEVEL_WORDS = new Set([
-  "intern", "internship", "trainee", "praktikum", "praktikant", "praktikantin", "werkstudent", "werkstudentin", "working", "student", "apprentice", "ausbildung",
-  "junior", "jr", "entry", "graduate", "associate", "einsteiger",
+  "intern", "trainee", "workingstudent", "apprentice", "ausbildung",
+  "junior", "entry", "graduate", "associate",
   "mid", "intermediate",
-  "senior", "sr", "lead", "principal", "staff", "head", "director", "chief", "vp", "manager", "teamleiter", "leiter",
+  "senior", "lead", "principal", "staff", "head", "director", "chief", "vp", "manager", "teamleiter", "leiter",
 ]);
+
+/** Workplace mode tokens that appear in place strings without naming a city. */
+const PLACE_MODES = new Set(["remote", "homeoffice", "home office", "anywhere", "hybrid", "onsite", "on site", "telecommute", "flexible"]);
+const REMOTE_MODES = new Set(["remote", "homeoffice", "home office", "anywhere"]);
+
+/** Common localized or variant city names mapped to a single canonical key. */
+const CITY_ALIASES: Record<string, string> = {
+  munchen: "munich",
+  koln: "cologne",
+  "frankfurt am main": "frankfurt",
+  "frankfurt main": "frankfurt",
+  "frankfurt a m": "frankfurt",
+  wien: "vienna",
+  nurnberg: "nuremberg",
+  hannover: "hanover",
+  braunschweig: "brunswick",
+  genf: "geneva",
+  geneve: "geneva",
+  bale: "basel",
+  berne: "bern",
+  brussel: "brussels",
+  bruxelles: "brussels",
+  antwerpen: "antwerp",
+  anvers: "antwerp",
+  gent: "ghent",
+  gand: "ghent",
+  "den haag": "the hague",
+  "s gravenhage": "the hague",
+  prag: "prague",
+  praha: "prague",
+  warschau: "warsaw",
+  warszawa: "warsaw",
+  krakau: "krakow",
+  mailand: "milan",
+  milano: "milan",
+  rom: "rome",
+  roma: "rome",
+  torino: "turin",
+  neapel: "naples",
+  napoli: "naples",
+  florenz: "florence",
+  firenze: "florence",
+  venedig: "venice",
+  venezia: "venice",
+  lissabon: "lisbon",
+  lisboa: "lisbon",
+  kopenhagen: "copenhagen",
+  kobenhavn: "copenhagen",
+  goteborg: "gothenburg",
+  moskau: "moscow",
+  moskva: "moscow",
+  athen: "athens",
+  athina: "athens",
+  "new york city": "new york",
+  nyc: "new york",
+  sf: "san francisco",
+};
+
+/** Opposing role/discipline pairs that must never merge even with shared boilerplate. */
+const ROLE_CONFLICTS: readonly [string, string][] = [
+  ["frontend", "backend"],
+  ["ios", "android"],
+  ["designer", "engineer"],
+  ["designer", "developer"],
+  ["design", "engineering"],
+  ["product", "project"],
+  ["data", "frontend"],
+  ["data", "backend"],
+  ["devops", "frontend"],
+  ["devops", "backend"],
+  ["qa", "frontend"],
+  ["qa", "backend"],
+  ["qa", "developer"],
+  ["mobile", "backend"],
+  ["sales", "engineer"],
+  ["sales", "engineering"],
+];
 
 const words = (value: string) =>
   value
@@ -38,24 +140,51 @@ const words = (value: string) =>
     .split(" ")
     .filter(Boolean);
 
-/** "Zalando SE", "Acme GmbH & Co. KG" and "zalando", "acme": legal forms at the end and punctuation drop out. */
+function normalizeTitleText(title: string): string {
+  return title
+    .replace(GENDER_TAGS, " ")
+    .replace(/\bfull[\s-]+stack\b/gi, "fullstack")
+    .replace(/\bfront[\s-]+end\b/gi, "frontend")
+    .replace(/\bback[\s-]+end\b/gi, "backend")
+    .replace(/\bdev[\s-]+ops\b/gi, "devops")
+    .replace(/\be[\s-]+commerce\b/gi, "ecommerce")
+    .replace(/\bworking[\s-]+student\b/gi, "workingstudent");
+}
+
+function canonicalTitleWords(title: string): string[] {
+  return words(normalizeTitleText(title)).map((word) => LEVEL_SYNONYMS[word] ?? word);
+}
+
+/** "Zalando SE", "Acme Germany GmbH & Co. KG" and "zalando", "acme": legal, country and descriptor suffixes drop out. */
 export function companyKey(company: string): string {
   const list = words(company);
-  while (list.length > 1 && (LEGAL_FORMS.has(list.at(-1)!) || list.at(-1) === "and")) list.pop();
+  while (list.length > 1 && (COMPANY_SUFFIXES.has(list.at(-1)!) || list.at(-1) === "and")) list.pop();
   return list.join(" ");
 }
 
-/** "Senior Frontend Engineer (m/w/d)" and "Senior Frontend Engineer" are one title. */
+/** "Senior Frontend Engineer (m/w/d)", "Sr. Front-End Engineer" and "Senior Frontend Engineer" are one title. */
 export function titleKey(title: string): string {
-  return words(title.replace(GENDER_TAGS, " ")).join(" ");
+  return canonicalTitleWords(title).join(" ");
 }
 
-/** "10115 Berlin, Germany", "Berlin / Hybrid" and "Berlin" are one city: the place's first part, without postcodes. */
+/** "10115 Berlin, Germany", "Remote, Berlin", "Berlin / Hybrid" and "München" -> canonical city without postcodes or mode prefixes. */
 export function cityKey(place: string): string {
-  const first = place.split(/[,/•|(]| - /)[0] ?? "";
-  return words(first)
-    .filter((word) => !/^\d+$/.test(word))
-    .join(" ");
+  const parts = place.split(/[,/•|(]| - /);
+  for (const part of parts) {
+    const cleaned = words(part)
+      .filter((word) => !/^\d+$/.test(word))
+      .join(" ");
+    if (!cleaned || PLACE_MODES.has(cleaned)) continue;
+    return CITY_ALIASES[cleaned] ?? cleaned;
+  }
+  return "";
+}
+
+/** Whether a place string mentions remote work (e.g. "Remote, Berlin" or "Homeoffice"). */
+function hasRemoteMarker(place: string): boolean {
+  return place
+    .split(/[,/•|()]| - /)
+    .some((part) => REMOTE_MODES.has(words(part).join(" ")));
 }
 
 /** Job boards and search engines: a link to one of these isn't the employer's own. */
@@ -74,10 +203,9 @@ export function isBoardLink(url: string): boolean {
   }
 }
 
-/** The level words in a title. */
+/** The canonical level words in a title. */
 function levelsOf(title: string): string {
-  return words(title)
-    .filter((word) => LEVEL_WORDS.has(word))
+  return [...new Set(canonicalTitleWords(title).filter((word) => LEVEL_WORDS.has(word)))]
     .toSorted()
     .join(" ");
 }
@@ -112,17 +240,24 @@ export function wordJaccard(a: string, b: string): number {
   return shared / (first.size + second.size - shared);
 }
 
-/** Whether a parsed place string only says the role is remote rather than naming a city. */
-function isRemotePlace(city: string): boolean {
-  return city === "remote" || city === "homeoffice" || city === "home office" || city === "anywhere";
+function hasConflictingRole(a: Set<string>, b: Set<string>): boolean {
+  return ROLE_CONFLICTS.some(
+    ([x, y]) => (a.has(x) && !a.has(y) && b.has(y) && !b.has(x)) || (a.has(y) && !a.has(x) && b.has(x) && !b.has(y)),
+  );
 }
 
-/** Whether every word of the shorter title is in the other: "senior frontend engineer" and "senior frontend engineer react", not "senior backend engineer". */
-function titleWithin(a: string, b: string): boolean {
-  const [shorter, longer] = [a, b].map((title) => new Set(title.split(" ").filter(Boolean))).toSorted((x, y) => x.size - y.size);
-  if (shorter.size === 0) return false;
-  for (const word of shorter) if (!longer.has(word)) return false;
-  return true;
+/** Whether two titles are alike enough to be the same role (subset or Jaccard >= 0.5, never across conflicting disciplines). */
+function titleAlike(a: string, b: string): boolean {
+  const wordsA = new Set(a.split(" ").filter(Boolean));
+  const wordsB = new Set(b.split(" ").filter(Boolean));
+  if (wordsA.size === 0 || wordsB.size === 0) return false;
+  if (hasConflictingRole(wordsA, wordsB)) return false;
+  const [shorter, longer] = wordsA.size <= wordsB.size ? [wordsA, wordsB] : [wordsB, wordsA];
+  let shared = 0;
+  for (const word of shorter) if (longer.has(word)) shared++;
+  if (shared === shorter.size) return true;
+  const jaccard = shared / (wordsA.size + wordsB.size - shared);
+  return shared >= 2 && jaccard >= 0.5;
 }
 
 export type Comparable = { url: string; company: string; title: string; place: string; remote: boolean | null; description: string };
@@ -136,22 +271,33 @@ export function sameJob(a: Comparable, b: Comparable): 2 | 3 | 4 | 5 | null {
   const one = matchKeys(a);
   const other = matchKeys(b);
   if (!one.company || one.company !== other.company) return null;
-  const cityA = isRemotePlace(one.city) ? "" : one.city;
-  const cityB = isRemotePlace(other.city) ? "" : other.city;
-  const remoteA = a.remote === true || isRemotePlace(one.city);
-  const remoteB = b.remote === true || isRemotePlace(other.city);
+  const cityA = one.city;
+  const cityB = other.city;
+  const remoteA = a.remote === true || hasRemoteMarker(a.place);
+  const remoteB = b.remote === true || hasRemoteMarker(b.place);
   if (cityA && cityB && cityA !== cityB) return null;
+  if ((!cityA && remoteA && cityB && b.remote === false) || (!cityB && remoteB && cityA && a.remote === false)) return null;
+  if (!cityA && !cityB && a.remote !== null && b.remote !== null && a.remote !== b.remote) return null;
   if (levelsOf(a.title) !== levelsOf(b.title)) return null;
   const sameLocation = cityA ? cityA === cityB : !cityB && remoteA && remoteB;
-  // 2: the employer's own apply link, tracking parameters aside; with one title within the other, since some sites give every job one careers page.
-  if (one.link && one.link === other.link && titleWithin(one.title, other.title)) return 2;
+  // 2: the employer's own apply link (not a job board), tracking parameters aside; with alike titles.
+  if (one.link && one.link === other.link && !isBoardLink(a.url) && !isBoardLink(b.url) && titleAlike(one.title, other.title)) return 2;
   // 3: the same title in the same city (or both remote, with no city).
   if (one.title && one.title === other.title && sameLocation) return 3;
-  // 4 & 5: one title within the other + compatible location + description similarity (shingled 3-word runs for snippets, word-Jaccard for lightly rewritten text).
-  if (!sameLocation || !titleWithin(one.title, other.title)) return null;
+  // 4 & 5: alike title + compatible location (or missing-location fallback with high description similarity).
+  if (!titleAlike(one.title, other.title)) return null;
   const wordsA = words(a.description.slice(0, 4000));
   const wordsB = words(b.description.slice(0, 4000));
-  if (wordsA.length >= 12 && wordsB.length >= 12 && textOverlap(a.description, b.description) >= 0.6) return 4;
-  if (wordsA.length >= 15 && wordsB.length >= 15 && wordJaccard(a.description, b.description) >= 0.7) return 5;
+  const overlap = wordsA.length >= 12 && wordsB.length >= 12 ? textOverlap(a.description, b.description) : 0;
+  const jaccard = wordsA.length >= 15 && wordsB.length >= 15 ? wordJaccard(a.description, b.description) : 0;
+  if (sameLocation) {
+    if (overlap >= 0.6) return 4;
+    if (jaccard >= 0.7) return 5;
+    return null;
+  }
+  if (!cityA || !cityB) {
+    if (overlap >= 0.75) return 4;
+    if (jaccard >= 0.75) return 5;
+  }
   return null;
 }
