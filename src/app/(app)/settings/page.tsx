@@ -7,8 +7,10 @@ import { portalUpdates } from "@/lib/portals/updates";
 import { COUNTRIES } from "@/lib/job-search/countries";
 import { isDesktopApp } from "@/lib/desktop";
 import { loadSearch } from "@/lib/posting-searches";
-import { agentPortals } from "@/lib/agent/run";
+import { agentPortals, agentSlots } from "@/lib/agent/run";
+import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
 import { listAgentSearches } from "@/lib/agent/searches";
+import { formatDateTime } from "@/lib/dates";
 import { providerOption } from "@/lib/ai/provider-options";
 import { lastNightlyBackup } from "@/lib/backup-schedule";
 import { backupsDir } from "@/lib/backups";
@@ -82,12 +84,29 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         <AgentSection
           initial={{
             enabled: settings.agentEnabled,
+            scheduleMode: settings.agentScheduleMode,
             hour: settings.agentHour,
+            intervalMinutes: settings.agentIntervalMinutes,
+            maxRequestsPerPortalPerDay: settings.agentMaxRequestsPerPortalPerDay,
             covers: agentCoversOf(settings),
             maxScores: settings.agentMaxScores,
             maxDrafts: settings.agentMaxDrafts,
             autoDraft: settings.agentAutoDraft,
           }}
+          nextRun={
+            settings.agentEnabled
+              ? formatDateTime(
+                  nextAgentRun(
+                    new Date(),
+                    scheduleConfigOf(settings),
+                    await lastKnownTimeZone(),
+                    settings.agentRuns,
+                    await agentSlots(),
+                  ),
+                  await lastKnownTimeZone(),
+                )
+              : null
+          }
           searches={await listAgentSearches()}
           suggestedQuery={(await loadSearch())?.query}
           profiles={await Promise.all((await listProfiles()).map(async (profile) => ({ ...profile, defaults: await profileSearchDefaults(profile.id) })))}
