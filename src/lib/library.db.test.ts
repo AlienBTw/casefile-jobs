@@ -421,6 +421,22 @@ describe("the same job on several portals (E22-6)", () => {
     expect(afterSplit.postings.every((entry) => entry.state.foundOn.length === 1)).toBe(true);
   });
 
+  it("preserves foundOn length and split control when same-portal reposts share one URL", async () => {
+    const run = await search({ keywords: "frontend" });
+    const sharedUrl = "https://careers.northwind.example/jobs/1";
+    await keepFound(run.id, "JSEARCH", [job("JSEARCH", "j1", { title: "Senior Frontend Engineer", url: sharedUrl })], { now });
+    await keepFound(run.id, "JSEARCH", [job("JSEARCH", "j2", { title: "Senior Frontend Engineer", url: sharedUrl })], { now });
+
+    const { postings, total } = await listLibrary(DEFAULT_FILTERS, { now });
+    expect(total).toBe(1);
+    expect(postings[0].state.foundOn).toEqual([
+      { portal: "JSEARCH", url: sharedUrl },
+      { portal: "JSEARCH", url: sharedUrl },
+    ]);
+    expect(await splitPosting(postings[0].state.postingId!)).toBe(1);
+    expect((await listLibrary(DEFAULT_FILTERS, { now })).total).toBe(2);
+  });
+
   it("re-keys stale matchCompany values in fillMatchKeys so startup rescan merges them idempotently", async () => {
     const p1 = await prisma().posting.create({
       data: {
