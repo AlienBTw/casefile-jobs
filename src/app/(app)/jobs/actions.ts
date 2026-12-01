@@ -13,7 +13,7 @@ import { foundPostingSchema, LIBRARY_SHOWS, LIBRARY_SORTS, POSTED_WITHIN, search
 import { findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
 import { scoreJobKey, scorePostingJob, scoreProfilesSchema } from "@/lib/jobs/score-posting";
 import { scoreLevelsProblem, type LevelsProblem } from "@/lib/profiles";
-import { fillMatchKeys, libraryIds, listLibrary, markAllSeen, markSeen, rescanMerges, splitPosting } from "@/lib/library";
+import { libraryIds, listLibrary, markAllSeen, markSeen, rescanLibraryMerges, splitPosting } from "@/lib/library";
 import { COVERS } from "@/lib/posting-coverage";
 import { removeSearch, retryPortal, runSearch, showMoreFor } from "@/lib/posting-searches";
 import { canonicalFoundPosting, dismissPosting, savePosting, storePosting, unmarkPosting } from "@/lib/postings";
@@ -109,9 +109,8 @@ export const splitSameJob = action(z.object({ postingId: z.string().min(1).max(1
 });
 
 /** "Rescan duplicates": re-keys companies if needed and groups matching listings. */
-export const rescanDuplicatePostings = action(z.object({}), async (_input, { toast }) => {
-  await fillMatchKeys();
-  const count = await rescanMerges();
+export const rescanDuplicatePostings = action(z.object({}).strict(), async (_input, { toast }) => {
+  const count = await rescanLibraryMerges();
   toast(
     count === 0
       ? "No new duplicate listings found."

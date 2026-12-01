@@ -338,9 +338,14 @@ function LibraryBar({
   const rescan = async () => {
     if (rescanning) return;
     setRescanning(true);
-    const result = toastResult(await rescanDuplicatePostings({}));
-    setRescanning(false);
-    if (result.ok && result.data.count > 0) router.refresh();
+    try {
+      const result = toastResult(await rescanDuplicatePostings({}));
+      if (result.ok && result.data.count > 0) router.refresh();
+    } catch {
+      toast("Couldn't rescan duplicates. Try again.");
+    } finally {
+      setRescanning(false);
+    }
   };
   const countryName = (code: string) => countries.find((country) => country.code === code)?.name ?? code.toUpperCase();
   const tabs: ListingTab[] = [
