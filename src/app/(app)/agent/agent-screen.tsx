@@ -13,7 +13,7 @@ import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useJob } from "@/hooks/use-job";
-import { AGENT_MAX_SOURCE_REQUESTS_PER_DAY } from "@/lib/agent/limits";
+import { AGENT_MANUAL_COOLDOWN_MINUTES, formatAgentInterval } from "@/lib/agent/limits";
 import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 import { coversLine, fitWords, withoutPoints } from "@/lib/posting-coverage";
 
@@ -111,13 +111,13 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
   const shown = lists[tab].filter((candidate) => !hidden.has(candidate.id) && (!search || candidate.searches.some((entry) => entry.searchName === search)));
   const selected = shown.find((candidate) => candidate.id === selectedId) ?? shown[0] ?? null;
   const enabled = view.searches.filter((entry) => entry.enabled);
-  const left = view.budget.map((portal) => Math.max(0, AGENT_MAX_SOURCE_REQUESTS_PER_DAY - portal.used));
+  const left = view.budget.map((portal) => Math.max(0, view.maxRequestsPerPortalPerDay - portal.used));
 
   return (
     <div className={listingScreen}>
       <PageHeader
         title="Job agent"
-        description="Once a day it searches with your saved searches, scores what's new against your profile and keeps the best. Drafts wait here for your review. Nothing is ever sent."
+        description="Searches on your schedule with your saved searches, scores what's new against your profile and keeps the best. Drafts wait here for your review. Nothing is ever sent."
         actions={
           <Link href="/settings?section=agent" className="text-[13px] text-muted hover:text-ink">
             Agent settings
@@ -134,7 +134,7 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
             running ? (
               <span role="status">{run?.step ?? "Starting the run…"}</span>
             ) : (
-              [view.lastRun ? `Ran ${view.lastRun.at}` : "Not run yet", left.length > 0 ? `${Math.min(...left)} of ${AGENT_MAX_SOURCE_REQUESTS_PER_DAY} requests left today` : ""].filter(Boolean).join(" · ")
+              [view.lastRun ? `Ran ${view.lastRun.at}` : "Not run yet", left.length > 0 ? `${Math.min(...left)} of ${view.maxRequestsPerPortalPerDay} requests left today` : ""].filter(Boolean).join(" · ")
             )
           }
           actions={
@@ -154,14 +154,18 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
           <div className="mt-3 flex max-w-[860px] flex-col gap-4">
             <dl className="rounded-card border border-line-card bg-card px-5 py-1">
               <Fact label="Agent">{view.enabled ? "Enabled" : "Off"}</Fact>
+              <Fact label="Schedule">{view.scheduleMode === "interval" ? `Every ${formatAgentInterval(view.intervalMinutes)}` : "Daily"}</Fact>
               <Fact label="Enabled searches">
                 {enabled.length} of {view.searches.length}
               </Fact>
               <Fact label="Last run">{view.lastRun ? view.lastRun.at : "Not yet"}</Fact>
               <Fact label="Next run">{view.nextRun ?? "Off"}</Fact>
+              <Fact label="Estimated daily requests">
+                {view.estimatedDailyRequests} per portal ({enabled.length} enabled {enabled.length === 1 ? "search" : "searches"})
+              </Fact>
               <Fact label="Requests left in 24 hours">
                 {view.budget.length > 0
-                  ? view.budget.map((portal) => `${portal.name}: ${Math.max(0, AGENT_MAX_SOURCE_REQUESTS_PER_DAY - portal.used)} of ${AGENT_MAX_SOURCE_REQUESTS_PER_DAY}`).join(" · ")
+                  ? view.budget.map((portal) => `${portal.name}: ${Math.max(0, view.maxRequestsPerPortalPerDay - portal.used)} of ${view.maxRequestsPerPortalPerDay}`).join(" · ")
                   : "No portal the agent can ask"}
               </Fact>
               <Fact label="Whole-batch quota eligibility">
@@ -189,7 +193,7 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
                 </li>)}</ul>
               </div>}
               <p className="text-meta text-muted">Found counts may overlap between searches; do not add them up as unique postings. New to agent is counted at each search, before the shared batch is deduplicated and scored. Candidates retain the search names used when found, even after renaming or deletion.</p>
-              <p className="text-meta text-muted">Each enabled search asks every portal switched on that covers its country for its first page; the Bundesagentur für Arbeit is never asked. Each portal takes at most {AGENT_MAX_SOURCE_REQUESTS_PER_DAY} requests in a rolling 24 hours, including failed attempts, on top of its own plan. A run waits until the whole batch fits; manual runs also wait at least an hour after the previous run. Each run shares a limit of {view.maxScores} AI scores{view.autoDraft ? ` and ${view.maxDrafts} automatic drafts` : "; automatic drafts are off"} across all searches; what it doesn&apos;t score stays in Positions unscored.</p>
+              <p className="text-meta text-muted">Each enabled search asks every portal switched on that covers its country for its first page; the Bundesagentur für Arbeit is never asked. Each portal takes at most {view.maxRequestsPerPortalPerDay} requests in a rolling 24 hours, including failed attempts, on top of its own plan. A run waits until the whole batch fits; manual runs also wait at least {AGENT_MANUAL_COOLDOWN_MINUTES} minutes after the previous run. Each run shares a limit of {view.maxScores} AI scores{view.autoDraft ? ` and ${view.maxDrafts} automatic drafts` : "; automatic drafts are off"} across all searches; what it doesn&apos;t score stays in Positions unscored.</p>
             </section>
           </div>
         </details>
