@@ -9,6 +9,15 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased] - 2026-12-01
+
+### Fixed
+- **Real recruiter email lookup (`RecruiterContact` provenance & site search)**:
+  - Replaced blind slug+TLD+MX domain guessing with verified company-domain resolution (`src/lib/recruiter/domain.ts`, `domainBelongsToCompany`) and polite, `robots.txt`-respecting, SSRF-safe public website lookup (`src/lib/recruiter/site-lookup.ts`) scanning `/`, `/contact`, `/careers`, `/jobs`, `/team`, `/about`, `/imprint`, `/impressum`, same-domain contact links, `mailto:` links, JSON-LD `ContactPoint`/`Organization`/`Person` data, and `[at]`/`[dot]` obfuscated emails, with an 8-page cap and immediate stop on HTTP `403`/`429`.
+  - Treated DNS MX records strictly as a confidence signal (`mxStatus: "valid" | "none" | "unknown"`), never proof of mailbox existence and never performing SMTP probing.
+  - Added `sourceUrl` and `mxStatus` provenance columns on `RecruiterContact` (additive PostgreSQL and SQLite migrations `20261201100000_recruiter_provenance`) and bumped `EXPORT_SCHEMA_VERSION` from `19` to `20` with backward-compatible v19 imports. **Upgrade note:** export a backup in **Settings → Data and backups** (or copy `DOSSIER_DATA_DIR/backups`) before applying migrations.
+  - Kept pattern guesses strictly out of saved `"found"` contacts: `recruiterContactFinderJob` never saves pattern guesses to `RecruiterContact`, and `RecruiterCard` (`src/components/recruiter-card.tsx`) renders `"Found"` contacts with clickable `sourceUrl` links and MX badges separately from an **Unverified guesses (not found)** section with an explicit disclaimer (including any legacy `"guess"`/`"pattern"` rows from earlier versions).
+
 ## [Unreleased] - 2026-11-27
 
 ### Changed
