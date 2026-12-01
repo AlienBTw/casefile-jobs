@@ -13,9 +13,10 @@ import { agentCoversOf, type AgentSearchRun } from "@/lib/settings";
 
 import { candidateCoverage, SKIP_WORDS, stringsOf, type SkipReason } from "./candidates";
 import { AGENT_JOB_KEY } from "./jobs";
+import { estimateDailyRequestsPerPortal, type AgentScheduleMode } from "./limits";
 import { agentPlan, agentPortals, agentSetupProblem, planSlots } from "./run";
 import { interruptedRunMessage, nextSourceBudgetAt, sourceRequestsInPastDay } from "./runs";
-import { nextAgentRun } from "./schedule";
+import { nextAgentRun, scheduleConfigOf } from "./schedule";
 import { listAgentSearches } from "./searches";
 import type { SavedAgentSearch } from "./search";
 import { isAgentScanRunning } from "./scan-lock";
@@ -62,6 +63,10 @@ export type AgentView = {
   searchHistory: (AgentSearchRun & { at: string; batchMessage: string | null })[];
   searchResults: AgentSearchRun[];
   enabled: boolean;
+  scheduleMode: AgentScheduleMode;
+  intervalMinutes: number;
+  maxRequestsPerPortalPerDay: number;
+  estimatedDailyRequests: number;
   autoDraft: boolean;
   /** The queue's cut-off (E32-2). */
   covers: Covers;
@@ -156,7 +161,14 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   const last = settings.agentRuns[0];
   const slots = planSlots(agentPlan(searches, config));
   // With nothing to run yet, whether a request to each portal would fit.
-  const eligible = nextSourceBudgetAt(settings.agentRuns, now, slots.length > 0 ? slots : agentPortals(config));
+  const eligible = nextSourceBudgetAt(
+    settings.agentRuns,
+    now,
+    slots.length > 0 ? slots : agentPortals(config),
+    settings.agentMaxRequestsPerPortalPerDay,
+  );
+  const schedule = scheduleConfigOf(settings);
+  const enabledSearchCount = searches.filter((search) => search.enabled).length;
   const covers = agentCoversOf(settings);
   const bestFirst = (rows: typeof scored) => rows.map((candidate) => ({ candidate, coverage: candidateCoverage(candidate), at: candidate.createdAt.getTime() })).sort(byBestFit).map(({ candidate }) => candidate);
   const finds = bestFirst(scored.filter((candidate) => passes(candidateCoverage(candidate), covers))).map(view);
@@ -182,6 +194,10 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     }),
     searchResults: last?.searches ?? [],
     enabled: settings.agentEnabled,
+    scheduleMode: settings.agentScheduleMode,
+    intervalMinutes: settings.agentIntervalMinutes,
+    maxRequestsPerPortalPerDay: settings.agentMaxRequestsPerPortalPerDay,
+    estimatedDailyRequests: estimateDailyRequestsPerPortal(enabledSearchCount, settings.agentScheduleMode, settings.agentIntervalMinutes),
     autoDraft: settings.agentAutoDraft,
     covers,
     maxScores: settings.agentMaxScores,
@@ -190,7 +206,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     setupSection: setupProblem ? sectionOf(setupProblem) : null,
     limitReached: eligible > now,
     lastRun: last ? { at: formatDateTime(new Date(last.at), timeZone, now), message: last.message } : null,
-    nextRun: settings.agentEnabled ? formatDateTime(nextAgentRun(now, settings.agentHour, timeZone, settings.agentRuns, slots), timeZone, now) : null,
+    nextRun: settings.agentEnabled ? formatDateTime(nextAgentRun(now, schedule, timeZone, settings.agentRuns, slots), timeZone, now) : null,
     runJobId: runJobs[0]?.id ?? null,
     // Best fit first (E32-2).
     drafts: bestFirst(candidates).map(view),

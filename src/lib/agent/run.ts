@@ -5,7 +5,6 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { AgentCandidateStatus } from "@/generated/prisma/enums";
 import { AiError } from "@/lib/ai/errors";
-import { dayOf } from "@/lib/calendar-view";
 import { credentialsFor, enabledPortals, loadJobSearchConfig, type JobSearchConfig } from "@/lib/job-search/config";
 import { countryName } from "@/lib/job-search/countries";
 import { JobSearchError } from "@/lib/job-search/errors";
@@ -34,6 +33,7 @@ import { attributeAgentCandidates } from "./attribution";
 import { agentDedupeKey, candidateCoverage, candidateData, stringsOf, type SkipReason } from "./candidates";
 import { agentDraftJob, draftJobKey } from "./draft";
 import { reconcileInterruptedRuns, recordRunEnd, recordSourceRequest, reserveRun } from "./runs";
+import { scheduledRunDue } from "./schedule-calc";
 import { listAgentSearches } from "./searches";
 import { withAgentScanLock } from "./scan-lock";
 import { agentSearchSetupProblem, type SavedAgentSearch } from "./search";
@@ -171,10 +171,13 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
   const settings = await loadSettings();
   if (!settings.agentEnabled && !manual) return stopped("The job agent is off.");
   // Two scheduler checks can queue work before either starts (and the local
-  // AI runner may serialize those jobs). Recheck the day under scan ownership.
+  // AI runner may serialize those jobs). Recheck the schedule under scan ownership.
   if (!manual) {
     const timeZone = await lastKnownTimeZone();
-    if (settings.agentRuns.some((run) => dayOf(new Date(run.at), timeZone) === dayOf(now, timeZone))) return stopped("The agent already ran today.");
+    const schedule = { mode: settings.agentScheduleMode, hour: settings.agentHour, intervalMinutes: settings.agentIntervalMinutes };
+    if (!scheduledRunDue(now, schedule, timeZone, settings.agentRuns)) {
+      return stopped(settings.agentScheduleMode === "interval" ? "The agent already ran recently." : "The agent already ran today.");
+    }
   }
   // Validate and execute one configuration snapshot. Concurrent source/key
   // edits apply to the next run, not to slots already admitted for this one.
@@ -184,7 +187,7 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
   const plan = agentPlan(allSearches, config);
   const searches = plan.map((entry) => entry.search);
   const allowed = enabledPortals(config).filter((id) => id !== "ARBEITSAGENTUR");
-  const run = await reserveRun(now, manual, planSlots(plan), await lastKnownTimeZone());
+  const run = await reserveRun(now, manual, planSlots(plan), await lastKnownTimeZone(), settings.agentMaxRequestsPerPortalPerDay);
   if (typeof run === "string") return stopped(run);
   const results: AgentSearchRun[] = [];
   const pages: FoundPosting[][] = [];

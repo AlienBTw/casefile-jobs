@@ -4,7 +4,11 @@ import { lockForTransaction } from "@/lib/db-lock";
 import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/lib/dates";
 import { sourceInfo } from "@/lib/job-search/sources";
-import { AGENT_MAX_SLOTS_PER_RUN, AGENT_MAX_SOURCE_REQUESTS_PER_DAY } from "./limits";
+import {
+  AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
+  AGENT_MANUAL_COOLDOWN_MINUTES,
+  AGENT_MAX_SLOTS_PER_RUN,
+} from "./limits";
 import { AGENT_RUNS_KEPT, settingsFromRows, type AgentRun, type AgentSearchRun } from "@/lib/settings";
 
 /** Serializes the run ledger's writes (public PR 61). */
@@ -12,11 +16,11 @@ const RUNS_LOCK = 621746002;
 
 /**
  * Source-request slots, not runs, counted per portal (E22-8): each portal
- * gets AGENT_MAX_SOURCE_REQUESTS_PER_DAY in a rolling 24 hours, on top of its
+ * gets up to `maxRequestsPerDay` in a rolling 24 hours, on top of its
  * own quota. Failed requests consume slots too. A slot from before E22-8
  * names no portal, so it counts against every one.
  */
-const AGENT_MANUAL_INTERVAL_MS = 60 * 60 * 1000;
+const AGENT_MANUAL_INTERVAL_MS = AGENT_MANUAL_COOLDOWN_MINUTES * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const requestTimes = (run: AgentRun): string[] =>
@@ -47,25 +51,36 @@ export function interruptedRunMessage(run: AgentRun): string {
 }
 
 /** When a portal has room for `requests` more. */
-function portalFreeAt(runs: readonly AgentRun[], now: Date, portal: string, requests: number): Date {
+function portalFreeAt(
+  runs: readonly AgentRun[],
+  now: Date,
+  portal: string,
+  requests: number,
+  maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
+): Date {
   const recent = recentSlots(runs, now, portal);
   let used = recent.length;
   // Expire oldest slots one at a time until the ENTIRE requested batch fits.
   // At exactly timestamp + 24h a slot is free (the rolling window is open
   // at its older boundary), including the last request of a slow prior run.
   for (const at of recent) {
-    if (used + requests <= AGENT_MAX_SOURCE_REQUESTS_PER_DAY) break;
+    if (used + requests <= maxRequestsPerDay) break;
     used -= 1;
-    if (used + requests <= AGENT_MAX_SOURCE_REQUESTS_PER_DAY) return new Date(at + DAY_MS);
+    if (used + requests <= maxRequestsPerDay) return new Date(at + DAY_MS);
   }
   return now;
 }
 
 /** Whole-run admission: wait until every portal has room for all its slots, never run a subset. */
-export function nextSourceBudgetAt(runs: readonly AgentRun[], now: Date, slots: readonly string[]): Date {
+export function nextSourceBudgetAt(
+  runs: readonly AgentRun[],
+  now: Date,
+  slots: readonly string[],
+  maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
+): Date {
   let free = now;
   for (const [portal, requests] of perPortal(slots)) {
-    const at = portalFreeAt(runs, now, portal, requests);
+    const at = portalFreeAt(runs, now, portal, requests, maxRequestsPerDay);
     if (at > free) free = at;
   }
   return free;
@@ -88,17 +103,26 @@ export async function reconcileInterruptedRuns(): Promise<void> {
   });
 }
 
-export function runLimitProblem(runs: readonly AgentRun[], now: Date, { manual, slots = [], timeZone = "UTC" }: { manual: boolean; slots?: readonly string[]; timeZone?: string }): string | null {
-  const free = nextSourceBudgetAt(runs, now, slots);
+export function runLimitProblem(
+  runs: readonly AgentRun[],
+  now: Date,
+  {
+    manual,
+    slots = [],
+    timeZone = "UTC",
+    maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
+  }: { manual: boolean; slots?: readonly string[]; timeZone?: string; maxRequestsPerDay?: number },
+): string | null {
+  const free = nextSourceBudgetAt(runs, now, slots, maxRequestsPerDay);
   if (free > now) {
-    const full = [...perPortal(slots)].filter(([portal, requests]) => portalFreeAt(runs, now, portal, requests) > now);
+    const full = [...perPortal(slots)].filter(([portal, requests]) => portalFreeAt(runs, now, portal, requests, maxRequestsPerDay) > now);
     const asks = full.map(([portal, requests]) => `${requests} ${requests === 1 ? "request" : "requests"} to ${sourceInfo(portal).name}`).join(" and ");
-    return `The agent needs ${asks} this run, but may send each portal only ${AGENT_MAX_SOURCE_REQUESTS_PER_DAY} in 24 hours. Next eligible: ${formatDateTime(free, timeZone, now)} (${timeZone}).`;
+    return `The agent needs ${asks} this run, but may send each portal only ${maxRequestsPerDay} in 24 hours. Next eligible: ${formatDateTime(free, timeZone, now)} (${timeZone}).`;
   }
   const last = runs[0];
   if (manual && last && Date.parse(last.at) + AGENT_MANUAL_INTERVAL_MS > now.getTime()) {
     const minutes = Math.ceil((Date.parse(last.at) + AGENT_MANUAL_INTERVAL_MS - now.getTime()) / 60_000);
-    return `The agent ran less than an hour ago. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+    return `The agent ran less than ${AGENT_MANUAL_COOLDOWN_MINUTES} minutes ago. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
   }
   return null;
 }
@@ -107,14 +131,25 @@ export function runLimitProblem(runs: readonly AgentRun[], now: Date, { manual, 
  * Dispatch advances each slot to the actual attempt time. The scheduler
  * wakes at expiry so a daily run doesn't drift by a tick per day.
  */
-export async function reserveRun(now: Date, manual: boolean, slots: readonly string[], timeZone = "UTC"): Promise<AgentRun | string> {
-  if (slots.length < 1 || slots.length > AGENT_MAX_SLOTS_PER_RUN || [...perPortal(slots).values()].some((count) => count > AGENT_MAX_SOURCE_REQUESTS_PER_DAY)) {
+export async function reserveRun(
+  now: Date,
+  manual: boolean,
+  slots: readonly string[],
+  timeZone = "UTC",
+  maxRequestsPerDay?: number,
+): Promise<AgentRun | string> {
+  if (slots.length < 1 || slots.length > AGENT_MAX_SLOTS_PER_RUN) {
     throw new Error("Invalid Agent source reservation");
   }
   return prisma.$transaction(async (tx) => {
     await lockForTransaction(tx, RUNS_LOCK);
-    const runs = settingsFromRows(await tx.setting.findMany({ where: { key: "agentRuns" } })).agentRuns;
-    const problem = runLimitProblem(runs, now, { manual, slots, timeZone });
+    const parsed = settingsFromRows(await tx.setting.findMany({ where: { key: { in: ["agentRuns", "agentMaxRequestsPerPortalPerDay"] } } }));
+    const runs = parsed.agentRuns;
+    const cap = maxRequestsPerDay ?? parsed.agentMaxRequestsPerPortalPerDay;
+    if ([...perPortal(slots).values()].some((count) => count > cap)) {
+      throw new Error("Invalid Agent source reservation");
+    }
+    const problem = runLimitProblem(runs, now, { manual, slots, timeZone, maxRequestsPerDay: cap });
     if (problem) return problem;
     const run: AgentRun = {
       at: now.toISOString(),

@@ -1,3 +1,4 @@
+import { AGENT_INTERVAL_DEFAULT_MINUTES, formatAgentInterval, type AgentScheduleMode } from "@/lib/agent/limits";
 import { formatShortDate } from "@/lib/dates";
 import type { SearchPortal } from "@/lib/job-search/search";
 
@@ -48,7 +49,9 @@ export type StatusInputs = {
   agent: {
     enabled: boolean;
     searches: number;
+    scheduleMode?: AgentScheduleMode;
     hour: number;
+    intervalMinutes?: number;
     maxDrafts: number;
     /** When it runs next, in words: "tomorrow at 07:00". */
     nextRun: string | null;
@@ -137,14 +140,18 @@ function scoringStatus({ scoring }: StatusInputs): SectionStatus {
 }
 
 function agentStatus({ agent }: StatusInputs, now: Date): SectionStatus {
-  if (!agent.enabled) return off("Searches each day and drafts what fits", "Off");
-  const state = `${plural(agent.searches, "search", "searches")}, daily at ${hourOf(agent.hour)} · up to ${plural(agent.maxDrafts, "draft")}`;
+  if (!agent.enabled) return off("Searches on your schedule and drafts what fits", "Off");
+  const schedule =
+    (agent.scheduleMode ?? "daily") === "interval"
+      ? `every ${formatAgentInterval(agent.intervalMinutes ?? AGENT_INTERVAL_DEFAULT_MINUTES)}`
+      : `daily at ${hourOf(agent.hour)}`;
+  const state = `${plural(agent.searches, "search", "searches")}, ${schedule} · up to ${plural(agent.maxDrafts, "draft")}`;
   const meta = agent.nextRun ? `Next run ${agent.nextRun}` : "Waiting for its first run";
   if (agent.setupProblem) return look(state, agent.setupProblem, "Can't run", { summary: "the job agent can't run", fix: "See the agent" });
   if (agent.lastRun?.failed) {
     return look(state, agent.lastRun.message ?? "Its last run failed", "Last run failed", { summary: `the job agent's run on ${formatShortDate(agent.lastRun.at, now)} failed`, fix: "See the agent" });
   }
-  return on(state, meta, `On · daily at ${hourOf(agent.hour)}`);
+  return on(state, meta, `On · ${schedule}`);
 }
 
 function googleStatus({ google }: StatusInputs): SectionStatus {
