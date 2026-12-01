@@ -14,7 +14,7 @@ import {
   AGENT_SCHEDULE_MODES,
 } from "@/lib/agent/limits";
 import { agentSetupProblem, agentSlots } from "@/lib/agent/run";
-import { runLimitProblem } from "@/lib/agent/runs";
+import { maxSlotsPerPortal, runLimitProblem } from "@/lib/agent/runs";
 import { agentSearchInputSchema, agentSearchSetupProblem } from "@/lib/agent/search";
 import { deleteAgentSearch, listAgentSearches, moveAgentSearch, saveAgentSearch, setAgentSearchEnabled } from "@/lib/agent/searches";
 import { action, ActionError } from "@/lib/action";
@@ -58,6 +58,14 @@ export const saveAgentSettings = action(
     if (changes.enabled) {
       const problem = agentSearchSetupProblem(await listAgentSearches());
       if (problem) throw new ActionError(problem);
+    }
+    if (changes.maxRequestsPerPortalPerDay !== undefined) {
+      const maxNeeded = maxSlotsPerPortal(await agentSlots());
+      if (changes.maxRequestsPerPortalPerDay < maxNeeded) {
+        throw new ActionError(
+          `Your enabled searches need up to ${maxNeeded} requests per portal in each run. Set the daily cap to at least ${maxNeeded}, or disable a search first.`,
+        );
+      }
     }
     await saveSettings({
       agentEnabled: changes.enabled,

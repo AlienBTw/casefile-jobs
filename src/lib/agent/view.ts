@@ -15,7 +15,7 @@ import { candidateCoverage, SKIP_WORDS, stringsOf, type SkipReason } from "./can
 import { AGENT_JOB_KEY } from "./jobs";
 import { estimateDailyRequestsPerPortal, type AgentScheduleMode } from "./limits";
 import { agentPlan, agentPortals, agentSetupProblem, planSlots } from "./run";
-import { interruptedRunMessage, nextSourceBudgetAt, sourceRequestsInPastDay } from "./runs";
+import { batchExceedsPortalCap, interruptedRunMessage, nextSourceBudgetAt, runLimitProblem, sourceRequestsInPastDay } from "./runs";
 import { nextAgentRun, scheduleConfigOf } from "./schedule";
 import { listAgentSearches } from "./searches";
 import type { SavedAgentSearch } from "./search";
@@ -76,8 +76,10 @@ export type AgentView = {
   setupProblem: string | null;
   /** Which settings section fixes it. */
   setupSection: "agent" | "ai" | "jobs" | "scoring" | null;
-  /** The daily limit is used up. */
+  /** The daily limit is used up or too low for the enabled batch. */
   limitReached: boolean;
+  /** Detailed limit explanation when the batch exceeds the configured daily cap. */
+  limitProblem?: string | null;
   lastRun: { at: string; message: string | null } | null;
   /** In the user's zone; null while the agent is off. */
   nextRun: string | null;
@@ -160,6 +162,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   });
   const last = settings.agentRuns[0];
   const slots = planSlots(agentPlan(searches, config));
+  const capExceeded = batchExceedsPortalCap(slots, settings.agentMaxRequestsPerPortalPerDay);
   // With nothing to run yet, whether a request to each portal would fit.
   const eligible = nextSourceBudgetAt(
     settings.agentRuns,
@@ -167,6 +170,14 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     slots.length > 0 ? slots : agentPortals(config),
     settings.agentMaxRequestsPerPortalPerDay,
   );
+  const capProblem = capExceeded
+    ? runLimitProblem(settings.agentRuns, now, {
+        manual: false,
+        slots,
+        timeZone,
+        maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+      })
+    : null;
   const schedule = scheduleConfigOf(settings);
   const enabledSearchCount = searches.filter((search) => search.enabled).length;
   const covers = agentCoversOf(settings);
@@ -185,7 +196,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   return {
     searches,
     budget: agentPortals(config).map((portal) => ({ portal, name: sourceInfo(portal).name, used: sourceRequestsInPastDay(settings.agentRuns, now, portal) })),
-    nextEligibility: eligible > now ? formatDateTime(eligible, timeZone, now) : "Now",
+    nextEligibility: capExceeded ? "Cap too low" : eligible > now ? formatDateTime(eligible, timeZone, now) : "Now",
     timeZone,
     searchHistory: searches.flatMap((search) => {
       const run = settings.agentRuns.find((run) => run.searches?.some((result) => result.searchId === search.id));
@@ -204,7 +215,8 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     maxDrafts: settings.agentMaxDrafts,
     setupProblem,
     setupSection: setupProblem ? sectionOf(setupProblem) : null,
-    limitReached: eligible > now,
+    limitReached: capExceeded || eligible > now,
+    limitProblem: capProblem,
     lastRun: last ? { at: formatDateTime(new Date(last.at), timeZone, now), message: last.message } : null,
     nextRun: settings.agentEnabled ? formatDateTime(nextAgentRun(now, schedule, timeZone, settings.agentRuns, slots), timeZone, now) : null,
     runJobId: runJobs[0]?.id ?? null,
