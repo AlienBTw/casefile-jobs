@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dnsMock = vi.hoisted(() => ({ resolveMx: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ resolveMx: dnsMock.resolveMx }));
 
-import { inferCompanyDomainCandidates, mxRecordsOf } from "./domain";
+import { checkMxStatus, domainBelongsToCompany, inferCompanyDomainCandidates, mxRecordsOf, rankCompanyDomainCandidates } from "./domain";
 
 beforeEach(() => {
   dnsMock.resolveMx.mockReset();
@@ -46,5 +46,67 @@ describe("mxRecordsOf", () => {
     dnsMock.resolveMx.mockResolvedValue([]);
     await expect(mxRecordsOf("nomx.example")).resolves.toBeNull();
     await expect(mxRecordsOf("192.168.1.1")).resolves.toBeNull();
+  });
+});
+
+describe("checkMxStatus", () => {
+  it("returns valid, none, or unknown as a confidence signal", async () => {
+    dnsMock.resolveMx.mockResolvedValue([{ priority: 10, exchange: "mx.acme.de" }]);
+    await expect(checkMxStatus("acme.de")).resolves.toBe("valid");
+
+    dnsMock.resolveMx.mockResolvedValue([]);
+    await expect(checkMxStatus("nomx.de")).resolves.toBe("none");
+
+    dnsMock.resolveMx.mockRejectedValue(Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }));
+    await expect(checkMxStatus("missing.de")).resolves.toBe("none");
+
+    dnsMock.resolveMx.mockRejectedValue(Object.assign(new Error("ETIMEOUT"), { code: "ETIMEOUT" }));
+    await expect(checkMxStatus("timeout.de")).resolves.toBe("unknown");
+
+    await expect(checkMxStatus("127.0.0.1")).resolves.toBe("unknown");
+  });
+});
+
+describe("rankCompanyDomainCandidates", () => {
+  it("marks slug guesses as requiring brand match while explicit/URL/email domains do not", () => {
+    const ranked = rankCompanyDomainCandidates({
+      company: "Acme GmbH",
+      explicitDomain: "https://www.acme-group.com/about",
+      urls: ["https://boards.greenhouse.io/acme/jobs/1"],
+      emails: ["jobs@acme.de"],
+    });
+    expect(ranked[0]).toEqual({ domain: "acme-group.com", origin: "user", requireBrandMatch: false });
+    expect(ranked[1]).toEqual({ domain: "acme.de", origin: "posting-email", requireBrandMatch: false });
+    expect(ranked.find((c) => c.domain === "acme.com")).toEqual({
+      domain: "acme.com",
+      origin: "slug",
+      requireBrandMatch: true,
+    });
+  });
+});
+
+describe("domainBelongsToCompany", () => {
+  it("matches title, og:site_name, h1, and JSON-LD Organization name", () => {
+    expect(domainBelongsToCompany("<html><head><title>Acme Cloud Platform</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(true);
+    expect(
+      domainBelongsToCompany(
+        '<html><head><meta property="og:site_name" content="Müller & Söhne"></head></html>',
+        "https://muellersoehne.de",
+        "Müller & Söhne AG",
+      ),
+    ).toBe(true);
+    expect(
+      domainBelongsToCompany(
+        '<html><head><script type="application/ld+json">{"@type":"Organization","name":"Ledgerly Inc."}</script></head></html>',
+        "https://ledgerly.io",
+        "Ledgerly",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects unrelated websites or parked domains", () => {
+    expect(domainBelongsToCompany("<html><head><title>Bäckerei Sonnenschein</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Domain for sale</title></head></html>", "https://acme.io", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Acme</title></head></html>", "https://acme.de", "")).toBe(false);
   });
 });

@@ -34,8 +34,8 @@ describe("hunterProvider", () => {
     expect(requests[0].url.searchParams.get("domain")).toBe("acme.de");
     expect(requests[0].url.searchParams.get("api_key")).toBe("hunter-secret-123");
     expect(contacts).toEqual([
-      { name: "Jane Doe", role: "Recruiter", email: "jane.doe@acme.de", company: "Acme GmbH", source: "hunter", confidence: "found", domain: "acme.de" },
-      { name: "Max Mustermann", role: "HR", email: "max.m@acme.de", company: "Acme GmbH", source: "hunter", confidence: "guess", domain: "acme.de" },
+      { name: "Jane Doe", role: "Recruiter", email: "jane.doe@acme.de", company: "Acme GmbH", source: "hunter", sourceUrl: "https://hunter.io", confidence: "found", domain: "acme.de" },
+      { name: "Max Mustermann", role: "HR", email: "max.m@acme.de", company: "Acme GmbH", source: "hunter", sourceUrl: "", confidence: "guess", domain: "acme.de" },
     ]);
   });
 
@@ -64,7 +64,7 @@ describe("apolloProvider", () => {
     expect(requests[0].headers.get("x-api-key")).toBe("apollo-secret-456");
     expect(requests[0].body).toEqual({ q_organization_domains_list: ["acme.de"], per_page: 10 });
     expect(contacts).toEqual([
-      { name: "Clara Weber", role: "Talent Acquisition Lead", email: "clara@acme.de", company: "Acme GmbH", source: "apollo", confidence: "found", domain: "acme.de" },
+      { name: "Clara Weber", role: "Talent Acquisition Lead", email: "clara@acme.de", company: "Acme GmbH", source: "apollo", sourceUrl: "https://app.apollo.io", confidence: "found", domain: "acme.de" },
     ]);
   });
 

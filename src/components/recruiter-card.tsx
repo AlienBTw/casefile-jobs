@@ -1,21 +1,24 @@
 "use client";
 
-import { Check, Copy, Loader2, Mail, Trash2 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { Check, Copy, ExternalLink, Loader2, Mail, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useJob } from "@/hooks/use-job";
 import { cn } from "@/lib/cn";
 import { cancel, retry } from "@/lib/jobs/actions";
 import { RECRUITER_STEPS } from "@/lib/jobs/application-steps";
-import type { RecruiterContactFinderResult } from "@/lib/jobs/recruiter-contact-finder";
+import type { FoundContact, RecruiterContactFinderResult } from "@/lib/jobs/recruiter-contact-finder";
 import { fetchSavedRecruiterContacts, forgetRecruiterContacts, startFindRecruiterContacts } from "@/lib/recruiter/actions";
 import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
 import { contactDisplayName } from "@/lib/recruiter/display";
 
 const SOURCE_LABELS: Record<string, string> = {
   text: "Posting",
+  site: "Company site",
   pattern: "Pattern",
   hunter: "Hunter",
   apollo: "Apollo",
@@ -24,6 +27,41 @@ const SOURCE_LABELS: Record<string, string> = {
 function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? (source || "Unknown");
 }
+
+function isWebUrl(raw: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function shortSourceUrl(raw: string): string {
+  try {
+    const { host, pathname } = new URL(raw);
+    const cleanHost = host.replace(/^www\./, "");
+    return pathname === "/" ? cleanHost : `${cleanHost}${pathname}`;
+  } catch {
+    return raw;
+  }
+}
+
+function mxBadgeLabel(mxStatus: string): string | null {
+  if (mxStatus === "valid") return "MX valid";
+  if (mxStatus === "none") return "No MX";
+  return null;
+}
+
+type GuessItem = {
+  id?: string;
+  name: string;
+  role: string;
+  email: string;
+  source: string;
+  mxStatus: string;
+};
 
 export function RecruiterCard({
   posting,
@@ -40,7 +78,9 @@ export function RecruiterCard({
 }) {
   const titleId = useId();
   const hintId = useId();
+  const domainInputId = useId();
   const [contacts, setContacts] = useState<RecruiterContactView[]>(initialContacts);
+  const [domainInput, setDomainInput] = useState("");
   const [jobId, setJobId] = useState<string | null>(initialJobId);
   const [revision, setRevision] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -67,15 +107,56 @@ export function RecruiterCard({
     };
   }, [job?.status, job?.id, company]);
 
+  const foundContacts = useMemo(
+    () => contacts.filter((c) => c.confidence === "found" && c.source !== "pattern"),
+    [contacts],
+  );
+
+  const unverifiedGuesses = useMemo<GuessItem[]>(() => {
+    const byEmail = new Map<string, GuessItem>();
+    const foundEmails = new Set(foundContacts.map((c) => c.email.toLowerCase()));
+
+    for (const c of contacts) {
+      if (c.confidence !== "guess" && c.source !== "pattern") continue;
+      const key = c.email.toLowerCase();
+      if (foundEmails.has(key) || byEmail.has(key)) continue;
+      byEmail.set(key, {
+        id: c.id,
+        name: c.name,
+        role: c.role,
+        email: c.email,
+        source: c.source || "pattern",
+        mxStatus: c.mxStatus ?? "",
+      });
+    }
+
+    const jobGuesses: FoundContact[] = job?.status === "DONE" ? (job.result?.guesses ?? []) : [];
+    for (const g of jobGuesses) {
+      const key = g.email.toLowerCase();
+      if (foundEmails.has(key) || byEmail.has(key)) continue;
+      byEmail.set(key, {
+        name: g.name,
+        role: g.role,
+        email: g.email,
+        source: g.source || "pattern",
+        mxStatus: g.mxStatus ?? "",
+      });
+    }
+
+    return Array.from(byEmail.values());
+  }, [contacts, foundContacts, job]);
+
   const startLookup = async () => {
     if (isFinding || !posting.trim()) return;
     setStarting(true);
     setDismissedError(false);
+    const trimmedDomain = domainInput.trim();
     const res = toastResult(
       await startFindRecruiterContacts({
         posting,
         company,
         postingUrl: postingUrl?.trim() ? postingUrl.trim() : undefined,
+        ...(trimmedDomain ? { domain: trimmedDomain } : {}),
       }),
     );
     setStarting(false);
@@ -102,7 +183,7 @@ export function RecruiterCard({
     if (res.ok) setRevision((r) => r + 1);
   };
 
-  const handleForget = async (contact: RecruiterContactView) => {
+  const handleForget = async (contact: { id: string; email: string }) => {
     setForgettingId(contact.id);
     const res = toastResult(await forgetRecruiterContacts({ ids: [contact.id] }));
     setForgettingId(null);
@@ -136,21 +217,37 @@ export function RecruiterCard({
             Recruiter &amp; hiring contacts
           </h2>
           <p id={hintId} className="text-sm text-pretty text-muted">
-            Emails that might exist — verify before use.
+            Looks for published emails in the posting, on the verified company website, and via your configured services.
           </p>
         </div>
         {!isFinding && (
           <Button
             type="button"
-            variant={contacts.length > 0 ? "secondary" : "primary"}
+            variant={foundContacts.length > 0 ? "secondary" : "primary"}
             size="sm"
             disabled={!posting.trim()}
             onClick={() => void startLookup()}
           >
-            {contacts.length > 0 ? "Find again" : "Find recruiter contacts"}
+            {foundContacts.length > 0 ? "Find again" : "Find recruiter contacts"}
           </Button>
         )}
       </div>
+
+      {!isFinding && (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={domainInputId} className="text-xs font-medium text-muted">
+            Company domain (optional)
+          </label>
+          <Input
+            id={domainInputId}
+            type="text"
+            value={domainInput}
+            onChange={(e) => setDomainInput(e.target.value)}
+            placeholder="e.g. acme.de"
+            className="max-w-xs"
+          />
+        </div>
+      )}
 
       {isFinding && (
         <div role="status" aria-live="polite" className="flex flex-col gap-3 rounded-card border border-line-card bg-canvas/60 p-4">
@@ -194,43 +291,51 @@ export function RecruiterCard({
         </div>
       )}
 
-      <div role="status" aria-live="polite" className="flex flex-col gap-2">
-        {!isFinding && !isError && contacts.length === 0 && isDone && (
-          <p className="text-sm text-muted">
-            {job?.result?.domain === null
-              ? "Couldn't verify a mail server for this company — pattern guesses need one."
-              : `No recruiter contacts found for ${company.trim() || "this posting"}.`}
-          </p>
+      <div role="status" aria-live="polite" className="flex flex-col gap-3">
+        {!isFinding && !isError && foundContacts.length === 0 && isDone && (
+          <div className="flex flex-col gap-1 rounded-card border border-line-card bg-canvas/50 px-4 py-3 text-sm text-muted">
+            <p className="font-medium text-ink">
+              No published recruiter or hiring emails were found for {company.trim() || "this posting"}.
+            </p>
+            <p className="text-xs text-pretty">
+              Try entering the company&apos;s website domain above, or add a Hunter or Apollo API key in{" "}
+              <Link href="/settings" className="underline underline-offset-2 hover:text-ink">
+                Settings → Recruiter contacts
+              </Link>
+              .
+            </p>
+          </div>
         )}
 
-        {contacts.length > 0 && (
+        {foundContacts.length > 0 && (
           <>
             <p className="text-meta text-muted">
-              {contacts.length} {contacts.length === 1 ? "contact" : "contacts"} saved
+              {foundContacts.length} {foundContacts.length === 1 ? "found contact" : "found contacts"} saved
             </p>
             <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card">
-              {contacts.map((contact) => {
+              {foundContacts.map((contact) => {
                 const displayName = contactDisplayName(contact);
-                const isGuess = contact.confidence === "guess";
+                const mxLabel = mxBadgeLabel(contact.mxStatus);
+                const hasSourceLink = isWebUrl(contact.sourceUrl);
                 return (
                   <li key={contact.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-ink">{displayName}</span>
                         {contact.role && <span className="text-xs text-muted">· {contact.role}</span>}
-                        <span
-                          className={cn(
-                            "rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium",
-                            isGuess ? "bg-warning/14 text-warning" : "bg-success/14 text-success",
-                          )}
-                        >
-                          {isGuess ? "Guess" : "Found"}
+                        <span className="rounded-[6px] bg-success/14 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                          Found
                         </span>
                         <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] font-medium text-muted">
                           {sourceLabel(contact.source)}
                         </span>
+                        {mxLabel && (
+                          <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] text-muted" title="DNS MX record check only — not mailbox verification">
+                            {mxLabel}
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-muted">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                         <Mail size={12} aria-hidden="true" className="flex-none" />
                         <a
                           href={`mailto:${contact.email}`}
@@ -247,6 +352,18 @@ export function RecruiterCard({
                         >
                           {copiedEmail === contact.email ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                         </button>
+                        {hasSourceLink && (
+                          <a
+                            href={contact.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Source for ${contact.email}`}
+                            className="inline-flex items-center gap-1 text-muted underline underline-offset-2 hover:text-ink"
+                          >
+                            <span className="max-w-[220px] truncate">{shortSourceUrl(contact.sourceUrl)}</span>
+                            <ExternalLink size={11} aria-hidden="true" />
+                          </a>
+                        )}
                       </div>
                     </div>
                     <Button
@@ -266,6 +383,58 @@ export function RecruiterCard({
               })}
             </ul>
           </>
+        )}
+
+        {unverifiedGuesses.length > 0 && (
+          <div className="flex flex-col gap-2 pt-1">
+            <div className="flex flex-col gap-0.5">
+              <h3 className="text-xs font-medium text-muted">Unverified guesses (not found)</h3>
+              <p className="text-xs text-pretty text-muted">
+                These addresses were not found on the posting or company website. They are unverified pattern guesses and may bounce — never use them as a default recipient.
+              </p>
+            </div>
+            <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card bg-canvas/40">
+              {unverifiedGuesses.map((guess) => (
+                <li key={guess.id ?? guess.email} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-ink">{guess.email}</span>
+                      <span className="rounded-[6px] bg-warning/14 px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                        Unverified guess
+                      </span>
+                      <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                        {sourceLabel(guess.source)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Copy ${guess.email}`}
+                      onClick={() => void handleCopy(guess.email)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted hover:bg-hover hover:text-ink"
+                    >
+                      {copiedEmail === guess.email ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    </button>
+                    {guess.id && (
+                      <Button
+                        type="button"
+                        variant="text"
+                        size="sm"
+                        aria-label={`Forget ${guess.email}`}
+                        disabled={forgettingId === guess.id}
+                        onClick={() => void handleForget({ id: guess.id!, email: guess.email })}
+                        className="text-muted hover:text-danger"
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                        <span>Forget</span>
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </section>

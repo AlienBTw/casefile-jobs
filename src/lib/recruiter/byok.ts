@@ -18,6 +18,7 @@ export type ByokContact = {
   email: string;
   company: string;
   source: "hunter" | "apollo";
+  sourceUrl: string;
   confidence: "found" | "guess";
   domain: string;
 };
@@ -85,13 +86,15 @@ export const hunterProvider: ByokProvider = {
       const email = item.value ? normaliseEmail(item.value) : "";
       if (!email || !email.includes("@")) continue;
       const name = [item.first_name?.trim(), item.last_name?.trim()].filter(Boolean).join(" ");
+      const isGuess = item.source_type === "generated";
       results.push({
         name,
         role: item.position?.trim() ?? "",
         email,
         company: org,
         source: "hunter",
-        confidence: item.source_type === "generated" ? "guess" : "found",
+        sourceUrl: isGuess ? "" : "https://hunter.io",
+        confidence: isGuess ? "guess" : "found",
         domain,
       });
     }
@@ -133,6 +136,7 @@ export const apolloProvider: ByokProvider = {
         email,
         company: person.organization?.name?.trim() ?? "",
         source: "apollo",
+        sourceUrl: "https://app.apollo.io",
         confidence: "found",
         domain,
       });

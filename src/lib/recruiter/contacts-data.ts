@@ -11,8 +11,10 @@ export type RecruiterContactView = {
   role: string;
   email: string;
   source: string;
+  sourceUrl: string;
   confidence: string;
   domain: string;
+  mxStatus: string;
   foundAt: Date;
 };
 
@@ -22,13 +24,15 @@ export type SaveRecruiterContactInput = {
   role?: string;
   email: string;
   source: string;
+  sourceUrl?: string;
   confidence: "found" | "guess";
   domain: string;
+  mxStatus?: string;
 };
 
 export async function loadSavedRecruiterContacts(company?: string): Promise<RecruiterContactView[]> {
   const trimmed = company?.trim();
-  return prisma.recruiterContact.findMany({
+  const rows = await prisma.recruiterContact.findMany({
     where: trimmed ? { company: trimmed } : undefined,
     orderBy: [{ confidence: "asc" }, { foundAt: "desc" }],
     select: {
@@ -38,11 +42,17 @@ export async function loadSavedRecruiterContacts(company?: string): Promise<Recr
       role: true,
       email: true,
       source: true,
+      sourceUrl: true,
       confidence: true,
       domain: true,
+      mxStatus: true,
       foundAt: true,
     },
   });
+  return rows.map((row) => ({
+    ...row,
+    confidence: row.source === "pattern" ? "guess" : row.confidence,
+  }));
 }
 
 export async function countRecruiterContacts(): Promise<number> {
@@ -55,12 +65,16 @@ export async function countRecruiterContacts(): Promise<number> {
  * a stronger source arrives, preserving non-empty names and roles.
  */
 export async function saveRecruiterContacts(contacts: readonly SaveRecruiterContactInput[]): Promise<void> {
-  const deduped = new Map<string, SaveRecruiterContactInput & { role: string }>();
+  const deduped = new Map<string, SaveRecruiterContactInput & { role: string; sourceUrl: string; mxStatus: string }>();
   for (const item of contacts) {
     const email = normaliseEmail(item.email);
     if (!email || !email.includes("@")) continue;
     const company = item.company.trim();
     const key = `${company}\0${email}`;
+    const source = item.source.trim();
+    const confidence = source === "pattern" ? "guess" : item.confidence;
+    const sourceUrl = item.sourceUrl?.trim() ?? "";
+    const mxStatus = item.mxStatus?.trim() ?? "";
     const existing = deduped.get(key);
     if (!existing) {
       deduped.set(key, {
@@ -68,19 +82,25 @@ export async function saveRecruiterContacts(contacts: readonly SaveRecruiterCont
         name: item.name.trim(),
         role: item.role?.trim() ?? "",
         email,
-        source: item.source.trim(),
-        confidence: item.confidence,
+        source,
+        sourceUrl,
+        confidence,
         domain: item.domain.trim().toLowerCase(),
+        mxStatus,
       });
       continue;
     }
     if (!existing.name && item.name.trim()) existing.name = item.name.trim();
     if (!existing.role && item.role?.trim()) existing.role = item.role.trim();
-    if (existing.confidence === "guess" && item.confidence === "found") {
+    if (existing.confidence === "guess" && confidence === "found") {
       existing.confidence = "found";
-      existing.source = item.source.trim();
+      existing.source = source;
+      if (sourceUrl) existing.sourceUrl = sourceUrl;
+    } else if (!existing.sourceUrl && sourceUrl) {
+      existing.sourceUrl = sourceUrl;
     }
     if (!existing.domain && item.domain.trim()) existing.domain = item.domain.trim().toLowerCase();
+    if (!existing.mxStatus && mxStatus) existing.mxStatus = mxStatus;
   }
 
   const now = new Date();
@@ -96,22 +116,27 @@ export async function saveRecruiterContacts(contacts: readonly SaveRecruiterCont
           role: item.role,
           email: item.email,
           source: item.source,
+          sourceUrl: item.sourceUrl,
           confidence: item.confidence,
           domain: item.domain,
+          mxStatus: item.mxStatus,
           foundAt: now,
         },
       });
       continue;
     }
-    const upgradeConfidence = existing.confidence === "guess" && item.confidence === "found";
+    const existingIsGuess = existing.confidence === "guess" || existing.source === "pattern";
+    const upgradeConfidence = existingIsGuess && item.confidence === "found";
     await prisma.recruiterContact.update({
       where: { id: existing.id },
       data: {
         name: existing.name || item.name,
         role: existing.role || item.role,
         source: upgradeConfidence ? item.source : existing.source || item.source,
-        confidence: upgradeConfidence ? "found" : existing.confidence,
+        sourceUrl: upgradeConfidence ? item.sourceUrl : existing.sourceUrl || item.sourceUrl,
+        confidence: upgradeConfidence ? "found" : existingIsGuess ? "guess" : existing.confidence,
         domain: existing.domain || item.domain,
+        mxStatus: item.mxStatus || existing.mxStatus,
         foundAt: now,
       },
     });
