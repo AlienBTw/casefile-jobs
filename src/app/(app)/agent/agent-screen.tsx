@@ -417,7 +417,19 @@ function Notices({ view }: { view: AgentView }) {
       </>,
     );
   }
-  if (view.limitReached) return note(`The whole batch needs more source requests than are available. Quota is next available ${view.nextEligibility} (${view.timeZone}).`);
+  if (view.limitReached) {
+    const message = view.limitProblem
+      ? view.limitProblem.replace(/ in Settings → Job agent\.$/, ".")
+      : `The whole batch needs more source requests than are available. Quota is next available ${view.nextEligibility} (${view.timeZone}).`;
+    return note(
+      <>
+        {message}{" "}
+        <Link href={SETTINGS.agent.href} className="font-medium text-warning underline underline-offset-2">
+          Adjust in Settings → Job agent
+        </Link>
+      </>,
+    );
+  }
   return null;
 }
 
