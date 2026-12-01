@@ -39,7 +39,7 @@ import { knownPortals, sourceInfo } from "@/lib/job-search/sources";
 import { useJob } from "@/hooks/use-job";
 import { COVERS, COVERS_LABELS } from "@/lib/posting-coverage";
 
-import { acceptArbeitsagenturNote, markAllPostingsSeen, removeJobSearch, retryPortalSearch, runJobSearch, showMorePostings } from "./actions";
+import { acceptArbeitsagenturNote, markAllPostingsSeen, removeJobSearch, rescanDuplicatePostings, retryPortalSearch, runJobSearch, showMorePostings } from "./actions";
 import { PostingResults } from "./posting-results";
 import { countryCoverage, RemoteOnlyField, SearchFields } from "./search-fields";
 
@@ -318,6 +318,7 @@ function LibraryBar({
   const [excludeOpen, setExcludeOpen] = useState(false);
   const [excludeDraft, setExcludeDraft] = useState("");
   const [excludeError, setExcludeError] = useState<string | null>(null);
+  const [rescanning, setRescanning] = useState(false);
   const excludePanelId = useId();
   const go = (change: Partial<LibraryFilters>) => router.push(libraryHref({ ...filters, ...change }), { scroll: false });
   const addExclude = (raw: string) => {
@@ -333,6 +334,13 @@ function LibraryBar({
   const countOf: Record<LibraryShow, number> = { open: counts.open, new: counts.new, saved: counts.saved, applied: counts.applied, dismissed: counts.dismissed };
   const markAll = async () => {
     if (toastResult(await markAllPostingsSeen({ filters })).ok) router.refresh();
+  };
+  const rescan = async () => {
+    if (rescanning) return;
+    setRescanning(true);
+    const result = toastResult(await rescanDuplicatePostings({}));
+    setRescanning(false);
+    if (result.ok && result.data.count > 0) router.refresh();
   };
   const countryName = (code: string) => countries.find((country) => country.code === code)?.name ?? code.toUpperCase();
   const tabs: ListingTab[] = [
@@ -454,8 +462,8 @@ function LibraryBar({
           )}
         </div>
       )}
-      {(filters.tab === "archive" || (counts.new > 0 && filters.show !== "dismissed")) && (
-        <p className="pb-2.5 text-meta text-muted">
+      {(filters.tab === "archive" || (counts.new > 0 && filters.show !== "dismissed") || counts.open > 1) && (
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2.5 text-meta text-muted">
           {filters.tab === "archive" ? (
             <>
               Postings you didn&apos;t save, apply for or dismiss move here {archiveDays} days after a search last found them. Nothing here is removed unless you remove it.{" "}
@@ -464,9 +472,23 @@ function LibraryBar({
               </Link>
             </>
           ) : (
-            <button type="button" onClick={() => void markAll()} className="underline underline-offset-3 hover:text-ink">
-              Mark all as seen
-            </button>
+            <>
+              {counts.new > 0 && filters.show !== "dismissed" && (
+                <button type="button" onClick={() => void markAll()} className="underline underline-offset-3 hover:text-ink">
+                  Mark all as seen
+                </button>
+              )}
+              {counts.open > 1 && (
+                <button
+                  type="button"
+                  aria-disabled={rescanning || undefined}
+                  onClick={() => void rescan()}
+                  className="underline underline-offset-3 hover:text-ink aria-disabled:text-faint"
+                >
+                  {rescanning ? "Rescanning…" : "Rescan duplicates"}
+                </button>
+              )}
+            </>
           )}
         </p>
       )}

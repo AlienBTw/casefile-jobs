@@ -464,7 +464,12 @@ function PostingList({
               meta={[
                 postedAgo(posting.postedAt, now),
                 // Where it was listed: every portal that found it, else the board its portal found it on.
-                posting.state.foundOn.length > 1 ? portalNames(posting.state.foundOn.map((entry) => entry.portal)) : posting.via || portalNames([posting.source]),
+                posting.state.foundOn.length > 1
+                  ? (() => {
+                      const portals = [...new Set(posting.state.foundOn.map((entry) => entry.portal))];
+                      return portals.length > 1 ? portalNames(portals) : `${portalNames(portals)} (${posting.state.foundOn.length} listings)`;
+                    })()
+                  : posting.via || portalNames([posting.source]),
                 posting.salary,
                 foundByAgent(posting.state),
                 fit ? (fit.profileName ? `fits ${fit.profileName} best` : "") : scoring[key] ? "scoring…" : "not scored yet",
@@ -492,7 +497,11 @@ function StateBadges({ state, now }: { state: PostingState; now: Date }) {
     state.applicationId && "Applied",
     state.saved && "Saved",
     state.dismissed && "Dismissed",
-    state.foundOn.length > 1 && `${state.foundOn.length} sites`,
+    state.foundOn.length > 1 &&
+      (() => {
+        const sites = new Set(state.foundOn.map((entry) => entry.portal)).size;
+        return sites > 1 ? `${sites} sites` : `${state.foundOn.length} listings`;
+      })(),
     state.duplicateOf && "Duplicate",
   ].filter(Boolean) as string[];
   if (badges.length === 0) return null;
@@ -566,7 +575,7 @@ function PostingDetail({
   const { state } = posting;
   const ago = postedAgo(posting.postedAt, now);
   const link = bestLink(posting);
-  const portals = portalNames(state.foundOn.length > 0 ? state.foundOn.map((entry) => entry.portal) : [posting.source]);
+  const portals = portalNames([...new Set(state.foundOn.length > 0 ? state.foundOn.map((entry) => entry.portal) : [posting.source])]);
   const when = ago === "Today" || ago === "Yesterday" ? ago.toLowerCase() : ago;
   const kicker = [
     state.archived ? "In the Archive" : state.dismissed ? "Dismissed" : state.applicationId ? "Applied for" : state.saved ? "Saved" : state.new ? "New" : "",
@@ -575,13 +584,14 @@ function PostingDetail({
   ]
     .filter(Boolean)
     .join(" · ");
+  const otherPortals = [...new Set(state.foundOn.map((entry) => entry.portal))].filter((portal) => portal !== posting.source);
   // Only what the portal gave (U2): nothing is read into the posting for these.
   const facts = [
     { label: "Posted", value: ago },
     { label: "Where", value: [posting.place, posting.remote ? "Remote" : posting.remote === false ? "On-site or hybrid" : ""].filter(Boolean).join(" · ") },
     { label: "Salary", value: posting.salary },
     { label: "Via", value: posting.via },
-    { label: "Also on", value: state.foundOn.length > 1 ? portalNames(state.foundOn.slice(1).map((entry) => entry.portal)) : "" },
+    { label: "Also on", value: otherPortals.length > 0 ? portalNames(otherPortals) : "" },
   ].filter((fact) => fact.value);
   const scoreButton = (
     <ScoreMenu profiles={profiles} disabled={Boolean(scoring)} onScore={onScore}>
@@ -667,7 +677,7 @@ function PostingDetail({
         <p className="rounded-card bg-track px-4 py-3 text-meta text-muted">
           Found on{" "}
           {state.foundOn.map((entry, index) => (
-            <span key={entry.portal}>
+            <span key={`${entry.portal}-${entry.url}-${index}`}>
               {index > 0 && (index === state.foundOn.length - 1 ? " and " : ", ")}
               {entry.url ? (
                 <a href={entry.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">
@@ -744,9 +754,11 @@ function PostingDetail({
         )}
       </div>
       {/* As each portal's terms ask (E14-2, E14-3), for each that found it (E22-6). */}
-      {[{ portal: posting.source, url: posting.url }, ...state.foundOn.filter((entry) => entry.portal !== posting.source)].map((entry) => (
-        <SourceAttribution key={entry.portal} source={entry.portal} url={entry.url || posting.url} className="self-start" />
-      ))}
+      {[{ portal: posting.source, url: posting.url }, ...state.foundOn.filter((entry) => entry.portal !== posting.source)]
+        .filter((entry, index, all) => all.findIndex((first) => first.portal === entry.portal) === index)
+        .map((entry) => (
+          <SourceAttribution key={entry.portal} source={entry.portal} url={entry.url || posting.url} className="self-start" />
+        ))}
     </section>
   );
 }
