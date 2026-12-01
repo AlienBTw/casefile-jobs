@@ -199,15 +199,16 @@ async function fillIn(shownId: string, other: FoundPosting, now: Date, db: Db): 
 }
 
 /**
- * Gives postings stored before E22-6 the keys they're compared by, once; at
- * start and after an import.
+ * Gives postings stored before E22-6 (or before companyKey normalization
+ * updates) the keys they're compared by; idempotent at start, after an import,
+ * and on manual rescan.
  */
 export async function fillMatchKeys(db: Db = prisma): Promise<number> {
-  const rows = await db.posting.findMany({ where: { matchCompany: "", company: { not: "" } }, select: { id: true, company: true } });
+  const rows = await db.posting.findMany({ where: { company: { not: "" } }, select: { id: true, company: true, matchCompany: true } });
   let filled = 0;
   for (const row of rows) {
     const matchCompany = companyKey(row.company);
-    if (!matchCompany) continue;
+    if (!matchCompany || row.matchCompany === matchCompany) continue;
     await db.posting.update({ where: { id: row.id }, data: { matchCompany } });
     filled++;
   }

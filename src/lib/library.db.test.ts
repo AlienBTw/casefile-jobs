@@ -389,6 +389,70 @@ describe("the same job on several portals (E22-6)", () => {
     expect(excluded.total).toBe(3);
     expect(ids(excluded.postings)).not.toContain("j2");
   });
+
+  it("groups same-portal reposts with distinct URLs in foundOn and keeps them split after Not the same job", async () => {
+    const first = await search({ keywords: "frontend" });
+    const second = await search({ keywords: "frontend" });
+    await keepFound(
+      first.id,
+      "JSEARCH",
+      [job("JSEARCH", "j1", { title: "Senior Frontend Engineer", url: "https://www.linkedin.com/jobs/view/1" })],
+      { now },
+    );
+    await keepFound(
+      second.id,
+      "JSEARCH",
+      [job("JSEARCH", "j2", { title: "Sr. Frontend Engineer", url: "https://www.linkedin.com/jobs/view/2" })],
+      { now: new Date("2026-11-15T12:00:00Z") },
+    );
+
+    const { postings, total } = await listLibrary(DEFAULT_FILTERS, { now });
+    expect(total).toBe(1);
+    expect(postings[0].state.foundOn).toEqual([
+      { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/1" },
+      { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/2" },
+    ]);
+
+    expect(await splitPosting(postings[0].state.postingId!)).toBe(1);
+    expect(await rescanMerges(prisma())).toBe(0);
+    await keepFound(second.id, "JSEARCH", [job("JSEARCH", "j2", { title: "Sr. Frontend Engineer", url: "https://www.linkedin.com/jobs/view/2" })], { now });
+    const afterSplit = await listLibrary(DEFAULT_FILTERS, { now });
+    expect(afterSplit.total).toBe(2);
+    expect(afterSplit.postings.every((entry) => entry.state.foundOn.length === 1)).toBe(true);
+  });
+
+  it("re-keys stale matchCompany values in fillMatchKeys so startup rescan merges them idempotently", async () => {
+    const p1 = await prisma().posting.create({
+      data: {
+        source: "JSEARCH",
+        externalId: "j1",
+        title: "Product Designer",
+        company: "Acme Germany GmbH",
+        matchCompany: "acme germany",
+        place: "München",
+        url: "https://www.linkedin.com/jobs/view/10",
+      },
+    });
+    const p2 = await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "a1",
+        title: "Product Designer",
+        company: "Acme",
+        matchCompany: "acme",
+        place: "Munich",
+        url: "https://www.adzuna.de/details/20",
+      },
+    });
+
+    expect(await fillMatchKeys(prisma())).toBe(1);
+    expect(await fillMatchKeys(prisma())).toBe(0);
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p1.id } })).toMatchObject({ matchCompany: "acme" });
+
+    expect(await rescanMerges(prisma())).toBe(1);
+    expect(await rescanMerges(prisma())).toBe(0);
+    expect(await prisma().posting.findUniqueOrThrow({ where: { id: p2.id } })).toMatchObject({ mergedIntoId: p1.id });
+  });
 });
 
 function foundPostingFrom(row: {

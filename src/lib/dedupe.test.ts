@@ -95,15 +95,69 @@ describe("the same job (E22-6)", () => {
     expect(sameJob(posting({ url: "", description: a }), posting({ url: "https://adzuna.de/2", title: "Senior Frontend Engineer – React", description: b }))).toBe(5);
   });
 
-  it("never collapses distinct roles, levels, cities, or job-ID URLs at the same company", () => {
+  it("normalizes company suffixes, compound tech terms, levels, and localized cities", () => {
+    expect(companyKey("Acme Germany GmbH")).toBe("acme");
+    expect(companyKey("Acme Technologies")).toBe("acme");
+    expect(companyKey("SAP Deutschland SE & Co. KG")).toBe("sap");
+    expect(companyKey("Deutsche Bank AG")).toBe("deutsche bank");
+    expect(titleKey("Sr. Full-Stack Engineer (m/w/d)")).toBe("senior fullstack engineer");
+    expect(titleKey("Front-End Developer")).toBe("frontend developer");
+    expect(titleKey("Back-End Engineer")).toBe("backend engineer");
+    expect(cityKey("München")).toBe("munich");
+    expect(cityKey("Köln")).toBe("cologne");
+    expect(cityKey("Frankfurt am Main")).toBe("frankfurt");
+    expect(cityKey("Wien")).toBe("vienna");
+    expect(cityKey("Zürich")).toBe("zurich");
+    expect(cityKey("Remote, Berlin")).toBe("berlin");
+    expect(cityKey("Remote")).toBe("");
+  });
+
+  it("groups real-world cross-board and same-board variants", () => {
+    const full = text("our checkout platform");
+    expect(sameJob(posting({ url: "", title: "Sr. Frontend Engineer", description: "Short." }), posting({ url: "", title: "Senior Frontend Engineer", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", title: "Jr. Backend Developer", description: "Short." }), posting({ url: "", title: "Junior Backend Developer", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", title: "Praktikum Software", description: "Short." }), posting({ url: "", title: "Internship Software", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", title: "Working Student Frontend", description: "Short." }), posting({ url: "", title: "Werkstudentin Frontend", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", title: "Full-Stack Engineer", description: "Short." }), posting({ url: "", title: "Fullstack Engineer", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", company: "Acme Germany GmbH", description: "Short." }), posting({ url: "", company: "Acme", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", place: "München", description: "Short." }), posting({ url: "", place: "Munich", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", place: "Köln", description: "Short." }), posting({ url: "", place: "Cologne", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", place: "Frankfurt am Main", description: "Short." }), posting({ url: "", place: "Frankfurt", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", place: "Wien", description: "Short." }), posting({ url: "", place: "Vienna", description: "Other." }))).toBe(3);
+    expect(sameJob(posting({ url: "", place: "Remote, Berlin", remote: true, description: "Short." }), posting({ url: "", place: "Berlin (Remote)", remote: null, description: "Other." }))).toBe(3);
+    // Title variant + high description overlap.
+    expect(
+      sameJob(
+        posting({ url: "", title: "Senior Frontend Engineer (React)", description: full }),
+        posting({ url: "https://adzuna.de/1", title: "Senior Frontend Engineer - Web Platform", description: full }),
+      ),
+    ).toBe(4);
+    // Missing-place repost with >= 0.75 description overlap.
+    expect(sameJob(posting({ url: "", description: full }), posting({ url: "", place: "", remote: null, description: full }))).toBe(4);
+  });
+
+  it("never merges distinct roles, levels, cities, companies, or board links", () => {
     const boilerplate = text("our platform");
     expect(sameJob(posting({ url: "", description: boilerplate }), posting({ url: "", title: "Senior Backend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", title: "Frontend Engineer", description: boilerplate }), posting({ url: "", title: "Backend Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Senior Fullstack Frontend Engineer", description: boilerplate }), posting({ url: "", title: "Senior Fullstack Backend Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "iOS Engineer", description: boilerplate }), posting({ url: "", title: "Android Engineer", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Product Manager", description: boilerplate }), posting({ url: "", title: "Project Manager", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ company: "Contoso GmbH", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", company: "Deutsche Bank AG", description: boilerplate }), posting({ url: "", company: "Deutsche Post AG", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ place: "Hamburg", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", place: "München", description: boilerplate }), posting({ url: "", place: "Berlin", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ url: "", place: "Berlin", remote: false }), posting({ url: "", place: "Remote", remote: true }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ title: "Junior Frontend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
     expect(sameJob(posting({ description: boilerplate }), posting({ title: "Frontend Engineer (m/w/d)", description: boilerplate }))).toBeNull();
+    expect(sameJob(posting({ url: "", title: "Intern Frontend", description: boilerplate }), posting({ url: "", title: "Working Student Frontend", description: boilerplate }))).toBeNull();
+    // Board links never match via Layer 2 alone when description/location don't match.
+    expect(
+      sameJob(
+        posting({ url: "https://www.linkedin.com/jobs/search", title: "Senior Frontend Engineer", description: "Short." }),
+        posting({ url: "https://www.linkedin.com/jobs/search", title: "Senior Frontend Engineer (React)", description: "Other." }),
+      ),
+    ).toBeNull();
     // Different job-ID params on the same host must NOT collide via Layer 2 when descriptions or cities/titles differ.
     expect(
       sameJob(
@@ -123,12 +177,10 @@ describe("the same job (E22-6)", () => {
         posting({ url: "https://careers.northwind.example/apply?jobId=b", title: "Senior Backend Engineer" }),
       ),
     ).toBeNull();
-    // A different spelling of the city is a different city: better shown twice than hidden.
-    expect(sameJob(posting({ place: "München" }), posting({ place: "Munich", url: "" }))).toBeNull();
   });
 
-  it("needs a city for the same title, unless both are remote", () => {
-    expect(sameJob(posting({ url: "" }), posting({ url: "", place: "" }))).toBeNull();
+  it("needs a city for the same title when description is short, unless both are remote", () => {
+    expect(sameJob(posting({ url: "", description: "Short." }), posting({ url: "", place: "", description: "Short." }))).toBeNull();
     expect(sameJob(posting({ url: "", place: "", remote: true }), posting({ url: "", place: "", remote: false }))).toBeNull();
   });
 });
