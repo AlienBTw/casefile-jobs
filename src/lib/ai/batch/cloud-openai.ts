@@ -10,12 +10,14 @@ import { timedFetch } from "@/lib/ai/providers/timed-fetch";
 import { parseJsonl, withJsonSchemaText } from "./schema-text";
 import type { BatchItemResult, BatchPromptRequest, CloudBatchPollState } from "./types";
 
+const THINKING_TOKENS = 12_000;
+
 export type OpenAiClientLike = {
   files: Pick<OpenAI["files"], "create" | "content" | "delete">;
   batches: Pick<OpenAI["batches"], "create" | "retrieve" | "cancel">;
 };
 
-export function createOpenAiBatchClient(config: Pick<AiConfig, "baseUrl" | "apiKey" | "timeoutMs">): OpenAiClientLike {
+function createOpenAiBatchClient(config: Pick<AiConfig, "baseUrl" | "apiKey" | "timeoutMs">): OpenAiClientLike {
   if (!config.apiKey) throw AiError.config("Add your OpenAI API key in Settings → AI provider first.");
   return new OpenAI({
     baseURL: apiAddress(config.baseUrl),
@@ -70,7 +72,7 @@ export async function submitOpenAiBatch(
         body: {
           model,
           messages: [{ role: "system", content: systemContent }, ...req.messages],
-          max_completion_tokens: req.maxTokens,
+          max_completion_tokens: req.maxTokens + THINKING_TOKENS,
           ...(req.jsonSchema ? { response_format: { type: "json_object" } } : {}),
         },
       };
@@ -80,15 +82,20 @@ export async function submitOpenAiBatch(
 
   const file = await toFile(Buffer.from(jsonl, "utf8"), "batch-input.jsonl", { type: "application/jsonl" });
   const uploaded = await client.files.create({ file, purpose: "batch" }, { signal });
-  const batch = await client.batches.create(
-    {
-      input_file_id: uploaded.id,
-      endpoint: "/v1/chat/completions",
-      completion_window: "24h",
-    },
-    { signal },
-  );
-  return { externalBatchId: batch.id, inputFileId: uploaded.id };
+  try {
+    const batch = await client.batches.create(
+      {
+        input_file_id: uploaded.id,
+        endpoint: "/v1/chat/completions",
+        completion_window: "24h",
+      },
+      { signal },
+    );
+    return { externalBatchId: batch.id, inputFileId: uploaded.id };
+  } catch (error) {
+    await cleanupOpenAiBatchFiles(config, [uploaded.id], client);
+    throw error;
+  }
 }
 
 export async function pollOpenAiBatch(

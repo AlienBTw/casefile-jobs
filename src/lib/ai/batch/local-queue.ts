@@ -7,6 +7,8 @@ export type QueueTask<T> = {
 
 export type QueueOptions<T, R> = {
   concurrency: number;
+  /** Optional shared pool key (e.g. "local") to enforce the concurrency cap across overlapping runs. */
+  poolKey?: string;
   maxAttempts?: number;
   baseDelayMs?: number;
   signal?: AbortSignal;
@@ -23,6 +25,56 @@ export type QueueSummary = {
   failed: number;
   cancelled: number;
 };
+
+type PoolState = { active: number; waiters: Array<() => void> };
+const globalForPools = globalThis as unknown as { aiBatchQueuePools?: Map<string, PoolState> };
+
+function getPool(poolKey: string): PoolState {
+  const pools = (globalForPools.aiBatchQueuePools ??= new Map());
+  let pool = pools.get(poolKey);
+  if (!pool) {
+    pool = { active: 0, waiters: [] };
+    pools.set(poolKey, pool);
+  }
+  return pool;
+}
+
+async function withConcurrencyGate<T>(
+  poolKey: string | undefined,
+  limit: number,
+  signal: AbortSignal,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!poolKey) return fn();
+  const pool = getPool(poolKey);
+  if (pool.active >= limit) {
+    await new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const wake = () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const idx = pool.waiters.indexOf(wake);
+        if (idx >= 0) pool.waiters.splice(idx, 1);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      pool.waiters.push(wake);
+    });
+  }
+  pool.active++;
+  try {
+    return await fn();
+  } finally {
+    pool.active--;
+    const next = pool.waiters.shift();
+    if (next) next();
+  }
+}
 
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve();
@@ -88,7 +140,9 @@ export async function runConcurrentQueue<T, R>(items: readonly QueueTask<T>[], o
         options.signal?.addEventListener("abort", onParentAbort, { once: true });
         try {
           await options.onItemStart?.(task.itemKey, attempt);
-          const result = await options.runItem(task.data, itemController.signal, attempt);
+          const result = await withConcurrencyGate(options.poolKey, concurrency, itemController.signal, () =>
+            options.runItem(task.data, itemController.signal, attempt),
+          );
           succeeded++;
           await options.onItemSuccess?.(task.itemKey, result, attempt);
           finished = true;

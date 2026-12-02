@@ -5,8 +5,8 @@ import { toJSONSchema, z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { loadAiConfig } from "@/lib/ai/config";
 import { validateJson } from "@/lib/ai/provider";
-import { executeCloudPromptBatch, executeQueueBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
-import type { BatchPromptRequest } from "@/lib/ai/batch/types";
+import { executeCloudPromptBatch, executeQueueBatch, failActiveBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
+import { supportsCloudBatchApi, type BatchPromptRequest } from "@/lib/ai/batch/types";
 import { buildScorePostingPrompt, factorsFrom, SCORE_POSTING_VERSION, scoreAnswerSchema } from "@/lib/ai/tasks/score-posting";
 import { fitFromAnswers } from "@/lib/fit";
 import { fullText } from "@/lib/job-search/find";
@@ -24,8 +24,6 @@ const batchScoreItemInputSchema = z.object({
   profileId: z.string().min(1),
 });
 
-export type BatchScoreItemInput = z.infer<typeof batchScoreItemInputSchema>;
-
 export const batchScoreJob = defineJob({
   type: "batch-score",
   input: z.object({
@@ -38,13 +36,12 @@ export const batchScoreJob = defineJob({
     failed: z.number().int(),
     total: z.number().int(),
   }),
-  // Manages its own internal concurrency / cloud polling; don't block single-item jobs or vice versa.
-  beside: true,
   async run({ batchId }, { step, signal }) {
     const controller = new AbortController();
     const unregister = registerBatchController(batchId, controller);
     const onAbort = () => controller.abort();
     signal.addEventListener("abort", onAbort, { once: true });
+    let activeConfig: Awaited<ReturnType<typeof loadAiConfig>> | undefined;
 
     try {
       const batch = await prisma.aiBatch.findUniqueOrThrow({
@@ -66,6 +63,14 @@ export const batchScoreJob = defineJob({
 
       if (batch.mode === "cloud_batch") {
         const config = await loadAiConfig();
+        activeConfig = config;
+        if (config.provider !== batch.provider || !supportsCloudBatchApi(config)) {
+          throw new Error(
+            config.provider !== batch.provider
+              ? `AI provider changed from ${batch.provider} to ${config.provider}. Switch back to ${batch.provider} in Settings to retry, or cancel this batch.`
+              : `Provider ${config.provider} does not support Cloud Batch API.`,
+          );
+        }
         const schemaJson = toJSONSchema(scoreAnswerSchema) as Record<string, unknown>;
         const prepared = new Map<string, { posting: FoundPosting; profileId: string; lines: string[] }>();
         const requests: BatchPromptRequest[] = [];
@@ -76,9 +81,19 @@ export const batchScoreJob = defineJob({
           for (const item of items) {
             if (controller.signal.aborted) break;
             const posting = await canonicalFoundPosting(item.data.posting);
-            const description = !posting.complete ? ((await fullText(posting)) ?? posting.description) : posting.description;
-            const fullPosting = { ...posting, description };
-            const lines = postingLines(description);
+            let fullPosting = posting;
+            if (!posting.complete) {
+              const fetched = await fullText(posting);
+              if (fetched) {
+                fullPosting = { ...posting, description: fetched, complete: true };
+                // Persist resolved description so restart resume uses the exact text submitted.
+                await prisma.aiBatchItem.update({
+                  where: { id: item.id },
+                  data: { input: { posting: fullPosting, profileId: item.data.profileId } as Prisma.InputJsonValue },
+                });
+              }
+            }
+            const lines = postingLines(fullPosting.description);
             let profile = profileCache.get(item.data.profileId);
             if (!profile) {
               profile = await loadScoringProfile(item.data.profileId);
@@ -102,9 +117,7 @@ export const batchScoreJob = defineJob({
           // Resumed cloud batch after restart: reconstruct lines & canonical postings without re-submitting.
           for (const item of items) {
             const posting = await canonicalFoundPosting(item.data.posting);
-            const description = !posting.complete ? ((await fullText(posting)) ?? posting.description) : posting.description;
-            const fullPosting = { ...posting, description };
-            prepared.set(item.itemKey, { posting: fullPosting, profileId: item.data.profileId, lines: postingLines(description) });
+            prepared.set(item.itemKey, { posting, profileId: item.data.profileId, lines: postingLines(posting.description) });
             requests.push({
               customId: item.customId,
               itemKey: item.itemKey,
@@ -137,10 +150,12 @@ export const batchScoreJob = defineJob({
       } else {
         const score = await loadPostingScorer();
         const profileCache = new Map<string, Awaited<ReturnType<typeof loadScoringProfile>>>();
+        const poolKey = batch.provider === "LOCAL" || batch.provider === "LMSTUDIO" ? "local" : "hosted";
         await step(`Scoring ${items.length} items (concurrency ${batch.concurrency})`);
         await executeQueueBatch({
           batchId,
           concurrency: batch.concurrency,
+          poolKey,
           signal: controller.signal,
           step,
           items,
@@ -160,11 +175,19 @@ export const batchScoreJob = defineJob({
       }
 
       if (controller.signal.aborted) {
-        await markBatchCancelled(batchId);
+        await markBatchCancelled(batchId, activeConfig);
       }
 
       const final = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
       return { batchId, status: final.status, succeeded: final.succeeded, failed: final.failed, total: final.total };
+    } catch (error) {
+      if (controller.signal.aborted) {
+        await markBatchCancelled(batchId, activeConfig);
+        const final = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
+        return { batchId, status: final.status, succeeded: final.succeeded, failed: final.failed, total: final.total };
+      }
+      await failActiveBatch(batchId, error, activeConfig?.model ?? "");
+      throw error;
     } finally {
       signal.removeEventListener("abort", onAbort);
       unregister();
