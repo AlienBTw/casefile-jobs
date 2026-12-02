@@ -100,6 +100,21 @@ export const DEFAULT_TIMEOUT_SECONDS = {
 /** The timeout Settings → AI provider takes (public issue 118): from 5 seconds to an hour. */
 export const AI_TIMEOUT_LIMITS = { min: 5, max: 3_600 } as const;
 
+/** How AI batches run (JH-5 F5): auto (cloud batch API for >=5 items on supported providers, else queue), always cloud_batch, or always queue. */
+export const AI_BATCH_MODES = ["auto", "cloud_batch", "queue"] as const;
+export type AiBatchMode = (typeof AI_BATCH_MODES)[number];
+
+/** Safe server-enforced concurrency bounds for queue mode. */
+export const AI_BATCH_CONCURRENCY_LIMITS = {
+  local: { min: 1, max: 4, default: 1 },
+  hosted: { min: 1, max: 5, default: 3 },
+} as const;
+
+/** Maximum items allowed in one user-triggered batch. */
+export const AI_BATCH_MAX_ITEMS = 100;
+/** Minimum items before `auto` mode chooses an async cloud batch API over the immediate queue. */
+export const AI_BATCH_CLOUD_MIN_ITEMS = 5;
+
 /** The provider's own timeout, in seconds. */
 export const defaultTimeoutSeconds = (provider: AiProvider): number =>
   providerOption(provider).local ? DEFAULT_TIMEOUT_SECONDS.local : DEFAULT_TIMEOUT_SECONDS.hosted;
@@ -124,4 +139,8 @@ export type AiSettingsView = {
   timeoutSeconds: number | null;
   /** DOSSIER_AI_TIMEOUT_SECONDS, if it's set. */
   envTimeoutSeconds: number | null;
+  /** Batch processing mode and concurrency limits (JH-5 F5). */
+  batchMode: AiBatchMode;
+  batchLocalConcurrency: number;
+  batchHostedConcurrency: number;
 };

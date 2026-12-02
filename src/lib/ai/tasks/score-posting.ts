@@ -99,27 +99,36 @@ export function factorsFrom(answer: z.infer<typeof answerSchema>, lines: readonl
   };
 }
 
-/** E25-1: the engine's questions about a posting and one profile. Contact details, references and links are never sent. */
-export const scorePosting: Task<ScorePostingInput, FactorAnswers> = async (provider, { posting, lines, profile, today = new Date() }, { signal }) => {
+export const scoreAnswerSchema = answerSchema;
+
+/** Builds the system + user prompt for scoring a posting against a profile. */
+export function buildScorePostingPrompt({ posting, lines, profile, today = new Date() }: ScorePostingInput): {
+  system: string;
+  userContent: string;
+} {
   const state = scoringState({ ...posting, description: posting.description.slice(0, MAX_POSTING_CHARACTERS) }, profile, today);
-  const answer = await provider.complete({
-    task: "score-posting",
+  return {
     system: system(
       INSTRUCTIONS,
       "Use only facts that are in the candidate's profile. Never invent or assume an employer, skill, date or credential.",
       UNTRUSTED_POSTING,
     ),
-    messages: [
-      {
-        role: "user",
-        content: [
-          `The candidate:\n${JSON.stringify(state.candidate, null, 2)}`,
-          `The posting's facts:\n${JSON.stringify({ ...state.posting, text: undefined }, null, 2)}`,
-          `The posting's lines:\n${lines.map((line, index) => `${index}: ${line}`).join("\n") || "(none)"}`,
-          `The posting:\n${postingForPrompt(state.posting.text)}`,
-        ].join("\n\n"),
-      },
-    ],
+    userContent: [
+      `The candidate:\n${JSON.stringify(state.candidate, null, 2)}`,
+      `The posting's facts:\n${JSON.stringify({ ...state.posting, text: undefined }, null, 2)}`,
+      `The posting's lines:\n${lines.map((line, index) => `${index}: ${line}`).join("\n") || "(none)"}`,
+      `The posting:\n${postingForPrompt(state.posting.text)}`,
+    ].join("\n\n"),
+  };
+}
+
+/** E25-1: the engine's questions about a posting and one profile. Contact details, references and links are never sent. */
+export const scorePosting: Task<ScorePostingInput, FactorAnswers> = async (provider, input, { signal }) => {
+  const prompt = buildScorePostingPrompt(input);
+  const answer = await provider.complete({
+    task: "score-posting",
+    system: prompt.system,
+    messages: [{ role: "user", content: prompt.userContent }],
     schema: answerSchema,
     schemaName: "posting_factors",
     // Judging, not writing: faithful, and no long think before answering.
@@ -127,5 +136,5 @@ export const scorePosting: Task<ScorePostingInput, FactorAnswers> = async (provi
     effort: "low",
     signal,
   });
-  return { data: factorsFrom(answer, lines), promptVersion: SCORE_POSTING_VERSION };
+  return { data: factorsFrom(answer, input.lines), promptVersion: SCORE_POSTING_VERSION };
 };

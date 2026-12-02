@@ -13,8 +13,23 @@ export async function register() {
     await liftBlockOnEveryone(prisma).catch((error: unknown) => logServerError("startup", error));
 
     // AI jobs left running by the previous process can't finish (E6-7).
-    const { recoverInterruptedJobs } = await import("@/lib/jobs/runner");
+    const { recoverInterruptedJobs, startJob } = await import("@/lib/jobs/runner");
     await recoverInterruptedJobs().catch((error: unknown) => logServerError("startup", error));
+
+    // Recover interrupted local batches and resume in-flight cloud batches (JH-5 F5).
+    try {
+      const { recoverInterruptedBatches } = await import("@/lib/ai/batch/runner");
+      const { batchScoreJob } = await import("@/lib/jobs/batch-score");
+      const { batchTailorJob } = await import("@/lib/jobs/batch-tailor");
+      const inflight = await recoverInterruptedBatches();
+      for (const batch of inflight) {
+        const def = batch.kind === "score" ? batchScoreJob : batchTailorJob;
+        const jobId = await startJob(def, { batchId: batch.id }, { key: `ai-batch:${batch.id}` });
+        await prisma.aiBatch.updateMany({ where: { id: batch.id }, data: { jobId } });
+      }
+    } catch (error) {
+      logServerError("startup ai-batch", error);
+    }
 
     // Applications sent before 1.12 keep what they show now (#299).
     const { freezeSentApplications } = await import("@/lib/frozen-copy");
