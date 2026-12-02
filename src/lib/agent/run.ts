@@ -37,6 +37,7 @@ import { scheduledRunDue } from "./schedule-calc";
 import { listAgentSearches } from "./searches";
 import { withAgentScanLock } from "./scan-lock";
 import { agentSearchSetupProblem, type SavedAgentSearch } from "./search";
+import { advanceWatermark, isOlderThanWatermark, loadWatermarks, narrowPostedWithin, watermarkKey } from "./watermarks";
 
 // One run: collect every enabled recurring search, then fairly evaluate
 // new postings under shared score/draft limits. It never sends anything.
@@ -54,12 +55,16 @@ export const agentScanResultSchema = z.object({
   drafted: z.number().int().min(0),
   /** Found but seen before: saved, dismissed or applied for in Find jobs, or a candidate already. */
   skipped: z.number().int().min(0),
+  /** Skipped because already seen in the library or as a candidate. */
+  skippedSeen: z.number().int().min(0).optional(),
+  /** Skipped because posted at or before the previous successful search watermark. */
+  skippedOld: z.number().int().min(0).optional(),
   /** What to tell the user. */
   message: z.string(),
 });
 export type AgentScanResult = z.infer<typeof agentScanResultSchema>;
 
-const stopped = (message: string): AgentScanResult => ({ found: 0, fresh: 0, scored: 0, drafted: 0, skipped: 0, message });
+const stopped = (message: string): AgentScanResult => ({ found: 0, fresh: 0, scored: 0, drafted: 0, skipped: 0, skippedSeen: 0, skippedOld: 0, message });
 
 /** Why the agent can't run at all, in words, or null when it's set up. */
 export async function agentSetupProblem(): Promise<string | null> {
@@ -125,25 +130,73 @@ async function setupProblemFor(searches: readonly SavedAgentSearch[], config: Jo
   return null;
 }
 
-/** The postings from a page that are new to the agent: not saved, dismissed, applied for or in the Archive, and not a candidate already. */
-async function newPostings(postings: readonly FoundPosting[]): Promise<FoundPosting[]> {
+/**
+ * The postings from a page that are new to the agent: not saved, dismissed,
+ * applied for, archived, already in the library before this scan (including
+ * cross-board duplicates via `sameJob`), and not a non-budget candidate already.
+ */
+async function newPostings(
+  postings: readonly FoundPosting[],
+  preExistingPostingIds: ReadonlySet<string> = new Set(),
+  budgetSkippedKeys: ReadonlySet<string> = new Set(),
+): Promise<FoundPosting[]> {
+  if (postings.length === 0) return [];
   const states = await postingStates(postings);
   const unseen = postings.filter((posting) => {
-    const state = states.get(postingKey(posting));
-    return !state?.saved && !state?.dismissed && !state?.applicationId && !state?.archived;
+    const key = postingKey(posting);
+    const state = states.get(key);
+    if (state?.saved || state?.dismissed || state?.applicationId || state?.archived) return false;
+    if (!budgetSkippedKeys.has(key)) {
+      if (state?.postingId && preExistingPostingIds.has(state.postingId)) return false;
+      if (state?.duplicateOf && preExistingPostingIds.has(state.duplicateOf.postingId)) return false;
+    }
+    return true;
   });
+  if (unseen.length === 0) return [];
   const keys = unseen.map(agentDedupeKey);
-  // A posting a run skipped (E32-5) isn't seen yet: a later run can still score it.
-  const known = await prisma.agentCandidate.findMany({
-    where: { skipReason: null, OR: [...unseen.map(({ source, externalId }) => ({ source, externalId })), { dedupeKey: { in: keys } }] },
-    select: { source: true, externalId: true, dedupeKey: true },
-  });
+  const companies = [...new Set(unseen.map((posting) => companyKey(posting.company)).filter(Boolean))];
+  // A posting a run skipped for budget (E32-5) isn't seen yet: a later run can still score it.
+  const [known, existingByCompany, candidatePeers] = await Promise.all([
+    prisma.agentCandidate.findMany({
+      where: { skipReason: null, OR: [...unseen.map(({ source, externalId }) => ({ source, externalId })), { dedupeKey: { in: keys } }] },
+      select: { source: true, externalId: true, dedupeKey: true },
+    }),
+    preExistingPostingIds.size > 0 && companies.length > 0
+      ? prisma.posting.findMany({
+          where: { id: { in: [...preExistingPostingIds] }, matchCompany: { in: companies }, mergedIntoId: null },
+          select: { source: true, externalId: true, url: true, company: true, title: true, place: true, remote: true, description: true },
+          take: 500,
+        })
+      : Promise.resolve([]),
+    companies.length > 0
+      ? prisma.agentCandidate.findMany({
+          where: { skipReason: null, company: { not: "" } },
+          select: { source: true, externalId: true, url: true, company: true, title: true, place: true, remote: true, description: true },
+          orderBy: { createdAt: "desc" },
+          take: 500,
+        })
+      : Promise.resolve([]),
+  ]);
   const seen = new Set(known.flatMap((candidate) => [postingKey(candidate), candidate.dedupeKey]));
+  const peersByCompany = new Map<string, typeof existingByCompany>();
+  for (const peer of [...existingByCompany, ...candidatePeers]) {
+    const company = companyKey(peer.company);
+    if (!company) continue;
+    const list = peersByCompany.get(company) ?? [];
+    list.push(peer);
+    peersByCompany.set(company, list);
+  }
   // The same job twice in one page counts once too.
   return unseen.filter((posting, index) => {
-    const fresh = !seen.has(postingKey(posting)) && !seen.has(keys[index]);
+    const key = postingKey(posting);
+    if (seen.has(key) || seen.has(keys[index])) return false;
+    if (!budgetSkippedKeys.has(key)) {
+      const company = companyKey(posting.company);
+      const peers = company ? peersByCompany.get(company) ?? [] : [];
+      if (peers.some((peer) => sameJob(posting, peer) !== null)) return false;
+    }
     seen.add(keys[index]);
-    return fresh;
+    return true;
   });
 }
 
@@ -189,8 +242,17 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
   const allowed = enabledPortals(config).filter((id) => id !== "ARBEITSAGENTUR");
   const run = await reserveRun(now, manual, planSlots(plan), await lastKnownTimeZone(), settings.agentMaxRequestsPerPortalPerDay);
   if (typeof run === "string") return stopped(run);
+  const watermarks = await loadWatermarks(searches.map((search) => search.id));
+  const [preExistingRows, budgetRows] = await Promise.all([
+    prisma.posting.findMany({ select: { id: true } }),
+    prisma.agentCandidate.findMany({ where: { skipReason: "budget" }, select: { source: true, externalId: true } }),
+  ]);
+  const preExistingPostingIds = new Set(preExistingRows.map((row) => row.id));
+  const budgetSkippedKeys = new Set(budgetRows.map(postingKey));
   const results: AgentSearchRun[] = [];
   const pages: FoundPosting[][] = [];
+  const recentPages: FoundPosting[][] = [];
+  const skippedOldCounts: number[] = [];
   let slot = 0;
   try {
     for (const { search, portals } of plan) {
@@ -207,16 +269,45 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
       const kept = await prisma.postingSearch.create({ data: { query: search.query, portals: asked, found: 0, agentSearchId: search.id, agentSearchName: search.name }, select: { id: true } });
       // Each request counts before it's sent, failed ones too; first page only, the portals four at a time.
       for (let index = 0; index < portals.length; index++) await recordSourceRequest(run, slot++, requestNow());
-      if (portals.length > 0) await runPortals(kept.id, portals, { signal: context.signal });
+      if (portals.length > 0) {
+        await runPortals(kept.id, portals, {
+          signal: context.signal,
+          queryForPortal: (portalId, baseQuery) => ({
+            ...baseQuery,
+            postedWithin: narrowPostedWithin(baseQuery.postedWithin, watermarks.get(watermarkKey(search.id, portalId)) ?? null, now),
+          }),
+        });
+      }
       const answered = portalsOf((await prisma.postingSearch.findUniqueOrThrow({ where: { id: kept.id }, select: { portals: true } })).portals);
+      if (!context.signal.aborted) {
+        for (const portal of answered) {
+          if (portals.includes(portal.id as JobSource) && portal.status === "done") {
+            await advanceWatermark(search.id, portal.id, requestNow());
+          }
+        }
+      }
       const postings = await postingsOfSearch(kept.id);
       pages.push(postings);
+      const recentPostings: FoundPosting[] = [];
+      let skippedOld = 0;
+      for (const item of postings) {
+        const wm = watermarks.get(watermarkKey(search.id, item.source)) ?? null;
+        if (!budgetSkippedKeys.has(postingKey(item)) && isOlderThanWatermark(item.postedAt, wm)) {
+          skippedOld += 1;
+        } else {
+          recentPostings.push(item);
+        }
+      }
+      recentPages.push(recentPostings);
+      skippedOldCounts.push(skippedOld);
       const failed = answered.filter((portal) => portals.includes(portal.id as JobSource) && (portal.status === "failed" || portal.status === "skipped"));
       results.push({
         searchId: search.id,
         searchName: search.name,
         found: postings.length,
         fresh: 0,
+        skippedSeen: 0,
+        skippedOld,
         error:
           portals.length === 0
             ? `None of the portals the agent uses lists jobs in ${country}.`
@@ -232,10 +323,11 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
       await recordRunEnd(run, null, results);
     }
     const freshPages: FoundPosting[][] = [];
-    for (let i = 0; i < pages.length; i++) {
-      const fresh = await newPostings(pages[i]);
+    for (let i = 0; i < recentPages.length; i++) {
+      const fresh = await newPostings(recentPages[i], preExistingPostingIds, budgetSkippedKeys);
       freshPages.push(fresh);
       results[i].fresh = fresh.length;
+      results[i].skippedSeen = Math.max(0, recentPages[i].length - fresh.length);
     }
     // What the user already had in Positions waits under Skipped (E32-5), saying why.
     await skipKnown(pages.flat());
@@ -245,9 +337,11 @@ async function scan(manual: boolean, context: JobContext, now: Date, requestNow:
     freshPages.forEach((page, index) => {
       for (const posting of page) if (!profiles.has(postingKey(posting))) profiles.set(postingKey(posting), searches[index].allProfiles ? "all" : searches[index].profileId);
     });
-    const result = await evaluateAgentPostings(ordered, context, settings, (posting) => profiles.get(postingKey(posting)) ?? null);
+    const result = await evaluateAgentPostings(ordered, context, settings, (posting) => profiles.get(postingKey(posting)) ?? null, { preExistingPostingIds, budgetSkippedKeys });
     result.found = pages.reduce((sum, page) => sum + page.length, 0);
     result.skipped = result.found - result.fresh;
+    result.skippedOld = skippedOldCounts.reduce((sum, count) => sum + count, 0);
+    result.skippedSeen = Math.max(0, result.skipped - result.skippedOld);
     if (!result.fresh && result.found) result.message = "No new postings this time.";
     // Pass two links newly created candidates to EVERY matching search,
     // including overlaps whose duplicate posting was never scored separately.
@@ -351,8 +445,9 @@ async function evaluateAgentPostings(
   settings: SettingsData,
   /** The profile a posting is scored with (E24-6): its search's, "all" for every profile (E25-5); the first when none is given. */
   profileOf: (posting: FoundPosting) => string | null | "all" = () => null,
+  { preExistingPostingIds = new Set<string>(), budgetSkippedKeys = new Set<string>() } = {},
 ): Promise<AgentScanResult> {
-  const rawFresh = await newPostings(postings);
+  const rawFresh = await newPostings(postings, preExistingPostingIds, budgetSkippedKeys);
   const wantedByKey = new Map<string, string | null | "all">();
   const fresh: FoundPosting[] = [];
   const seenCanonical = new Set<string>();
