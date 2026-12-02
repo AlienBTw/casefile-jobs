@@ -1,18 +1,15 @@
 import "server-only";
 
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { ActionError } from "@/lib/action";
 import { searchQuerySchema } from "@/lib/job-search/search";
-import { lockForTransaction } from "@/lib/db-lock";
 import { prisma } from "@/lib/prisma";
 
+import { lockAgentSearches } from "./search-lock";
 import { agentSearchInputSchema, MAX_AGENT_SEARCHES, type AgentSearchInput, type SavedAgentSearch } from "./search";
 import { resetSearchWatermarks } from "./watermarks";
 
-/** Serialize all search writes, including imports, without introducing a lock table. */
-export async function lockAgentSearches(tx: Prisma.TransactionClient): Promise<void> {
-  await lockForTransaction(tx, 621746001);
-}
+export { lockAgentSearches };
 
 export async function listAgentSearches(db: PrismaClient = prisma): Promise<SavedAgentSearch[]> {
   const rows = await db.agentSearch.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }, { id: "asc" }] });

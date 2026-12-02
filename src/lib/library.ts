@@ -128,7 +128,9 @@ function parseSplitPairs(raw: string | null | undefined): [string, string][] {
   }
 }
 
-async function loadSplitPairs(db: Db): Promise<Set<string>> {
+export const isSplitPair = (splitPairs: ReadonlySet<string>, a: string, b: string): boolean => splitPairs.has(pairId(a, b));
+
+export async function loadSplitPairs(db: Db = prisma): Promise<Set<string>> {
   const row = await db.setting.findUnique({ where: { key: SPLIT_PAIRS_SETTING }, select: { value: true } });
   return new Set(parseSplitPairs(row?.value).map(([a, b]) => pairId(a, b)));
 }
