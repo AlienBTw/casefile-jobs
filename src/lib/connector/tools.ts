@@ -34,7 +34,7 @@ import { FETCH_MESSAGES, fetchPosting } from "@/lib/posting-fetch";
 import { saveScore } from "@/lib/posting-scores";
 import { listLibrary, postingsOfSearch } from "@/lib/library";
 import { loadSearch, runSearch, showMoreFor } from "@/lib/posting-searches";
-import { canonicalFoundPosting, foundFromPosting, storePosting } from "@/lib/postings";
+import { canonicalFoundPosting, foundFromPosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
 import { withoutSectionsOff } from "@/lib/resume-sections";
@@ -45,6 +45,7 @@ import { appVersion } from "@/lib/version";
 
 import { connectorDraftJob } from "./draft";
 import { readPastedPosting } from "./handoff";
+import { scopeAllows } from "./oauth";
 import {
   reviseWrittenApplication,
   saveWrittenApplication,
@@ -143,10 +144,15 @@ async function resolvePosting(source: PostingSource): Promise<ResolvedPosting | 
     if (!found) return { error: "There's no such posting in that search. Use a number from search_jobs." };
     const description = (await fullText(found)) ?? found.description;
     if (!description.trim()) return { error: "That posting has no text to write from. Give its link as posting_url instead." };
+    // The search already stored the posting. Reading it must not write again; a later save looks the row up.
+    const existing = await prisma.posting.findUnique({
+      where: { source_externalId: { source: found.source, externalId: found.externalId } },
+      select: { id: true },
+    });
     return {
       text: postingText({ ...found, description }),
       url: found.url,
-      postingId: (await storePosting(found)).id,
+      postingId: existing?.id ?? null,
       title: found.title,
       company: found.company,
       place: found.place,
@@ -168,8 +174,11 @@ async function resolvePosting(source: PostingSource): Promise<ResolvedPosting | 
 const profileInput = z.string().max(200).optional().describe("The profile's name, as get_profile lists them; the first profile when left out");
 
 /** Casefile Jobs as an MCP server, for one request; `origin` is the address links in answers point to. */
-export function createDossierServer(origin: string): McpServer {
+export function createDossierServer(origin: string, scope: string): McpServer {
   const linkTo = (path: string) => `${origin}${path}`;
+  const writeDenied = (): CallToolResult =>
+    failure("This connection can only read Casefile Jobs. It can't search, save, or change anything. Connect again and allow changes to use this.");
+  const readDenied = (): CallToolResult => failure("This connection isn't allowed to read Casefile Jobs.");
   const server = new McpServer(
     { name: "dossier", title: "Casefile Jobs", version: appVersion },
     {
@@ -180,7 +189,8 @@ export function createDossierServer(origin: string): McpServer {
         "To draft an application, you write it yourself: call get_profile and get_posting, write a tailored resume and cover letter " +
         "from facts in the profile only (never invent experience, employers, numbers or degrees; say what's missing instead), " +
         "show the user a short summary, then save it with save_application. Read or update applications with the other tools. " +
-        "Nothing is ever sent for the user: drafts wait in Casefile Jobs for them to review and download as PDFs.",
+        "Nothing is ever sent for the user: drafts wait in Casefile Jobs for them to review and download as PDFs. " +
+        "If a tool says this connection can only read, stop: the user has to connect again and allow changes.",
     },
   );
 
@@ -195,6 +205,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async (input) => {
+      if (!scopeAllows(scope, "read")) return readDenied();
       const chosen = await profileNamed(input.profile);
       if ("error" in chosen) return failure(chosen.error);
       const [profile, own, all] = await Promise.all([loadProfile(chosen.id), loadProfileSettings(chosen.id), listProfiles()]);
@@ -212,8 +223,8 @@ export function createDossierServer(origin: string): McpServer {
     {
       title: "Search for jobs",
       description:
-        "Searches the job source set up in Casefile Jobs' settings and keeps the search in Find jobs → Past searches. Each search uses one search from the user's plan with that source. " +
-        "Returns a search_id and numbered postings; pass both to get_posting, save_job_scores or save_application, or the search_id to more_jobs.",
+        "Searches every job portal switched on in Settings → Job search that covers the country (several at once, such as JSearch, Adzuna or FreeHire) and keeps the search in Positions. " +
+        "Each portal asked uses one search from that portal's plan. Returns a search_id and numbered postings; pass both to get_posting, save_job_scores or save_application, or the search_id to more_jobs. The link opens the search in Positions.",
       inputSchema: z.object({
         keywords: z.string().trim().min(1).max(200).describe("Job title, skill or company, e.g. 'product designer'"),
         place: z.string().max(200).optional().describe("City or region. Defaults to the profile's city. Use '' for the whole country."),
@@ -237,6 +248,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
     async (input) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       const { basics } = await loadProfile();
       const country = countryCodeFor(input.country ?? basics.country) || (input.country?.trim().length === 2 ? input.country.trim().toLowerCase() : "");
       if (!country) return failure("Say which country to search in, e.g. country: 'Germany'.");
@@ -273,11 +285,13 @@ export function createDossierServer(origin: string): McpServer {
     "more_jobs",
     {
       title: "Show more jobs",
-      description: "The next page of a search from search_jobs. Uses one more search from the user's plan.",
+      description:
+        "The next page from each portal in a search_jobs search that still has more. The added postings show up in Positions with that search. Each of those portals uses one more search from its plan.",
       inputSchema: z.object({ search_id: z.string().min(1).max(100) }),
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
     async ({ search_id }) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       const before = await prisma.postingSearch.findUnique({ where: { id: search_id }, select: { found: true } });
       if (!before) return failure("That search is no longer kept. Search again.");
       const more = await showMoreFor(search_id, { wait: true });
@@ -305,6 +319,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ limit, offset }) => {
+      if (!scopeAllows(scope, "read")) return readDenied();
       const { postings, total } = await listLibrary({ ...DEFAULT_FILTERS, found: FOUND_BY_AGENT, sort: "fit" }, { offset: offset ?? 0 });
       return text({
         total,
@@ -364,6 +379,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     async ({ search_id, scores, profile }) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       // Each posting keeps a score per profile (E25-5).
       const chosen = await profileNamed(profile);
       if ("error" in chosen) return failure(chosen.error);
@@ -397,13 +413,16 @@ export function createDossierServer(origin: string): McpServer {
         status: z.enum(ApplicationStatus).optional().describe("DRAFT, SENT, SCREENING, INTERVIEW, OFFER, ACCEPTED, REJECTED or DECLINED"),
         include_archived: z.boolean().optional(),
         limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).max(10_000).optional().describe("How many applications to skip before this page. Defaults to 0."),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ status, include_archived, limit }) => {
+    async ({ status, include_archived, limit, offset }) => {
+      if (!scopeAllows(scope, "read")) return readDenied();
       const rows = await prisma.application.findMany({
         where: { awaitingReview: false, ...(status ? { status } : {}), ...(include_archived ? {} : { archivedAt: null }) },
         orderBy: { updatedAt: "desc" },
+        skip: offset ?? 0,
         take: limit ?? 30,
         select: {
           id: true,
@@ -444,6 +463,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
+      if (!scopeAllows(scope, "read")) return readDenied();
       const application = await prisma.application.findUnique({
         where: { id, awaitingReview: false },
         select: {
@@ -523,6 +543,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (input) => {
+      if (!scopeAllows(scope, "read")) return readDenied();
       const posting = await resolvePosting(input);
       if ("error" in posting) return failure(posting.error);
       return text({ url: posting.url || undefined, title: posting.title, company: posting.company, place: posting.place, text: posting.text });
@@ -549,6 +570,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
     async ({ details, resume, cover_letter, match, note, profile, ...source }) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       const chosen = await profileNamed(profile);
       if ("error" in chosen) return failure(chosen.error);
       const posting = await resolvePosting(source);
@@ -593,6 +615,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     async ({ application_id, change, resume, cover_letter, match }) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       if (!resume && !cover_letter && !match) return failure("Give the resume, cover_letter or match to change.");
       const revised = await reviseWrittenApplication(application_id, { resume, letter: cover_letter, match, change });
       if ("error" in revised) return failure(revised.error);
@@ -621,6 +644,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
     async ({ note, profile, ...source }) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       if (!(await isAiUsable())) {
         return failure("Casefile Jobs has no AI model of its own set up. Write the application yourself: get_profile, get_posting, then save_application.");
       }
@@ -648,6 +672,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ draft_id }) => {
+      if (!scopeAllows(scope, "read")) return readDenied();
       const job = await getJob(draft_id);
       if (!job || job.type !== connectorDraftJob.type) return failure("There's no such draft.");
       if (job.status === "FAILED") return failure(job.error ?? "The draft couldn't be written.");
@@ -667,6 +692,7 @@ export function createDossierServer(origin: string): McpServer {
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     async ({ id, status }) => {
+      if (!scopeAllows(scope, "write")) return writeDenied();
       // A job agent draft waiting for review is approved first, as moving it on the Agent screen does.
       if (status !== ApplicationStatus.DRAFT) {
         const pending = await prisma.agentCandidate.findFirst({ where: { applicationId: id, application: { awaitingReview: true } }, select: { id: true } });

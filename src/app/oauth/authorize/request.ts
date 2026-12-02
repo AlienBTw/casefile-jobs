@@ -1,6 +1,6 @@
 import "server-only";
 
-import { addedRedirects, allowedRedirect, clientAllows, connectorSince, readClient } from "@/lib/connector/oauth";
+import { addedRedirects, allowedRedirect, clientAllows, connectorSince, grantScope, readClient } from "@/lib/connector/oauth";
 
 /** An authorization request (RFC 6749 §4.1.1 with PKCE), as Claude or another MCP app sends it. */
 export type AuthorizeRequest = {
@@ -10,6 +10,8 @@ export type AuthorizeRequest = {
   codeChallenge: string;
   state: string;
   resource: string;
+  /** Granted scope. Empty request means the legacy full scope `dossier`. */
+  scope: string;
 };
 
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
@@ -32,5 +34,7 @@ export async function checkAuthorizeRequest(params: Record<string, string | stri
   if (one(params.code_challenge_method) !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
     return { error: "The app's sign-in request is missing its PKCE challenge." };
   }
-  return { clientId: one(params.client_id), clientName: client.name, redirectUri, codeChallenge, state: one(params.state), resource: one(params.resource) };
+  const granted = grantScope(one(params.scope));
+  if ("error" in granted) return { error: granted.error };
+  return { clientId: one(params.client_id), clientName: client.name, redirectUri, codeChallenge, state: one(params.state), resource: one(params.resource), scope: granted.scope };
 }

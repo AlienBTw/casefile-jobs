@@ -1,6 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 
-import { connectorSince, mcpUrl, SCOPE, verifyAccessToken } from "@/lib/connector/oauth";
+import { connectorSince, mcpUrl, SCOPES_SUPPORTED, verifyAccessToken } from "@/lib/connector/oauth";
 import { createDossierServer } from "@/lib/connector/tools";
 import { publicOrigin } from "@/lib/google/origin";
 import { logServerError } from "@/lib/log";
@@ -13,15 +13,20 @@ import { logServerError } from "@/lib/log";
 // (src/lib/connector/oauth.ts); the proxy lets it through without a session.
 
 // The address links in answers point to comes along with the token's details.
-const handler = createMcpHandler(({ authInfo }) => createDossierServer(typeof authInfo?.extra?.origin === "string" ? authInfo.extra.origin : ""), {
-  onerror: (error) => logServerError("MCP connector", error),
-});
+const handler = createMcpHandler(
+  ({ authInfo }) =>
+    createDossierServer(
+      typeof authInfo?.extra?.origin === "string" ? authInfo.extra.origin : "",
+      typeof authInfo?.extra?.scope === "string" ? authInfo.extra.scope : "",
+    ),
+  { onerror: (error) => logServerError("MCP connector", error) },
+);
 
 /** "Sign in first", with where the app finds out how (RFC 9728). Any MCP app gets it, not only Claude (#281). */
 function unauthorized(origin: string): Response {
   return Response.json(
     { error: "invalid_token", error_description: "Connect this app to Casefile Jobs first." },
-    { status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="${SCOPE}"` } },
+    { status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="${SCOPES_SUPPORTED.join(" ")}"` } },
   );
 }
 
@@ -32,7 +37,7 @@ async function handle(request: Request): Promise<Response> {
   const access = await verifyAccessToken(token);
   if (!access) return unauthorized(origin);
   try {
-    return await handler.fetch(request, { authInfo: { token: token!, clientId: access.clientId, scopes: [SCOPE], extra: { origin } } });
+    return await handler.fetch(request, { authInfo: { token: token!, clientId: access.clientId, scopes: access.scope.split(" "), extra: { origin, scope: access.scope } } });
   } catch (error) {
     logServerError(`MCP connector ${mcpUrl(origin)}`, error);
     return Response.json({ jsonrpc: "2.0", error: { code: -32603, message: "Casefile Jobs couldn't answer that." }, id: null }, { status: 500 });

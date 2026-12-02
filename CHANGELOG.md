@@ -24,6 +24,12 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
   - Added **Batch processing** settings in **Settings → AI provider** (`aiBatchMode`, `aiBatchLocalConcurrency`, `aiBatchHostedConcurrency`), privacy disclosures in `PRIVACY.md` and `AiDataFlows`, and multi-select **Batch score** / **Batch prepare drafts** with `BatchProgressBar` (live progress, Cancel, Retry failed) in **Positions**.
 
 ### Fixed
+- **MCP connector sign-in**:
+  - An authorization code can be exchanged only once. A second try, including two at the same time, is rejected with `invalid_grant`.
+  - Using a refresh token replaces it immediately. Presenting an already-used refresh token again signs that app out (the whole refresh chain stops working). A refresh token issued before this change still works the first time it is used.
+  - Apps can ask for `dossier:read` or `dossier:write`. Read can list and open profiles, applications and postings. Write can also search, score, save and change status, and it includes reading. The original `dossier` scope, and a request that asks for no scope, still grant full access, so existing apps keep working. A read-only connection that tries to change something gets a clear refusal and nothing is written.
+  - `get_posting` no longer stores a posting when it reads one from a search.
+  - `search_jobs` and `more_jobs` describe the portals switched on in Settings and that searches are kept in Positions. `list_applications` takes an `offset` from 0 to 10000.
 - **Profile document import and downloads**: Import preview counts uploaded profile documents and warns when an older export would replace existing document records. After import, and when a ZIP of uploaded documents or application PDFs leaves out files missing from the server's data directory, **Settings → Data and backups** keeps a warning on screen explaining how many files were omitted and to re-upload them on **Profile → Documents** or copy the `profile-documents` folder. The application Email tab no longer re-renders endlessly when supporting documents are omitted.
 - **Job agent daily cap**: when enabled searches need more requests to one portal than the daily cap allows, the Agent screen, **Settings → Job agent**, and the Settings overview say the run is blocked and tell you to raise the daily cap or disable a search.
 

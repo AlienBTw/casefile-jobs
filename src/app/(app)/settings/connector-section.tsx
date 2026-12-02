@@ -64,7 +64,7 @@ export function ConnectorSection({
     <>
       <SettingsSectionIntro title="MCP connector">
         Use Casefile Jobs from AI apps that speak MCP: Claude, in chats on claude.ai, in the Desktop and mobile apps and in its command-line app, or another app such as
-        n8n. They can search for jobs, read your profile and applications, and save the applications and fit scores they write. They never send or delete anything.
+        n8n. They can search for jobs, read your profile and applications, and save the applications and fit scores they write. An app can ask to only read, or to read and change; one that asks for nothing can do both. They never send or delete anything.
       </SettingsSectionIntro>
 
       {inDesktopApp && (
