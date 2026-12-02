@@ -87,18 +87,23 @@ export async function submitMistralBatch(
   });
   const uploaded = await checkedJson<{ id: string }>(uploadRes, model);
 
-  const jobRes = await doFetch(`${base}/batch/jobs`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      input_files: [uploaded.id],
-      model,
-      endpoint: "/v1/chat/completions",
-    }),
-    signal,
-  });
-  const job = await checkedJson<{ id: string }>(jobRes, model);
-  return { externalBatchId: job.id, inputFileId: uploaded.id };
+  try {
+    const jobRes = await doFetch(`${base}/batch/jobs`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        input_files: [uploaded.id],
+        model,
+        endpoint: "/v1/chat/completions",
+      }),
+      signal,
+    });
+    const job = await checkedJson<{ id: string }>(jobRes, model);
+    return { externalBatchId: job.id, inputFileId: uploaded.id };
+  } catch (error) {
+    await cleanupMistralBatchFiles(config, [uploaded.id], fetchImpl);
+    throw error;
+  }
 }
 
 export async function pollMistralBatch(

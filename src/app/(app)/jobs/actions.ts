@@ -17,7 +17,7 @@ import { batchScoreJob } from "@/lib/jobs/batch-score";
 import { batchTailorJob } from "@/lib/jobs/batch-tailor";
 import { cancelJob, findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
 import { scoreJobKey, scorePostingJob, scoreProfilesSchema } from "@/lib/jobs/score-posting";
-import { listProfiles, scoreLevelsProblem, type LevelsProblem } from "@/lib/profiles";
+import { levelsProblem, listProfiles, scoreLevelsProblem, type LevelsProblem } from "@/lib/profiles";
 import { prisma } from "@/lib/prisma";
 import { DOCUMENTS_TO_WRITE } from "@/lib/settings";
 import { loadSettings } from "@/lib/settings-data";
@@ -219,15 +219,29 @@ export const startBatchScore = action(
 
     const all = await listProfiles();
     const chosen = profiles === "all" ? all : [all.find((p) => p.id === profiles) ?? all[0]];
-    const canonicals = await Promise.all(postings.map((p) => canonicalFoundPosting(p)));
+    const ready =
+      profiles === "all"
+        ? (await Promise.all(chosen.map(async (profile) => ((await levelsProblem(profile.id)) ? [] : [profile])))).flat()
+        : chosen;
+    const rawCanonicals = await Promise.all(postings.map((p) => canonicalFoundPosting(p)));
+    const seenPostings = new Set<string>();
+    const canonicals = rawCanonicals.filter((p) => {
+      const k = postingKey(p);
+      if (seenPostings.has(k)) return false;
+      seenPostings.add(k);
+      return true;
+    });
 
     const items = canonicals.flatMap((posting) =>
-      chosen.map((profile) => ({
+      ready.map((profile) => ({
         itemKey: `${postingKey(posting)}:${profile.id}`,
         input: { posting, profileId: profile.id },
       })),
     );
     if (items.length === 0) throw new ActionError("No eligible postings or profiles to score.");
+    if (items.length > AI_BATCH_MAX_ITEMS) {
+      throw new ActionError(`Select at most ${AI_BATCH_MAX_ITEMS} posting-profile items per batch (currently ${items.length}).`);
+    }
 
     const [aiConfig, settings] = await Promise.all([loadAiConfig(), loadSettings()]);
     const plan =
@@ -240,10 +254,10 @@ export const startBatchScore = action(
       provider: scoring.scorer === "AI" ? aiConfig.provider : scoring.scorer,
       mode: plan.mode,
       concurrency: plan.concurrency,
-      profileId: chosen.length === 1 ? chosen[0].id : null,
+      profileId: ready.length === 1 ? ready[0].id : null,
       items,
     });
-    const jobId = await startJob(batchScoreJob, { batchId }, { key: `ai-batch:${batchId}` });
+    const jobId = await startJob(batchScoreJob, { batchId }, { key: `ai-batch:${batchId}`, beside: plan.mode === "cloud_batch" });
     await prisma.aiBatch.update({ where: { id: batchId }, data: { jobId } });
     const batch = await getBatchView(batchId);
     if (!batch) throw new ActionError("Could not start the batch.");
@@ -257,15 +271,23 @@ export const startBatchTailor = action(
     .object({
       postings: batchPostingsSchema,
       profileId: z.string().min(1).optional(),
-      write: z.enum(DOCUMENTS_TO_WRITE).default("both"),
+      write: z.enum(DOCUMENTS_TO_WRITE).optional(),
     })
     .strict(),
   async ({ postings, profileId, write }): Promise<{ batch: BatchView }> => {
     if (!(await isAiUsable())) {
       throw new ActionError("Set up an AI provider in Settings → AI provider before preparing drafts.");
     }
-    const canonicals = await Promise.all(postings.map((p) => canonicalFoundPosting(p)));
+    const rawCanonicals = await Promise.all(postings.map((p) => canonicalFoundPosting(p)));
+    const seenPostings = new Set<string>();
+    const canonicals = rawCanonicals.filter((p) => {
+      const k = postingKey(p);
+      if (seenPostings.has(k)) return false;
+      seenPostings.add(k);
+      return true;
+    });
     const [aiConfig, settings] = await Promise.all([loadAiConfig(), loadSettings()]);
+    const resolvedWrite = write ?? settings.documentsToWrite;
     // Tailoring runs extract -> tailor -> cover-letter per item via the concurrency-limited queue.
     const plan = resolveBatchPlan(aiConfig, { ...settings, aiBatchMode: "queue" }, canonicals.length);
     const batchId = await createAiBatch({
@@ -276,10 +298,10 @@ export const startBatchTailor = action(
       profileId: profileId ?? null,
       items: canonicals.map((posting) => ({
         itemKey: postingKey(posting),
-        input: { posting, ...(profileId ? { profileId } : {}), write },
+        input: { posting, ...(profileId ? { profileId } : {}), write: resolvedWrite },
       })),
     });
-    const jobId = await startJob(batchTailorJob, { batchId }, { key: `ai-batch:${batchId}` });
+    const jobId = await startJob(batchTailorJob, { batchId }, { key: `ai-batch:${batchId}`, beside: false });
     await prisma.aiBatch.update({ where: { id: batchId }, data: { jobId } });
     const batch = await getBatchView(batchId);
     if (!batch) throw new ActionError("Could not start the batch.");
@@ -296,10 +318,11 @@ export const getAiBatchStatus = action(z.object({ batchId: z.string().min(1).max
 
 /** Cancels a running or submitted AI batch. */
 export const cancelAiBatchAction = action(z.object({ batchId: z.string().min(1).max(100) }).strict(), async ({ batchId }, { toast }) => {
-  const existing = await prisma.aiBatch.findUnique({ where: { id: batchId }, select: { jobId: true } });
+  const existing = await prisma.aiBatch.findUnique({ where: { id: batchId }, select: { jobId: true, provider: true } });
   if (!existing) throw new ActionError("Batch not found.");
   if (existing.jobId) await cancelJob(existing.jobId);
-  const config = await loadAiConfig().catch(() => undefined);
+  const loaded = await loadAiConfig().catch(() => undefined);
+  const config = loaded && loaded.provider === existing.provider ? loaded : undefined;
   await markBatchCancelled(batchId, config);
   toast("Batch cancelled.");
   return { batch: await getBatchView(batchId) };
@@ -307,12 +330,18 @@ export const cancelAiBatchAction = action(z.object({ batchId: z.string().min(1).
 
 /** Retries only failed/cancelled items in a batch without resending succeeded items. */
 export const retryAiBatchFailed = action(z.object({ batchId: z.string().min(1).max(100) }).strict(), async ({ batchId }) => {
-  const existing = await prisma.aiBatch.findUnique({ where: { id: batchId }, select: { id: true, kind: true } });
+  const existing = await prisma.aiBatch.findUnique({ where: { id: batchId }, select: { id: true, kind: true, mode: true, status: true } });
   if (!existing) throw new ActionError("Batch not found.");
+  if (existing.status === "QUEUED" || existing.status === "SUBMITTED" || existing.status === "RUNNING") {
+    throw new ActionError("This batch is already running.");
+  }
+  const unfinished = await findUnfinishedJobs(`ai-batch:${batchId}`);
+  if (unfinished.length > 0) throw new ActionError("This batch is already running.");
+
   const count = await prepareRetryFailedItems(batchId);
   if (count === 0) throw new ActionError("There are no failed items to retry.");
   const def = existing.kind === "score" ? batchScoreJob : batchTailorJob;
-  const jobId = await startJob(def, { batchId }, { key: `ai-batch:${batchId}` });
+  const jobId = await startJob(def, { batchId }, { key: `ai-batch:${batchId}`, beside: existing.mode === "cloud_batch" });
   await prisma.aiBatch.update({ where: { id: batchId }, data: { jobId } });
   const batch = await getBatchView(batchId);
   if (!batch) throw new ActionError("Could not retry the batch.");

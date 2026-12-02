@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import { Prisma } from "@/generated/prisma/client";
-import { executeQueueBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
+import { executeQueueBatch, failActiveBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
 import { createApplicationFromDocuments } from "@/lib/application-create";
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, postingText } from "@/lib/job-search/search";
@@ -35,7 +35,6 @@ export const batchTailorJob = defineJob({
     failed: z.number().int(),
     total: z.number().int(),
   }),
-  beside: true,
   async run({ batchId }, { id: jobId, step, signal }) {
     const controller = new AbortController();
     const unregister = registerBatchController(batchId, controller);
@@ -60,11 +59,13 @@ export const batchTailorJob = defineJob({
       }
 
       const settings = await loadSettings();
+      const poolKey = batch.provider === "LOCAL" || batch.provider === "LMSTUDIO" ? "local" : "hosted";
       await step(`Preparing ${items.length} drafts (concurrency ${batch.concurrency})`);
 
       await executeQueueBatch({
         batchId,
         concurrency: batch.concurrency,
+        poolKey,
         signal: controller.signal,
         step,
         items,
@@ -136,6 +137,14 @@ export const batchTailorJob = defineJob({
 
       const final = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
       return { batchId, status: final.status, succeeded: final.succeeded, failed: final.failed, total: final.total };
+    } catch (error) {
+      if (controller.signal.aborted) {
+        await markBatchCancelled(batchId);
+        const final = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
+        return { batchId, status: final.status, succeeded: final.succeeded, failed: final.failed, total: final.total };
+      }
+      await failActiveBatch(batchId, error);
+      throw error;
     } finally {
       signal.removeEventListener("abort", onAbort);
       unregister();

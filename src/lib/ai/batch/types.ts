@@ -10,7 +10,7 @@ export type BatchRunMode = "cloud_batch" | "queue";
 export type BatchStatus = "QUEUED" | "SUBMITTED" | "RUNNING" | "DONE" | "PARTIAL" | "FAILED" | "CANCELLED";
 export type BatchItemStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 
-export type BatchChatMessage = { role: "user" | "assistant"; content: string };
+type BatchChatMessage = { role: "user" | "assistant"; content: string };
 
 export type BatchPromptRequest = {
   customId: string;
@@ -50,11 +50,11 @@ export type BatchSettingsSlice = {
   aiBatchHostedConcurrency: number;
 };
 
-/** True when `baseUrl` points at OpenAI's official API (which supports `/v1/batches`). */
-export function isOfficialOpenAiUrl(baseUrl: string): boolean {
+/** True when `baseUrl` points at an official HTTPS API host. */
+function isOfficialHttpsHost(baseUrl: string, expectedHost: string): boolean {
   try {
     const parsed = new URL(baseUrl);
-    return parsed.hostname === "api.openai.com";
+    return parsed.protocol === "https:" && parsed.hostname === expectedHost;
   } catch {
     return false;
   }
@@ -63,9 +63,9 @@ export function isOfficialOpenAiUrl(baseUrl: string): boolean {
 /** Whether `config` supports an official, discounted Cloud Batch API. */
 export function supportsCloudBatchApi(config: Pick<AiConfig, "provider" | "baseUrl" | "apiKey" | "apiKeyProblem">): boolean {
   if (!config.apiKey || config.apiKeyProblem) return false;
-  if (config.provider === AiProvider.ANTHROPIC) return true;
-  if (config.provider === AiProvider.MISTRAL) return true;
-  if (config.provider === AiProvider.OPENAI) return isOfficialOpenAiUrl(config.baseUrl);
+  if (config.provider === AiProvider.ANTHROPIC) return isOfficialHttpsHost(config.baseUrl, "api.anthropic.com");
+  if (config.provider === AiProvider.MISTRAL) return isOfficialHttpsHost(config.baseUrl, "api.mistral.ai");
+  if (config.provider === AiProvider.OPENAI) return isOfficialHttpsHost(config.baseUrl, "api.openai.com");
   return false;
 }
 

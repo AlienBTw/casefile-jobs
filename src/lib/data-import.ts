@@ -154,6 +154,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       // Out with the old. Applications take their history, documents, chat,
       // notes and jobs along; the other jobs (a resume import, postings read
       // for applications never created) hold the old data too.
+      await tx.aiBatch.deleteMany();
       await tx.job.deleteMany();
       await tx.posting.deleteMany();
       await tx.postingSearch.deleteMany();

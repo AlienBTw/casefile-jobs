@@ -28,6 +28,12 @@ export async function sweepFinishedJobs(now = new Date(), hours?: number): Promi
       OR: [{ finishedAt: { lt: cutoff } }, { finishedAt: null, updatedAt: { lt: cutoff } }],
     },
   });
+  await prisma.aiBatch.deleteMany({
+    where: {
+      status: { in: ["DONE", "PARTIAL", "FAILED", "CANCELLED"] },
+      OR: [{ finishedAt: { lt: cutoff } }, { finishedAt: null, updatedAt: { lt: cutoff } }],
+    },
+  });
   await removeOldZips(now.getTime());
   await prisma.claudePaste.deleteMany({ where: { expiresAt: { lte: now } } });
   return count;

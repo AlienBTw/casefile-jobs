@@ -24,7 +24,7 @@ export async function register() {
       const inflight = await recoverInterruptedBatches();
       for (const batch of inflight) {
         const def = batch.kind === "score" ? batchScoreJob : batchTailorJob;
-        const jobId = await startJob(def, { batchId: batch.id }, { key: `ai-batch:${batch.id}` });
+        const jobId = await startJob(def, { batchId: batch.id }, { key: `ai-batch:${batch.id}`, beside: true });
         await prisma.aiBatch.updateMany({ where: { id: batch.id }, data: { jobId } });
       }
     } catch (error) {

@@ -496,6 +496,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
 
   await prisma.$transaction(async (tx) => {
     await lockAgentSearches(tx);
+    await tx.aiBatch.deleteMany();
     await tx.job.deleteMany();
     // The tokens each AI request used (#290).
     await tx.aiUsage.deleteMany();

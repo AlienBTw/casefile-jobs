@@ -122,7 +122,7 @@ export function isFinished(job: Pick<JobView, "status">): boolean {
 export async function startJob<I, R>(
   definition: JobDefinition<I, R>,
   input: NoInfer<I>,
-  options: { key?: string; applicationId?: string } = {},
+  options: { key?: string; applicationId?: string; beside?: boolean } = {},
 ): Promise<string> {
   defineJob(definition);
   const job = await prisma.job.create({
@@ -134,7 +134,7 @@ export async function startJob<I, R>(
     },
     select: { id: true },
   });
-  if (definition.beside) besideJobs().add(job.id);
+  if (options.beside ?? definition.beside) besideJobs().add(job.id);
   enqueue(job.id);
   return job.id;
 }

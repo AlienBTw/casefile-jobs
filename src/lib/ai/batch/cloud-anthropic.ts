@@ -13,7 +13,7 @@ const THINKING_TOKENS = 12_000;
 
 export type AnthropicClientLike = Pick<Anthropic, "messages">;
 
-export function createAnthropicBatchClient(config: Pick<AiConfig, "baseUrl" | "apiKey" | "timeoutMs">): AnthropicClientLike {
+function createAnthropicBatchClient(config: Pick<AiConfig, "baseUrl" | "apiKey" | "timeoutMs">): AnthropicClientLike {
   if (!config.apiKey) throw AiError.config("Add your Anthropic API key in Settings → AI provider first.");
   return new Anthropic({
     apiKey: config.apiKey,
