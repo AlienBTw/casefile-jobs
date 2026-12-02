@@ -4,6 +4,13 @@ const env = vi.hoisted(() => ({ DOSSIER_SECRET: "s".repeat(40), DOSSIER_PASSWORD
 vi.mock("@/lib/env", () => ({ env }));
 const settings = vi.hoisted(() => ({ connectorEnabledAt: "2026-10-23T09:00:00.000Z" as string | null, connectorRedirects: ["https://n8n.example/rest/oauth2-credential/callback"] }));
 vi.mock("@/lib/settings-data", () => ({ loadSettings: async () => settings }));
+const oauthDb = vi.hoisted(() => ({ reset: () => {} }));
+vi.mock("@/lib/prisma", async () => {
+  const { memoryConnectorOauth } = await import("@/test/memory-connector-oauth");
+  const store = memoryConnectorOauth();
+  oauthDb.reset = () => store.reset();
+  return { prisma: store };
+});
 
 import {
   addedRedirects,
@@ -12,6 +19,7 @@ import {
   challengeOf,
   clientAllows,
   exchangeCode,
+  grantScope,
   issueCode,
   protectedResourceMetadata,
   readClient,
@@ -33,6 +41,7 @@ async function signIn(redirectUri = CLAUDE) {
 beforeEach(() => {
   settings.connectorEnabledAt = "2026-10-23T09:00:00.000Z";
   env.DOSSIER_PASSWORD = "argon2id:m=19456,t=2,p=1:c2FsdA:aGFzaA";
+  oauthDb.reset();
 });
 
 describe("the Claude connector's sign-in (#221)", () => {
@@ -92,12 +101,12 @@ describe("the Claude connector's sign-in (#221)", () => {
     const { clientId, code } = await signIn();
     const tokens = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
     expect(tokens).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "dossier" });
-    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId });
+    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId, scope: "dossier" });
     // A refresh token isn't an access token.
     expect(await verifyAccessToken(tokens.refresh_token)).toBeNull();
 
     const renewed = await refresh({ refreshToken: tokens.refresh_token, clientId });
-    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId });
+    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier" });
     await expect(refresh({ refreshToken: tokens.refresh_token, clientId: "someone else" })).rejects.toThrow("The refresh token is invalid or has expired.");
   });
 
@@ -144,10 +153,28 @@ describe("the Claude connector's sign-in (#221)", () => {
       registration_endpoint: "https://dossier.example/api/oauth/register",
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: ["dossier", "dossier:read", "dossier:write"],
     });
     expect(protectedResourceMetadata("https://dossier.example")).toMatchObject({
       resource: "https://dossier.example/api/mcp",
       authorization_servers: ["https://dossier.example"],
+      scopes_supported: ["dossier", "dossier:read", "dossier:write"],
     });
+  });
+
+  it("grants a read scope when asked, keeps it on refresh, and treats no scope as full access", async () => {
+    expect(grantScope("")).toEqual({ scope: "dossier" });
+    expect(grantScope("dossier:write dossier:read")).toEqual({ scope: "dossier:read dossier:write" });
+    expect(grantScope("dossier dossier:read")).toEqual({ scope: "dossier" });
+    expect(grantScope("admin")).toMatchObject({ error: expect.stringContaining("doesn't offer") });
+
+    const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
+    const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(VERIFIER), resource: "https://dossier.example/api/mcp", scope: "dossier:read" });
+    const tokens = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
+    expect(tokens.scope).toBe("dossier:read");
+    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId, scope: "dossier:read" });
+    const renewed = await refresh({ refreshToken: tokens.refresh_token, clientId });
+    expect(renewed.scope).toBe("dossier:read");
+    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier:read" });
   });
 });

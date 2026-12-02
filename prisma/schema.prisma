@@ -1598,3 +1598,38 @@ model AiBatchItem {
   @@unique([batchId, customId])
   @@index([batchId, status])
 }
+
+// ─── MCP connector sign-in (install-local, not exported) ─────────────────────
+
+/// An authorization code the connector has already exchanged.
+/// Only the code's id is kept, until the code would have expired, so it can be used once.
+model ConnectorAuthCode {
+  /// The code JWT's jti. Not the code itself.
+  jti       String   @id
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+/// A refresh token the connector has issued. Rotating one sets `rotatedAt`;
+/// presenting a rotated token again revokes the whole family (`revokedAt`).
+/// A token issued before this table existed has no row until its first rotation.
+model ConnectorRefreshToken {
+  /// The refresh JWT's jti. Not the token itself.
+  jti        String    @id
+  familyId   String
+  clientId   String
+  resource   String    @default("")
+  /// Space-separated scope granted at sign-in. Legacy tokens are `dossier`.
+  scope      String    @default("dossier")
+  /// Set when this token was exchanged for a new one.
+  rotatedAt  DateTime?
+  /// Set on every token in the family when an already-rotated token is presented again.
+  revokedAt  DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  @@index([familyId])
+  @@index([expiresAt])
+}
