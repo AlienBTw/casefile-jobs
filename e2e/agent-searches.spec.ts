@@ -124,8 +124,10 @@ test("a stale tab toggles only enabled and validates the current query's country
   await other.getByRole("button", { name: "Save search", exact: true }).click();
   await expect(other.getByRole("switch", { name: "Renamed elsewhere", exact: true })).toBeVisible();
   await other.getByRole("button", { name: "Move down: Renamed elsewhere", exact: true }).click();
-  await expect(other.getByRole("button", { name: "Move down: Renamed elsewhere", exact: true })).toBeDisabled();
   const currentRow = () => sql(`SELECT id, name, query, sort, enabled FROM "AgentSearch" WHERE id = $1`, [original.id]);
+  // Move down disables the button while the save is in flight, so wait for the persisted order.
+  await expect.poll(async () => (await currentRow())[0]?.sort).toBe(1);
+  await expect(other.getByRole("button", { name: "Move down: Renamed elsewhere", exact: true })).toBeDisabled();
   const [edited] = await currentRow();
   expect(edited).toMatchObject({ name: "Renamed elsewhere", query: { keywords: "Engineer", place: "Utrecht", country: "nl" }, sort: 1, enabled: true });
 
@@ -157,6 +159,10 @@ test("all searches share scores/quota, retain partial source results and immutab
   await addSearch(page, "Design");
   await addSearch(page, "Overlap", "Senior designer");
   await addSearch(page, "Unavailable", "agent-source-failure");
+  // The daily cap defaults to 24. This run needs the old cap of 3: three searches fill it, so the next run waits.
+  await page.getByLabel("Max requests per portal per day", { exact: true }).fill("3");
+  await page.getByRole("button", { name: "Apply daily cap", exact: true }).click();
+  await expect(page.getByLabel("Max requests per portal per day", { exact: true })).toHaveValue("3");
   await page.getByLabel("Postings scored per run", { exact: true }).selectOption("2");
   await expect(page.getByText("All changes saved")).toBeVisible();
   await page.getByRole("switch", { name: "Run the job agent", exact: true }).click();
@@ -175,9 +181,10 @@ test("all searches share scores/quota, retain partial source results and immutab
   expect(await sql(`SELECT count(*)::int AS count FROM "AgentCandidate" WHERE "skipReason" IS NULL`)).toEqual([{ count: 2 }]);
   expect(await sql(`SELECT "skipReason", count(*)::int AS count FROM "AgentCandidate" WHERE "skipReason" IS NOT NULL GROUP BY "skipReason"`)).toEqual([{ skipReason: "budget", count: 1 }]);
   expect(await sql(`SELECT s."searchName", count(*)::int AS count FROM "AgentCandidateSearch" s JOIN "AgentCandidate" c ON c.id = s."candidateId" WHERE c."skipReason" IS NULL GROUP BY s."searchName" ORDER BY s."searchName"`)).toEqual([{ searchName: "Design", count: 2 }, { searchName: "Overlap", count: 2 }]);
-  await expect(page.getByText(/Unavailable: 0 found · 0 new to agent · JSearch isn't answering right now/)).toBeVisible();
-  await expect(page.getByText(/Design: 3 found · 3 new to agent · Every portal answered/)).toBeVisible();
-  await expect(page.getByText(/Overlap: 3 found · 3 new to agent · Every portal answered/)).toBeVisible();
+  // Discovery lines now count postings already seen and too old, and a failed source says to try again.
+  await expect(page.getByText("Unavailable: 0 found · 0 new to agent · 0 already seen · 0 too old · JSearch isn't answering right now. Try again in a minute.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Design: 3 found · 3 new to agent · 0 already seen · 0 too old · Every portal answered", { exact: true })).toBeVisible();
+  await expect(page.getByText("Overlap: 3 found · 3 new to agent · 0 already seen · 0 too old · Every portal answered", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Run all now", exact: true }).click();
   await expect(page.getByText(/The agent needs 3 requests to JSearch this run, but may send each portal only 3 in 24 hours/)).toBeVisible();
   expect(await fakeJobSearches()).toBe(before + 3);
@@ -203,7 +210,8 @@ test("all searches share scores/quota, retain partial source results and immutab
   const response = await page.request.get("/api/export");
   expect(response.ok()).toBe(true);
   const exported = await response.json();
-  expect(exported.schemaVersion).toBe(16);
+  // 16 was the agent's coverage fields. The file is now schema 21 (links, group resumes, profile documents).
+  expect(exported.schemaVersion).toBe(21);
   expect(exported.agentSearches.map((search: { name: string }) => search.name)).toEqual(["New design name", "Unavailable"]);
   // Each candidate's searches, the skipped one's too.
   expect(exported.agentCandidateSearches).toHaveLength(6);

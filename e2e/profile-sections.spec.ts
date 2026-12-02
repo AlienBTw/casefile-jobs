@@ -43,8 +43,19 @@ test("moves any section on Profile, by button and by dragging, and resumes follo
   // Skills, by dragging, above Experience.
   await page.goto("/profile");
   const row = (name: RegExp) => nav(page).locator("li", { has: page.getByRole("link", { name }) });
+  // Documents and the sticky page header push the later rows below the viewport.
+  // The drag uses viewport coordinates, so the list has to sit under the header first.
+  const header = page.getByRole("heading", { level: 1, name: "Your profile" }).locator("xpath=ancestor::div[contains(@class,'sticky')]");
+  const headerBox = (await header.boundingBox())!;
+  await nav(page).evaluate((element, topInset) => {
+    const top = element.getBoundingClientRect().top + window.scrollY - topInset;
+    window.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+  }, headerBox.y + headerBox.height + 12);
   const from = (await row(/^Skills/).getByTitle("Drag to reorder").boundingBox())!;
   const to = (await row(/^Experience/).boundingBox())!;
+  expect(from.y).toBeGreaterThan(headerBox.height);
+  expect(from.y).toBeLessThan(900);
+  expect(to.y).toBeGreaterThan(headerBox.height);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(from.x + from.width / 2, to.y + to.height / 2, { steps: 12 });

@@ -57,12 +57,24 @@ test("the time filter scopes the left zone's figures and is remembered (E9-8, E2
 });
 
 test("interview dates show in Needs you, and moving to Interview asks for one (E9-9, E28-4)", async ({ page }) => {
-  // The demo's interview is tomorrow.
+  // Noon UTC on the next UTC day: "tomorrow" in UTC, and "today" in a zone that is already the next calendar day.
+  const [interview] = await sql<{ at: Date }>(`SELECT "nextInterviewAt" AS at FROM "Application" WHERE company = 'Northstar Health'`);
+  const when = await page.evaluate((iso) => {
+    const at = new Date(iso);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const key = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+    const days = Math.round((Date.parse(`${key(at)}T00:00:00Z`) - Date.parse(`${key(new Date())}T00:00:00Z`)) / 86_400_000);
+    const time = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(at);
+    return { days, time };
+  }, interview.at.toISOString());
+  expect(when.days === 0 || when.days === 1).toBe(true);
+  const word = when.days === 0 ? "today" : "tomorrow";
+
   await page.goto("/");
   const needs = page.getByRole("region", { name: "Needs you" });
   const northstar = needs.getByRole("listitem").filter({ hasText: "Northstar Health" });
-  await expect(northstar).toContainText(/Interview\. · tomorrow, \d\d:\d\d/);
-  await expect(northstar.getByText(/^tomorrow,/)).toHaveClass(/text-warning/);
+  await expect(northstar).toContainText(`Interview. · ${word}, ${when.time}`);
+  await expect(northstar.getByText(new RegExp(`^${word},`))).toHaveClass(/text-warning/);
   await expect(northstar.getByRole("link", { name: /^Prepare/ })).toBeVisible();
 
   // Tidewater moves to Interview, with a date four days out.
