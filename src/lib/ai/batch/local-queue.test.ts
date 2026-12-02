@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { AiProvider } from "@/generated/prisma/enums";
 import { AiError } from "@/lib/ai/errors";
-import { runConcurrentQueue } from "@/lib/ai/batch/local-queue";
+import { runConcurrentQueue, withConcurrencyGate } from "@/lib/ai/batch/local-queue";
 import { clampConcurrency, resolveBatchPlan } from "@/lib/ai/batch/types";
 
 describe("runConcurrentQueue", () => {
@@ -163,6 +163,216 @@ describe("runConcurrentQueue", () => {
     expect(a.succeeded).toBe(3);
     expect(b.succeeded).toBe(3);
     expect(peak).toBe(1);
+  });
+
+  it("caps overlapping runConcurrentQueue stress runs at concurrency 1 and 2", async () => {
+    for (const concurrency of [1, 2]) {
+      let active = 0;
+      let peak = 0;
+      const poolKey = `stress-pool-${concurrency}-${Date.now()}`;
+      const runs = Array.from({ length: 4 }, (_, batchIdx) =>
+        runConcurrentQueue(
+          Array.from({ length: 6 }, (__, itemIdx) => ({
+            itemKey: `b-${batchIdx}-i-${itemIdx}`,
+            data: itemIdx,
+          })),
+          {
+            concurrency,
+            poolKey,
+            baseDelayMs: 1,
+            runItem: async (n) => {
+              active++;
+              peak = Math.max(peak, active);
+              await new Promise((r) => setTimeout(r, 3));
+              active--;
+              return n;
+            },
+          },
+        ),
+      );
+
+      const summaries = await Promise.all(runs);
+      expect(peak).toBeLessThanOrEqual(concurrency);
+      expect(peak).toBe(concurrency);
+      for (const s of summaries) {
+        expect(s).toEqual({ total: 6, succeeded: 6, failed: 0, cancelled: 0 });
+      }
+    }
+  });
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("withConcurrencyGate", () => {
+  it("never exceeds limit under deterministic microtask-gap races (limit 1 and 2)", async () => {
+    for (const limit of [1, 2]) {
+      const poolKey = `race-pool-${limit}-${Date.now()}-${Math.random()}`;
+      const controller = new AbortController();
+      let active = 0;
+      let peak = 0;
+
+      const holders = Array.from({ length: limit }, () => deferred());
+      const holderPromises = holders.map((h) =>
+        withConcurrencyGate(poolKey, limit, controller.signal, async () => {
+          active++;
+          peak = Math.max(peak, active);
+          await h.promise;
+          active--;
+        }),
+      );
+
+      // Enqueue 10 waiters while the pool is saturated.
+      const waiterPromises = Array.from({ length: 10 }, () =>
+        withConcurrencyGate(poolKey, limit, controller.signal, async () => {
+          active++;
+          peak = Math.max(peak, active);
+          await Promise.resolve();
+          active--;
+        }),
+      );
+
+      // Release the first holder and synchronously race newcomers into the gate
+      // before the woken waiter's microtask resumes.
+      holders[0].resolve();
+      const racerPromises = Array.from({ length: 3 }, () =>
+        withConcurrencyGate(poolKey, limit, controller.signal, async () => {
+          active++;
+          peak = Math.max(peak, active);
+          await Promise.resolve();
+          active--;
+        }),
+      );
+
+      for (let i = 1; i < holders.length; i++) {
+        holders[i].resolve();
+      }
+
+      await Promise.all([...holderPromises, ...waiterPromises, ...racerPromises]);
+      expect(peak).toBe(limit);
+      expect(active).toBe(0);
+    }
+  });
+
+  it("preserves FIFO fairness and completes without starvation under contention", async () => {
+    const poolKey = `fifo-pool-${Date.now()}-${Math.random()}`;
+    const controller = new AbortController();
+    const order: string[] = [];
+    const holder = deferred();
+
+    const p0 = withConcurrencyGate(poolKey, 1, controller.signal, async () => {
+      order.push("holder");
+      await holder.promise;
+    });
+
+    const waiters = Array.from({ length: 12 }, (_, idx) =>
+      withConcurrencyGate(poolKey, 1, controller.signal, async () => {
+        order.push(`w-${idx}`);
+      }),
+    );
+
+    // Release holder, then immediately enqueue a newcomer that must wait behind queued waiters.
+    holder.resolve();
+    const newcomer = withConcurrencyGate(poolKey, 1, controller.signal, async () => {
+      order.push("newcomer");
+    });
+
+    await Promise.all([p0, ...waiters, newcomer]);
+    expect(order).toEqual(["holder", ...Array.from({ length: 12 }, (_, i) => `w-${i}`), "newcomer"]);
+  });
+
+  it("rejects pre-aborted signals immediately without acquiring a slot or running fn", async () => {
+    const poolKey = `pre-abort-${Date.now()}-${Math.random()}`;
+    const controller = new AbortController();
+    controller.abort();
+    let ran = false;
+
+    await expect(
+      withConcurrencyGate(poolKey, 1, controller.signal, async () => {
+        ran = true;
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(ran).toBe(false);
+
+    const pools = (globalThis as unknown as { aiBatchQueuePools?: Map<string, { active: number; waking: number; waiters: unknown[] }> })
+      .aiBatchQueuePools;
+    expect(pools?.get(poolKey)).toBeUndefined();
+  });
+
+  it("removes aborted queued waiters without stalling remaining waiters", async () => {
+    const poolKey = `queued-abort-${Date.now()}-${Math.random()}`;
+    const holderSignal = new AbortController().signal;
+    const abortedController = new AbortController();
+    const nextController = new AbortController();
+    const holder = deferred();
+    const ran: string[] = [];
+
+    const pHolder = withConcurrencyGate(poolKey, 1, holderSignal, async () => {
+      ran.push("holder");
+      await holder.promise;
+    });
+    const pAborted = withConcurrencyGate(poolKey, 1, abortedController.signal, async () => {
+      ran.push("aborted");
+    });
+    const pNext = withConcurrencyGate(poolKey, 1, nextController.signal, async () => {
+      ran.push("next");
+    });
+
+    abortedController.abort();
+    await expect(pAborted).rejects.toMatchObject({ name: "AbortError" });
+
+    holder.resolve();
+    await Promise.all([pHolder, pNext]);
+    expect(ran).toEqual(["holder", "next"]);
+
+    const pool = (globalThis as unknown as { aiBatchQueuePools?: Map<string, { active: number; waking: number; waiters: unknown[] }> })
+      .aiBatchQueuePools?.get(poolKey);
+    expect(pool?.active).toBe(0);
+    expect(pool?.waking).toBe(0);
+    expect(pool?.waiters).toHaveLength(0);
+  });
+
+  it("wakes the next waiter when a woken waiter aborts in the same tick as holder release", async () => {
+    const poolKey = `same-tick-abort-${Date.now()}-${Math.random()}`;
+    const holderSignal = new AbortController().signal;
+    const wokenAbortedController = new AbortController();
+    const tailController = new AbortController();
+    const holder = deferred();
+    const ran: string[] = [];
+
+    const pHolder = withConcurrencyGate(poolKey, 1, holderSignal, async () => {
+      ran.push("holder");
+      await holder.promise;
+      // Queue abort right before fn() returns so it runs after finally's wake()
+      // and before the woken waiter's microtask resumes.
+      queueMicrotask(() => wokenAbortedController.abort());
+    });
+    const pWokenAborted = withConcurrencyGate(poolKey, 1, wokenAbortedController.signal, async () => {
+      ran.push("woken-aborted");
+    });
+    const pTail = withConcurrencyGate(poolKey, 1, tailController.signal, async () => {
+      ran.push("tail");
+    });
+
+    holder.resolve();
+    await pHolder;
+
+    await expect(pWokenAborted).rejects.toMatchObject({ name: "AbortError" });
+    await pTail;
+    expect(ran).toEqual(["holder", "tail"]);
+
+    const pool = (globalThis as unknown as { aiBatchQueuePools?: Map<string, { active: number; waking: number; waiters: unknown[] }> })
+      .aiBatchQueuePools?.get(poolKey);
+    expect(pool?.active).toBe(0);
+    expect(pool?.waking).toBe(0);
+    expect(pool?.waiters).toHaveLength(0);
   });
 });
 

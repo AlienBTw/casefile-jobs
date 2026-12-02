@@ -26,28 +26,45 @@ export type QueueSummary = {
   cancelled: number;
 };
 
-type PoolState = { active: number; waiters: Array<() => void> };
+type PoolState = { active: number; waking: number; waiters: Array<() => void> };
 const globalForPools = globalThis as unknown as { aiBatchQueuePools?: Map<string, PoolState> };
 
 function getPool(poolKey: string): PoolState {
   const pools = (globalForPools.aiBatchQueuePools ??= new Map());
   let pool = pools.get(poolKey);
   if (!pool) {
-    pool = { active: 0, waiters: [] };
+    pool = { active: 0, waking: 0, waiters: [] };
     pools.set(poolKey, pool);
   }
   return pool;
 }
 
-async function withConcurrencyGate<T>(
+function wakeNextWaiter(pool: PoolState): void {
+  const next = pool.waiters.shift();
+  if (next) {
+    pool.waking++;
+    next();
+  }
+}
+
+/**
+ * Acquires a concurrency slot for `poolKey` (up to `limit`) while respecting `signal`,
+ * preventing microtask-gap barging, starvation, and abort-on-wakeup deadlocks.
+ */
+export async function withConcurrencyGate<T>(
   poolKey: string | undefined,
   limit: number,
   signal: AbortSignal,
   fn: () => Promise<T>,
 ): Promise<T> {
+  if (signal.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
   if (!poolKey) return fn();
+  const safeLimit = Math.max(1, Math.floor(limit));
   const pool = getPool(poolKey);
-  if (pool.active >= limit) {
+  let waited = false;
+  while (pool.active + pool.waking >= safeLimit) {
     await new Promise<void>((resolve, reject) => {
       if (signal.aborted) {
         reject(new DOMException("Aborted", "AbortError"));
@@ -63,16 +80,27 @@ async function withConcurrencyGate<T>(
         reject(new DOMException("Aborted", "AbortError"));
       };
       signal.addEventListener("abort", onAbort, { once: true });
-      pool.waiters.push(wake);
+      if (waited) {
+        pool.waiters.unshift(wake);
+      } else {
+        pool.waiters.push(wake);
+      }
     });
+    pool.waking--;
+    waited = true;
+    if (signal.aborted) {
+      if (pool.active + pool.waking < safeLimit) {
+        wakeNextWaiter(pool);
+      }
+      throw new DOMException("Aborted", "AbortError");
+    }
   }
   pool.active++;
   try {
     return await fn();
   } finally {
     pool.active--;
-    const next = pool.waiters.shift();
-    if (next) next();
+    wakeNextWaiter(pool);
   }
 }
 
