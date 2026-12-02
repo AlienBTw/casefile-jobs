@@ -231,4 +231,51 @@ describe("posting-groups", () => {
     expect(fromApp.skills).toEqual(["FastAPI"]);
     expect(fromApp.requirements).toEqual(["FastAPI experience"]);
   });
+
+  it("keeps C++, C#, .NET and the JS frameworks distinct, and leaves a different role out", () => {
+    const cpp = offer({
+      id: "cpp",
+      title: "Senior C++ Engineer (m/w/d)",
+      company: "Alpha",
+      skills: ["C++", "C#", ".NET", "Node.js", "Next.js", "Vue.js", "React.js", ""],
+      requirements: ["Ship services in C++ and .NET", "12"],
+    });
+    const twin = offer({
+      id: "twin",
+      title: "Senior C++ Engineer",
+      company: "Beta",
+      skills: ["C++", "C#", ".NET"],
+      requirements: ["C++ services"],
+    });
+    const florist = offer({ id: "flowers", title: "Florist", company: "Gamma", skills: ["Bouquets"] });
+    const blank = offer({ id: "blank", title: "   ", company: "  " });
+
+    const groups = suggestOfferGroups([cpp, twin, florist, blank]);
+    const clustered = groups.flatMap((group) => group.members.map((member) => member.id));
+    expect(clustered).toEqual(expect.arrayContaining(["cpp", "twin"]));
+    expect(clustered).not.toContain("flowers");
+    expect(groups.every((group) => group.suggestedName.length > 0)).toBe(true);
+  });
+
+  it("rejects a different profile, a seniority clash, and a weak requirement overlap", () => {
+    const base = offer({
+      id: "base",
+      title: "Senior Backend Engineer",
+      skills: ["Go"],
+      requirements: ["Design Go services"],
+      description: "Go services for payments",
+    });
+    expect(compareOffers(base, offer({ id: "other-profile", title: base.title, profileId: "profile-2" }))).toBeNull();
+    expect(compareOffers(base, offer({ id: "intern", title: "Intern Backend Engineer", skills: ["Go"], requirements: ["Design Go services"] }))).toBeNull();
+    expect(
+      compareOffers(base, offer({ id: "unrelated", title: "Senior Florist", skills: ["Bouquets"], requirements: ["Arrange flowers for events"] })),
+    ).toBeNull();
+
+    const titled = offer({ id: "d1", title: "Payments Backend Engineer", description: "Go services for payments and ledgers" });
+    const titledTwin = offer({ id: "d2", title: "Payments Backend Engineer", company: "Other", description: "Go services for payments and refunds" });
+    expect(compareOffers(titled, titledTwin)?.reason).toBe("Similar role title across companies");
+    const described = suggestOfferGroups([titled, titledTwin]);
+    expect(described).toHaveLength(1);
+    expect(described[0].reason).toContain("2 companies");
+  });
 });
