@@ -15,11 +15,13 @@ import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";
 import { setApplicationAttachments } from "@/lib/profile-documents/actions";
 import {
+  documentDownloadFileName,
   formatDocumentBytes,
   GMAIL_MAX_MESSAGE_BYTES,
   PROFILE_DOCUMENT_CATEGORY_LABELS,
 } from "@/lib/profile-documents/constants";
 import type { ApplicationDocumentAttachment } from "@/lib/profile-documents/data";
+import { fetchAndSaveProfileDocument } from "@/lib/profile-documents/download";
 
 import { SendWithGmail, type GmailSender } from "./send-with-gmail";
 import { aboutWords } from "./tabs";
@@ -75,7 +77,14 @@ export function EmailTab({
   before?: ReactNode;
 }) {
   const [docs, setDocs] = useState(profileDocuments);
+  const [prevProfileDocuments, setPrevProfileDocuments] = useState(profileDocuments);
+  if (prevProfileDocuments !== profileDocuments) {
+    setPrevProfileDocuments(profileDocuments);
+    setDocs(profileDocuments);
+  }
   const [savingDocs, setSavingDocs] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
 
   const selectedDocs = docs.filter((doc) => doc.attached);
   const selectedRawBytes = selectedDocs.reduce((sum, doc) => sum + doc.sizeBytes, 0);
@@ -85,6 +94,7 @@ export function EmailTab({
 
   const toggleDoc = async (docId: string, checked: boolean) => {
     const previous = docs;
+    const target = docs.find((doc) => doc.id === docId);
     const next = docs.map((doc) => (doc.id === docId ? { ...doc, attached: checked } : doc));
     setDocs(next);
     setSavingDocs(true);
@@ -93,8 +103,23 @@ export function EmailTab({
       documentIds: next.filter((doc) => doc.attached).map((doc) => doc.id),
     });
     setSavingDocs(false);
-    if (!toastResult(result).ok) {
+    const checkedResult = toastResult(result);
+    if (!checkedResult.ok) {
       setDocs(previous);
+      setStatusMessage(checkedResult.error);
+    } else if (target) {
+      setStatusMessage(checked ? `Attached ${target.title}.` : `Removed ${target.title}.`);
+    }
+  };
+
+  const handleDownloadDoc = async (doc: ApplicationDocumentAttachment) => {
+    if (downloadingId === doc.id) return;
+    setDownloadingId(doc.id);
+    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc));
+    setDownloadingId(null);
+    if (!result.ok) {
+      toast(result.error);
+      setStatusMessage(result.error);
     }
   };
   if (!units) {
@@ -128,6 +153,9 @@ export function EmailTab({
   const fromGmail = gmail?.sender.from ?? null;
   return (
     <div className="flex flex-1 flex-col items-center gap-4 overflow-auto bg-canvas px-10 pt-11 pb-[var(--composer-space,4rem)]">
+      <div className="sr-only" aria-live="polite" role="status">
+        {statusMessage}
+      </div>
       {before}
       <div className="flex w-full max-w-[820px] flex-wrap items-center justify-between gap-x-3 gap-y-1 text-meta text-muted">
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -211,6 +239,12 @@ export function EmailTab({
               key={doc.id}
               href={`/api/profile/documents/${doc.id}`}
               download
+              aria-label={`Download ${doc.title}`}
+              aria-disabled={downloadingId === doc.id || undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDownloadDoc(doc);
+              }}
               className={buttonClassName("secondary", "sm", "max-w-[260px] gap-2 font-normal")}
             >
               <FileText size={14} aria-hidden="true" className="flex-none text-muted" />
@@ -233,7 +267,7 @@ export function EmailTab({
                 subject={subject}
                 attachments={[
                   ...[attachments.resume, attachments.letter].filter((name): name is string => name !== null),
-                  ...selectedDocs.map((doc) => doc.originalName || doc.title),
+                  ...selectedDocs.map((doc) => documentDownloadFileName(doc)),
                 ]}
                 sentBefore={gmail.sentBefore}
               />

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { deleteProfileDocument, renameProfileDocument } from "@/lib/profile-documents/actions";
 import {
+  documentDownloadFileName,
   formatDocumentBytes,
   PROFILE_DOCUMENT_ACCEPT,
   PROFILE_DOCUMENT_ACCEPTED_LABEL,
@@ -20,6 +21,7 @@ import {
   type ProfileDocumentCategory,
 } from "@/lib/profile-documents/constants";
 import type { ProfileDocumentQuota, ProfileDocumentView } from "@/lib/profile-documents/data";
+import { fetchAndSaveProfileDocument } from "@/lib/profile-documents/download";
 
 export function DocumentsSection({
   documents,
@@ -41,7 +43,9 @@ export function DocumentsSection({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editCategory, setEditCategory] = useState<ProfileDocumentCategory>("other");
+  const [editError, setEditError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<ProfileDocumentView | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -124,11 +128,13 @@ export function DocumentsSection({
     setEditingId(doc.id);
     setEditTitle(doc.title);
     setEditCategory(doc.category);
+    setEditError(null);
     setError(null);
   };
 
   const saveEdit = async (doc: ProfileDocumentView) => {
     if (savingId) return;
+    setEditError(null);
     setSavingId(doc.id);
     const result = await renameProfileDocument({
       id: doc.id,
@@ -136,22 +142,41 @@ export function DocumentsSection({
       category: editCategory,
     });
     setSavingId(null);
-    const checked = toastResult(result);
-    if (!checked.ok) return;
+    if (!result.ok) {
+      const message = result.fieldErrors?.title?.[0] ?? result.error;
+      setEditError(message);
+      setStatusMessage(message);
+      toast(message);
+      return;
+    }
+    if (result.toast) toast(result.toast);
 
     const nextDocs = documents.map((entry) =>
       entry.id === doc.id
         ? {
             ...entry,
-            title: checked.data.title,
+            title: result.data.title,
             category: editCategory,
-            updatedAt: checked.data.updatedAt,
+            updatedAt: result.data.updatedAt,
           }
         : entry,
     );
     onDocumentsChange(nextDocs, quota);
     setEditingId(null);
-    setStatusMessage(`Updated ${checked.data.title}.`);
+    setStatusMessage(`Updated ${result.data.title}.`);
+  };
+
+  const handleDownload = async (doc: ProfileDocumentView) => {
+    if (downloadingId === doc.id) return;
+    setError(null);
+    setDownloadingId(doc.id);
+    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc));
+    setDownloadingId(null);
+    if (!result.ok) {
+      setError(result.error);
+      setStatusMessage(result.error);
+      toast(result.error);
+    }
   };
 
   const confirmDelete = async () => {
@@ -266,12 +291,22 @@ export function DocumentsSection({
             return (
               <Card key={doc.id} className="flex flex-col gap-3">
                 {isEditing ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void saveEdit(doc);
+                    }}
+                    className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                  >
                     <Input
                       label="Document name"
                       value={editTitle}
+                      error={editError ?? undefined}
                       disabled={isSaving}
-                      onChange={(event) => setEditTitle(event.target.value)}
+                      onChange={(event) => {
+                        setEditTitle(event.target.value);
+                        if (editError) setEditError(null);
+                      }}
                     />
                     <Select
                       label="Category"
@@ -286,14 +321,23 @@ export function DocumentsSection({
                       ))}
                     </Select>
                     <div className="sm:col-span-2 flex items-center gap-2">
-                      <Button size="sm" disabled={isSaving} onClick={() => void saveEdit(doc)}>
+                      <Button type="submit" size="sm" disabled={isSaving}>
                         {isSaving ? "Saving…" : "Save"}
                       </Button>
-                      <Button variant="secondary" size="sm" disabled={isSaving} onClick={() => setEditingId(null)}>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={isSaving}
+                        onClick={() => {
+                          setEditingId(null);
+                          setEditError(null);
+                        }}
+                      >
                         Cancel
                       </Button>
                     </div>
-                  </div>
+                  </form>
                 ) : (
                   <div className="flex flex-wrap items-center gap-4">
                     <div className="flex min-w-[200px] flex-1 items-start gap-3">
@@ -316,10 +360,16 @@ export function DocumentsSection({
                       <a
                         href={`/api/profile/documents/${doc.id}`}
                         download
+                        aria-label={`Download ${doc.title}`}
+                        aria-disabled={downloadingId === doc.id || undefined}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void handleDownload(doc);
+                        }}
                         className={buttonClassName("secondary", "sm")}
                       >
                         <Download size={14} aria-hidden="true" />
-                        Download
+                        {downloadingId === doc.id ? "Downloading…" : "Download"}
                       </a>
                       <Button
                         variant="secondary"
