@@ -151,6 +151,7 @@ describe("the Agent screen's data (E16-6)", () => {
       limitReached: true,
       nextEligibility: "Cap too low",
       limitProblem: expect.stringContaining("exceeds your daily cap of 1 per portal"),
+      nextRun: null,
     });
   });
 

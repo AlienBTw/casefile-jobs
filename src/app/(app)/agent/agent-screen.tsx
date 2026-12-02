@@ -112,6 +112,8 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
   const selected = shown.find((candidate) => candidate.id === selectedId) ?? shown[0] ?? null;
   const enabled = view.searches.filter((entry) => entry.enabled);
   const left = view.budget.map((portal) => Math.max(0, view.maxRequestsPerPortalPerDay - portal.used));
+  const nextRunChip = view.nextRun ? `Next run ${view.nextRun}` : view.enabled ? "Blocked — cap too low" : "Off";
+  const nextRunFact = view.nextRun ?? (view.enabled ? "Blocked (cap too low)" : "Off");
 
   return (
     <div className={listingScreen}>
@@ -129,7 +131,7 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
         <SourceBar
           label="Agent"
           icon={<Bot size={16} />}
-          chips={[...enabled.map((entry) => entry.name), view.nextRun ? `Next run ${view.nextRun}` : "Off"]}
+          chips={[...enabled.map((entry) => entry.name), nextRunChip]}
           note={
             running ? (
               <span role="status">{run?.step ?? "Starting the run…"}</span>
@@ -159,7 +161,7 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
                 {enabled.length} of {view.searches.length}
               </Fact>
               <Fact label="Last run">{view.lastRun ? view.lastRun.at : "Not yet"}</Fact>
-              <Fact label="Next run">{view.nextRun ?? "Off"}</Fact>
+              <Fact label="Next run">{nextRunFact}</Fact>
               <Fact label="Estimated daily requests">
                 {view.estimatedDailyRequests} per portal ({enabled.length} enabled {enabled.length === 1 ? "search" : "searches"})
               </Fact>

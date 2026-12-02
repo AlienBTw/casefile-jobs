@@ -150,10 +150,27 @@ describe("durable source-request budget", () => {
   });
 
   it("skips scheduled runs without looping when the daily cap is smaller than the enabled batch", async () => {
-    await saveSettings({ agentEnabled: true, agentMaxRequestsPerPortalPerDay: 1, portals: FREEHIRE_ON });
+    await saveSettings({ agentEnabled: true, agentHour: 7, agentMaxRequestsPerPortalPerDay: 1, portals: FREEHIRE_ON });
     await saveAgentSearch({ name: "Search 1", query: { ...EMPTY_QUERY, keywords: "Job 1", country: "nl" }, sort: 0, enabled: true });
     await saveAgentSearch({ name: "Search 2", query: { ...EMPTY_QUERY, keywords: "Job 2", country: "nl" }, sort: 1, enabled: true });
+    const runs = (await loadSettings()).agentRuns;
+    const over = slots(2, "FREEHIRE");
+    const blocked = { mode: "daily" as const, hour: 7, intervalMinutes: 60, maxRequestsPerPortalPerDay: 1 };
+    expect(nextSourceBudgetAt(runs, now, over, 1)).toBeNull();
+    expect(nextAgentRun(now, blocked, "UTC", runs, over)).toBeNull();
+    expect(nextAgentRun(now, { ...blocked, mode: "interval" }, "UTC", runs, over)).toBeNull();
     expect(await startDueRun(now)).toBeNull();
-    expect(await reserveRun(now, false, slots(2, "FREEHIRE"), "UTC", 1)).toContain("exceeds your daily cap of 1 per portal");
+    const { startJob } = await import("@/lib/jobs/runner");
+    vi.mocked(startJob).mockClear();
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    try {
+      await checkAgentSchedule();
+      expect(startJob).not.toHaveBeenCalled();
+      expect(timer.mock.calls.filter((call) => typeof call[1] === "number")).toEqual([]);
+    } finally {
+      for (const result of timer.mock.results) if (result.type === "return") clearTimeout(result.value);
+      timer.mockRestore();
+    }
+    expect(await reserveRun(now, false, over, "UTC", 1)).toContain("exceeds your daily cap of 1 per portal");
   });
 });

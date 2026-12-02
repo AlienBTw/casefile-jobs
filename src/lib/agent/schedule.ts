@@ -77,12 +77,15 @@ const globalForAgent = globalThis as unknown as {
 export async function checkAgentSchedule(): Promise<void> {
   await startDueRun();
   if (globalForAgent.agentBudgetTimer) clearTimeout(globalForAgent.agentBudgetTimer);
+  globalForAgent.agentBudgetTimer = undefined;
   const now = new Date();
   const settings = await loadSettings();
   if (!settings.agentEnabled || !scheduledRunDue(now, scheduleConfigOf(settings), await lastKnownTimeZone(), settings.agentRuns)) return;
-  const wait =
-    nextSourceBudgetAt(settings.agentRuns, now, await agentSlots(), settings.agentMaxRequestsPerPortalPerDay).getTime() -
-    now.getTime();
+  // A batch that can never fit the cap has no expiry to wake for. The minute
+  // poll still notices once the user raises the cap or disables a search.
+  const eligible = nextSourceBudgetAt(settings.agentRuns, now, await agentSlots(), settings.agentMaxRequestsPerPortalPerDay);
+  if (eligible === null) return;
+  const wait = eligible.getTime() - now.getTime();
   if (wait > 0 && wait <= EVERY_MS) {
     globalForAgent.agentBudgetTimer = setTimeout(
       () => void checkAgentSchedule().catch((error: unknown) => logServerError("job agent schedule", error)),

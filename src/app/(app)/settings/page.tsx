@@ -9,6 +9,7 @@ import { isDesktopApp } from "@/lib/desktop";
 import { loadSearch } from "@/lib/posting-searches";
 import { agentPortals, agentSlots } from "@/lib/agent/run";
 import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
+import { batchExceedsPortalCap, runLimitProblem } from "@/lib/agent/runs";
 import { listAgentSearches } from "@/lib/agent/searches";
 import { formatDateTime } from "@/lib/dates";
 import { providerOption } from "@/lib/ai/provider-options";
@@ -57,6 +58,26 @@ import { listChannels, listDeliveries } from "@/lib/notifications/store";
 
 export const metadata: Metadata = { title: "Settings" };
 
+/** Next run for Settings → Job agent, or the cap block when the batch can never fit. */
+async function agentScheduleView(settings: Awaited<ReturnType<typeof loadSettings>>) {
+  const now = new Date();
+  const [timeZone, slots] = await Promise.all([lastKnownTimeZone(), agentSlots()]);
+  const capExceeded = batchExceedsPortalCap(slots, settings.agentMaxRequestsPerPortalPerDay);
+  const nextAt = settings.agentEnabled ? nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns, slots) : null;
+  return {
+    timeZone,
+    nextRun: nextAt ? formatDateTime(nextAt, timeZone, now) : null,
+    capProblem: capExceeded
+      ? runLimitProblem(settings.agentRuns, now, {
+          manual: false,
+          slots,
+          timeZone,
+          maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+        })
+      : null,
+  };
+}
+
 /** Settings (PRD §6.8); the section is in `?section=` (E10-1), and without one the overview (E34-2). */
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
   const params = await searchParams;
@@ -93,20 +114,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             maxDrafts: settings.agentMaxDrafts,
             autoDraft: settings.agentAutoDraft,
           }}
-          nextRun={
-            settings.agentEnabled
-              ? formatDateTime(
-                  nextAgentRun(
-                    new Date(),
-                    scheduleConfigOf(settings),
-                    await lastKnownTimeZone(),
-                    settings.agentRuns,
-                    await agentSlots(),
-                  ),
-                  await lastKnownTimeZone(),
-                )
-              : null
-          }
+          {...await agentScheduleView(settings)}
           searches={await listAgentSearches()}
           suggestedQuery={(await loadSearch())?.query}
           profiles={await Promise.all((await listProfiles()).map(async (profile) => ({ ...profile, defaults: await profileSearchDefaults(profile.id) })))}
@@ -114,7 +122,6 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
           sources={agentPortals(await loadJobSearchConfig())}
           scoring={await scoringReadiness()}
           countries={COUNTRIES}
-          timeZone={await lastKnownTimeZone()}
           onlyWhileOpen={isDesktopApp()}
         />
       ) : section === "notifications" ? (

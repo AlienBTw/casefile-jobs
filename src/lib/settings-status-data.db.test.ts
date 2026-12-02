@@ -4,6 +4,7 @@ import { EMPTY_QUERY } from "@/lib/job-search/search";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase } from "@/test/db";
 
+import { problemsBanner } from "./settings-status";
 import { aiRunsLocally, currentAiTest, loadSettingsStatus, runFailed } from "./settings-status-data";
 
 const db = vi.hoisted(() => ({ client: undefined as ReturnType<typeof createTestClient> | undefined }));
@@ -86,5 +87,31 @@ describe("loadSettingsStatus (E34-1)", () => {
     }
     const { agent } = await loadSettingsStatus(now);
     expect(agent.meta).toBe("Next run Wed 18 Nov, 08:00");
+  });
+
+  it("reports a blocked agent when one batch exceeds the daily portal cap", async () => {
+    await saveSettings({
+      provider: "LOCAL",
+      model: "llama3",
+      agentEnabled: true,
+      agentMaxRequestsPerPortalPerDay: 1,
+      portals: { FREEHIRE: { on: true, fields: {}, acceptedAt: null } },
+    });
+    for (let index = 0; index < 2; index++) {
+      await prisma().agentSearch.create({
+        data: { name: `Search ${index}`, query: { ...EMPTY_QUERY, keywords: "designer", country: "nl" }, enabled: true, sort: index },
+      });
+    }
+    const status = await loadSettingsStatus(now);
+    expect(status.agent).toMatchObject({
+      tone: "look",
+      note: "Cap too low",
+      problem: { summary: "enabled searches exceed the per-portal daily cap", fix: "Adjust in Settings → Job agent" },
+    });
+    expect(status.agent.meta).toMatch(/exceeds your daily cap of 1 per portal/);
+    expect(status.agent.meta).toMatch(/disable a search/);
+    expect(`${status.agent.state} ${status.agent.meta} ${status.agent.note}`).not.toMatch(/Next run|Waiting for its first run/);
+    expect(problemsBanner(status)?.fix).toEqual({ label: "Adjust in Settings → Job agent", section: "agent" });
+    expect(problemsBanner(status)?.summary).toContain("Enabled searches exceed the per-portal daily cap");
   });
 });

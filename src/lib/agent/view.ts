@@ -86,7 +86,7 @@ export type AgentView = {
   /** Detailed limit explanation when the batch exceeds the configured daily cap. */
   limitProblem?: string | null;
   lastRun: { at: string; message: string | null } | null;
-  /** In the user's zone; null while the agent is off. */
+  /** In the user's zone; null while the agent is off or blocked by a daily cap that the batch can never fit. */
   nextRun: string | null;
   /** A run queued or running, to follow. */
   runJobId: string | null;
@@ -192,7 +192,11 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
         maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
       })
     : null;
+  let nextEligibility = "Now";
+  if (capExceeded || eligible === null) nextEligibility = "Cap too low";
+  else if (eligible > now) nextEligibility = formatDateTime(eligible, timeZone, now);
   const schedule = scheduleConfigOf(settings);
+  const nextAt = settings.agentEnabled ? nextAgentRun(now, schedule, timeZone, settings.agentRuns, slots) : null;
   const enabledSearchCount = searches.filter((search) => search.enabled).length;
   const covers = agentCoversOf(settings);
   const bestFirst = (rows: typeof scored) => rows.map((candidate) => ({ candidate, coverage: candidateCoverage(candidate), at: candidate.createdAt.getTime() })).sort(byBestFit).map(({ candidate }) => candidate);
@@ -211,7 +215,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     searches,
     searchWatermarks,
     budget: agentPortals(config).map((portal) => ({ portal, name: sourceInfo(portal).name, used: sourceRequestsInPastDay(settings.agentRuns, now, portal) })),
-    nextEligibility: capExceeded ? "Cap too low" : eligible > now ? formatDateTime(eligible, timeZone, now) : "Now",
+    nextEligibility,
     timeZone,
     searchHistory: searches.flatMap((search) => {
       const run = settings.agentRuns.find((run) => run.searches?.some((result) => result.searchId === search.id));
@@ -230,10 +234,10 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     maxDrafts: settings.agentMaxDrafts,
     setupProblem,
     setupSection: setupProblem ? sectionOf(setupProblem) : null,
-    limitReached: capExceeded || eligible > now,
+    limitReached: capExceeded || eligible === null || eligible > now,
     limitProblem: capProblem,
     lastRun: last ? { at: formatDateTime(new Date(last.at), timeZone, now), message: last.message } : null,
-    nextRun: settings.agentEnabled ? formatDateTime(nextAgentRun(now, schedule, timeZone, settings.agentRuns, slots), timeZone, now) : null,
+    nextRun: nextAt ? formatDateTime(nextAt, timeZone, now) : null,
     runJobId: runJobs[0]?.id ?? null,
     // Best fit first (E32-2).
     drafts: bestFirst(candidates).map(view),

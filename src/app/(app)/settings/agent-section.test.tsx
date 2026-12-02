@@ -267,6 +267,16 @@ describe("Settings → Job agent", () => {
     expect(screen.getByText(/exceeds your cap of 24/)).toBeInTheDocument();
   });
 
+  it("says the next run is blocked when the enabled batch exceeds the daily cap", () => {
+    const capProblem = "The agent needs 2 requests to JSearch per run, which exceeds your daily cap of 1 per portal. Raise the cap or disable a search in Settings → Job agent.";
+    open({ initial: { ...initial, enabled: true, maxRequestsPerPortalPerDay: 1 }, nextRun: null, capProblem });
+    const schedule = screen.getByText(/Next scheduled run:/).parentElement;
+    expect(schedule).toHaveTextContent("Blocked (cap too low)");
+    expect(schedule).not.toHaveTextContent("Due now");
+    expect(schedule).not.toHaveTextContent("Updating...");
+    expect(screen.getByRole("note")).toHaveTextContent("Raise the daily cap below, or disable a search above.");
+  });
+
   it("rolls back custom-to-preset, custom interval, and daily cap changes on save failure and validates daily cap", async () => {
     const user = userEvent.setup();
     open({ initial: { ...initial, enabled: false, scheduleMode: "interval", intervalMinutes: 45 }, nextRun: null });

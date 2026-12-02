@@ -55,6 +55,14 @@ const clock = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const isPresetInterval = (minutes: number) => (AGENT_INTERVAL_PRESETS as readonly number[]).includes(minutes);
 
+/** This screen is already Job agent, so point at the cap field below and the searches above. */
+function capBlockedNote(problem: string): string {
+  const detail = problem.replace(/\s*Raise the cap or disable a search in Settings → Job agent\.$/, "").trim();
+  const instruction = "Raise the daily cap below, or disable a search above.";
+  if (!detail) return instruction;
+  return `${detail.endsWith(".") ? detail : `${detail}.`} ${instruction}`;
+}
+
 function parseStrictInt(raw: string, min: number, max: number, rangeMessage: string): { ok: true; value: number } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) return { ok: false, error: rangeMessage };
@@ -69,6 +77,7 @@ function parseStrictInt(raw: string, min: number, max: number, rangeMessage: str
 export function AgentSection({
   initial,
   nextRun = null,
+  capProblem = null,
   source,
   sources,
   scoring,
@@ -80,8 +89,13 @@ export function AgentSection({
   profiles = [],
 }: {
   initial: AgentSettings;
-  /** Formatted next scheduled run in `timeZone`, or null when off. */
+  /** Formatted next scheduled run in `timeZone`, or null when off or blocked by the daily cap. */
   nextRun?: string | null;
+  /**
+   * Set when the enabled batch needs more requests to one portal than the daily cap allows.
+   * Null while a save is still refreshing, so turning the agent on can show "Updating...".
+   */
+  capProblem?: string | null;
   /** The source in Settings → Job search; null while job search is off. */
   source: JobSource | null;
   /** The portals the agent asks, which its search form follows (#517). */
@@ -208,6 +222,12 @@ export function AgentSection({
       </Card>
 
       <RecurringSearches initial={searches} suggestedQuery={suggestedQuery} sources={sources} countries={countries} profiles={profiles} />
+
+      {settings.enabled && capProblem && (
+        <p role="note" className="rounded-card bg-warning-surface px-4 py-3 text-meta text-warning">
+          {capBlockedNote(capProblem)}
+        </p>
+      )}
 
       <Card padding="none" className="grid gap-x-[18px] gap-y-5 px-7 py-[26px] sm:grid-cols-2">
         <div className="flex flex-col gap-1.5 sm:col-span-2">
@@ -346,7 +366,7 @@ export function AgentSection({
         <div aria-live="polite" className="flex flex-col gap-1 border-t border-line pt-4 text-meta text-muted sm:col-span-2">
           <p>
             <strong className="font-medium text-ink">Next scheduled run:</strong>{" "}
-            {settings.enabled ? (nextRun ?? "Updating...") : "Off"}
+            {settings.enabled ? (capProblem ? "Blocked (cap too low)" : (nextRun ?? "Updating...")) : "Off"}
           </p>
           <p>
             <strong className="font-medium text-ink">Estimated daily requests:</strong>{" "}
