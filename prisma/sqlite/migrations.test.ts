@@ -150,4 +150,32 @@ describe("the SQLite migrations", () => {
       db.close();
     }
   });
+
+  it("keeps a connector authorization code's id once, so a second insert loses", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "");
+      db.exec(`INSERT INTO "ConnectorAuthCode" ("jti", "expiresAt") VALUES ('code-1', '2026-12-02T13:05:00Z')`);
+      expect(() => db.exec(`INSERT INTO "ConnectorAuthCode" ("jti", "expiresAt") VALUES ('code-1', '2026-12-02T13:06:00Z')`)).toThrow();
+      expect(one(db, `SELECT COUNT(*) AS count FROM "ConnectorAuthCode"`)).toEqual({ count: 1 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps each connector refresh token id once", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "");
+      db.exec(
+        `INSERT INTO "ConnectorRefreshToken" ("jti", "familyId", "clientId", "expiresAt") VALUES ('refresh-1', 'family-1', 'client', '2026-12-02T13:05:00Z')`,
+      );
+      expect(() =>
+        db.exec(`INSERT INTO "ConnectorRefreshToken" ("jti", "familyId", "clientId", "expiresAt") VALUES ('refresh-1', 'family-2', 'client', '2026-12-02T13:06:00Z')`),
+      ).toThrow();
+      expect(one(db, `SELECT "scope", "rotatedAt" FROM "ConnectorRefreshToken" WHERE "jti" = 'refresh-1'`)).toEqual({ scope: "dossier", rotatedAt: null });
+    } finally {
+      db.close();
+    }
+  });
 });

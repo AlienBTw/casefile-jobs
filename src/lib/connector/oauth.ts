@@ -4,25 +4,91 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { jwtVerify, SignJWT } from "jose";
 
+import { Prisma } from "@/generated/prisma/client";
 import { passwordFingerprint } from "@/lib/auth/session";
+import { lockForTransaction } from "@/lib/db-lock";
 import { deriveKey } from "@/lib/keys";
-import { loadSettings } from "@/lib/settings-data";
+import { prisma } from "@/lib/prisma";
 import { isPrivateHost } from "@/lib/private-host";
+import { loadSettings } from "@/lib/settings-data";
 
 // Sign-in for the Claude connector (#221, src/app/api/mcp): a small OAuth 2.1
 // authorization server, as Claude's custom connectors expect it, with
 // Dynamic Client Registration and PKCE (S256 only). Adapted from Anirudh
-// Sharma's fork of Dossier. It keeps nothing in the database: clients, codes
-// and tokens are signed with keys derived from DOSSIER_SECRET, and every one
-// carries a fingerprint of DOSSIER_PASSWORD and the time the connector was
-// turned on (connectorEnabledAt). So a new password, a new secret, Disconnect
-// Claude or turning the connector off and on signs Claude out.
+// Sharma's fork of Dossier. Clients and tokens are signed with keys derived
+// from DOSSIER_SECRET, and every one carries a fingerprint of DOSSIER_PASSWORD
+// and the time the connector was turned on (connectorEnabledAt). So a new
+// password, a new secret, Disconnect all apps, or turning the connector off
+// and on signs every app out. A code's id is kept until the code would have
+// expired, so the same code can be exchanged only once. A refresh token's id
+// is kept too: using it issues a new one and the old one stops working. Using
+// an already-rotated refresh token again revokes that whole sign-in. A refresh
+// token from before this was stored still works for its first rotation.
 
 /** Where Claude's hosted apps (claude.ai, Desktop, mobile) come back to after sign-in. */
 const HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
 
-/** What a token lets Claude do; there's only one thing. */
+/** Legacy full access. An app that asks for no scope still gets this, so existing clients keep working. */
 export const SCOPE = "dossier";
+/** Read profiles, applications and postings. A write token includes this. */
+export const SCOPE_READ = "dossier:read";
+/** Search, score, save and change status. Includes reading. */
+export const SCOPE_WRITE = "dossier:write";
+export const SCOPES_SUPPORTED = [SCOPE, SCOPE_READ, SCOPE_WRITE] as const;
+const KNOWN_SCOPES = new Set<string>(SCOPES_SUPPORTED);
+
+/**
+ * The scope an authorization request is granted. Asking for nothing grants
+ * `dossier` (full access), which is what clients did before read and write existed.
+ */
+export function grantScope(requested: string | null | undefined): { scope: string } | { error: string } {
+  const parts = [...new Set((requested ?? "").trim().split(/\s+/).filter(Boolean))];
+  if (parts.length === 0) return { scope: SCOPE };
+  const unknown = parts.filter((part) => !KNOWN_SCOPES.has(part));
+  if (unknown.length > 0) return { error: `Casefile Jobs doesn't offer ${unknown.join(" ")}. Ask for dossier:read, dossier:write, or dossier.` };
+  if (parts.includes(SCOPE)) return { scope: SCOPE };
+  return { scope: [SCOPE_READ, SCOPE_WRITE].filter((part) => parts.includes(part)).join(" ") };
+}
+
+/** Scope stored on a token. A missing or unknown scope is not full access. */
+export function tokenScope(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const granted = grantScope(value);
+  return "error" in granted ? null : granted.scope;
+}
+
+/** Whether `granted` may read, or may change. `dossier:write` may read. `dossier` may do both. */
+export function scopeAllows(granted: string, need: "read" | "write"): boolean {
+  const parts = new Set(granted.split(/\s+/).filter(Boolean));
+  if (parts.has(SCOPE)) return true;
+  if (need === "read") return parts.has(SCOPE_READ) || parts.has(SCOPE_WRITE);
+  return parts.has(SCOPE_WRITE);
+}
+
+export const scopeList = (granted: string) => granted.split(/\s+/).filter(Boolean);
+
+/** What the consent page says the app will be able to do. */
+export function connectionSummary(scope: string): { lead: string; can: string[]; limit: string | null } {
+  if (scopeAllows(scope, "write")) {
+    return {
+      lead: scope === SCOPE ? "It didn't ask for a narrower permission, so Allow gives it full access." : "It asked to read and change your job search.",
+      can: [
+        "search for jobs on the portals you've switched on, and score postings against your profile",
+        "read your profile and your applications, with their resumes and cover letters, but not your contact details or notes",
+        "save applications it writes for you as drafts, and change their status",
+      ],
+      limit: null,
+    };
+  }
+  return {
+    lead: "It asked to only read.",
+    can: [
+      "read your profile and your applications, with their resumes and cover letters, but not your contact details or notes",
+      "read job postings already in Casefile Jobs",
+    ],
+    limit: "It can't search for jobs, save anything, or change a status.",
+  };
+}
 
 const ACCESS_TOKEN_SECONDS = 60 * 60;
 const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
@@ -90,9 +156,14 @@ function sameRedirect(registered: string, given: string): boolean {
   }
 }
 
-async function sign(kind: TokenKind, claims: Record<string, unknown>, seconds: number | null): Promise<string> {
-  const jwt = new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setAudience(AUDIENCE[kind]).setIssuedAt().setJti(randomUUID());
+async function sign(kind: TokenKind, claims: Record<string, unknown>, seconds: number | null, jti = randomUUID()): Promise<string> {
+  const jwt = new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setAudience(AUDIENCE[kind]).setIssuedAt().setJti(jti);
   return (seconds === null ? jwt : jwt.setExpirationTime(`${seconds}s`)).sign(key(kind));
+}
+
+/** Advisory-lock key. PostgreSQL serializes refreshes of one token; SQLite already runs one transaction at a time. */
+function lockKey(name: string): number {
+  return createHash("sha256").update(name).digest().readInt32BE(0);
 }
 
 async function verify(kind: TokenKind, token: string | null | undefined): Promise<Record<string, unknown> | null> {
@@ -145,11 +216,13 @@ export class OAuthError extends Error {
   }
 }
 
-/** The one-time code handed back once the user allows Claude in, valid for five minutes. */
-export async function issueCode(grant: { clientId: string; redirectUri: string; codeChallenge: string; resource: string }): Promise<string> {
+/** The one-time code handed back once the user allows an app in, valid for five minutes. No scope asked means full access. */
+export async function issueCode(grant: { clientId: string; redirectUri: string; codeChallenge: string; resource: string; scope?: string }): Promise<string> {
   const current = await stamp();
   if (!current) throw new OAuthError("invalid_request", "The MCP connector is off.");
-  return sign("code", { cid: grant.clientId, uri: grant.redirectUri, chl: grant.codeChallenge, res: grant.resource, ...current }, CODE_SECONDS);
+  const granted = grantScope(grant.scope ?? "");
+  if ("error" in granted) throw new OAuthError("invalid_request", granted.error);
+  return sign("code", { cid: grant.clientId, uri: grant.redirectUri, chl: grant.codeChallenge, res: grant.resource, scope: granted.scope, ...current }, CODE_SECONDS);
 }
 
 /** S256: the challenge is the verifier's SHA-256, base64url-encoded. */
@@ -159,40 +232,135 @@ export function challengeOf(verifier: string): string {
 
 export type TokenPair = { access_token: string; refresh_token: string; token_type: "Bearer"; expires_in: number; scope: string };
 
-async function tokens(clientId: string, resource: string, current: { pwd: string; gen: string }): Promise<TokenPair> {
+type Stamp = { pwd: string; gen: string };
+type TokenDb = Prisma.TransactionClient | typeof prisma;
+
+/**
+ * Issues the current refresh token in `familyId` and the access token that goes with it.
+ * The refresh row is written before the token is returned, so a replay can find it.
+ */
+async function issueTokens(db: TokenDb, clientId: string, resource: string, current: Stamp, familyId: string, scope = SCOPE): Promise<TokenPair> {
+  const refreshJti = randomUUID();
+  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_SECONDS * 1000);
+  await db.connectorRefreshToken.create({ data: { jti: refreshJti, familyId, clientId, resource, scope, expiresAt } });
   return {
-    access_token: await sign("access", { cid: clientId, res: resource, scope: SCOPE, ...current }, ACCESS_TOKEN_SECONDS),
-    refresh_token: await sign("refresh", { cid: clientId, res: resource, ...current }, REFRESH_TOKEN_SECONDS),
+    access_token: await sign("access", { cid: clientId, res: resource, scope, fam: familyId, ...current }, ACCESS_TOKEN_SECONDS),
+    refresh_token: await sign("refresh", { cid: clientId, res: resource, scope, fam: familyId, ...current }, REFRESH_TOKEN_SECONDS, refreshJti),
     token_type: "Bearer",
     expires_in: ACCESS_TOKEN_SECONDS,
-    scope: SCOPE,
+    scope,
   };
 }
 
-/** Trades a code for tokens, checking the client, the redirect and the PKCE verifier. */
+async function revokeFamily(db: TokenDb, familyId: string): Promise<void> {
+  await db.connectorRefreshToken.updateMany({ where: { familyId }, data: { revokedAt: new Date() } });
+}
+
+/** Inserts one row, or zero when the primary key is already taken. `ON CONFLICT` does not abort a transaction. */
+async function insertOnce(db: TokenDb, sql: Prisma.Sql): Promise<boolean> {
+  const inserted = await db.$executeRaw(sql);
+  return inserted === 1;
+}
+
+/**
+ * Records a code's jti so only one exchange can win. A duplicate insert loses
+ * the primary key and comes back as zero rows. Rows whose code would already
+ * have expired are dropped first; a replay after that still fails, because the
+ * JWT itself has expired.
+ */
+async function consumeCode(jti: string, expiresAt: Date): Promise<boolean> {
+  await prisma.connectorAuthCode.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+  return insertOnce(
+    prisma,
+    Prisma.sql`INSERT INTO "ConnectorAuthCode" ("jti", "expiresAt") VALUES (${jti}, ${expiresAt}) ON CONFLICT ("jti") DO NOTHING`,
+  );
+}
+
+/** Trades a code for tokens, checking the client, the redirect and the PKCE verifier. The code works once. */
 export async function exchangeCode({ code, clientId, redirectUri, verifier }: { code: string; clientId: string; redirectUri: string; verifier: string }): Promise<TokenPair> {
   const [claims, current] = await Promise.all([verify("code", code), stamp()]);
   if (!claims || !stillValid(claims, current)) throw new OAuthError("invalid_grant", "The code is invalid or has expired.");
   if (claims.cid !== clientId) throw new OAuthError("invalid_grant", "The code was issued to another client.");
   if (typeof claims.uri !== "string" || !sameRedirect(claims.uri, redirectUri)) throw new OAuthError("invalid_grant", "The redirect URI doesn't match.");
   if (!verifier || challengeOf(verifier) !== claims.chl) throw new OAuthError("invalid_grant", "The code verifier doesn't match.");
-  return tokens(clientId, String(claims.res ?? ""), current!);
+  const jti = typeof claims.jti === "string" ? claims.jti : "";
+  if (!jti) throw new OAuthError("invalid_grant", "The code is invalid or has expired.");
+  const expiresAt = typeof claims.exp === "number" ? new Date(claims.exp * 1000) : new Date(Date.now() + CODE_SECONDS * 1000);
+  // After the checks, so a wrong verifier doesn't burn the code. The insert is the single-use gate.
+  if (!(await consumeCode(jti, expiresAt))) throw new OAuthError("invalid_grant", "The code is invalid or has expired.");
+  // A code issued before scopes were stored carries full access.
+  const scope = tokenScope(claims.scope) ?? SCOPE;
+  return issueTokens(prisma, clientId, String(claims.res ?? ""), current!, randomUUID(), scope);
 }
 
-/** New tokens for a refresh token, with a new refresh token too. */
+const REFRESH_INVALID = "The refresh token is invalid or has expired.";
+
+/**
+ * New tokens for a refresh token. The presented token is marked rotated in the
+ * same transaction that stores its replacement, so only one caller can win.
+ * Presenting a token that was already rotated revokes the family: the replacement
+ * stops working too. A token with no row (issued before rotation was stored)
+ * is claimed on first use and still rotates.
+ */
 export async function refresh({ refreshToken, clientId }: { refreshToken: string; clientId: string }): Promise<TokenPair> {
   const [claims, current] = await Promise.all([verify("refresh", refreshToken), stamp()]);
-  if (!claims || !stillValid(claims, current) || claims.cid !== clientId) {
-    throw new OAuthError("invalid_grant", "The refresh token is invalid or has expired.");
-  }
-  return tokens(clientId, String(claims.res ?? ""), current!);
+  if (!claims || !stillValid(claims, current) || claims.cid !== clientId) throw new OAuthError("invalid_grant", REFRESH_INVALID);
+  const jti = typeof claims.jti === "string" ? claims.jti : "";
+  if (!jti || !current) throw new OAuthError("invalid_grant", REFRESH_INVALID);
+  const resource = String(claims.res ?? "");
+  // No scope claim: a refresh token from before read and write existed. Anything else must be a known scope.
+  const scope = claims.scope === undefined ? SCOPE : tokenScope(claims.scope);
+  if (!scope) throw new OAuthError("invalid_grant", REFRESH_INVALID);
+  const expiresAt = typeof claims.exp === "number" ? new Date(claims.exp * 1000) : new Date(Date.now() + REFRESH_TOKEN_SECONDS * 1000);
+
+  const issued = await prisma.$transaction(async (tx) => {
+    await lockForTransaction(tx, lockKey(`connector-refresh:${jti}`));
+    await tx.connectorRefreshToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+    const row = await tx.connectorRefreshToken.findUnique({ where: { jti } });
+    if (!row) {
+      const familyId = randomUUID();
+      const claimed = await insertOnce(
+        tx,
+        Prisma.sql`INSERT INTO "ConnectorRefreshToken" ("jti", "familyId", "clientId", "resource", "scope", "rotatedAt", "expiresAt") VALUES (${jti}, ${familyId}, ${clientId}, ${resource}, ${scope}, ${new Date()}, ${expiresAt}) ON CONFLICT ("jti") DO NOTHING`,
+      );
+      if (!claimed) {
+        const lost = await tx.connectorRefreshToken.findUnique({ where: { jti } });
+        if (lost) {
+          await lockForTransaction(tx, lockKey(`connector-family:${lost.familyId}`));
+          await revokeFamily(tx, lost.familyId);
+        }
+        return null;
+      }
+      return issueTokens(tx, clientId, resource, current, familyId, scope);
+    }
+    if (row.clientId !== clientId) return null;
+    await lockForTransaction(tx, lockKey(`connector-family:${row.familyId}`));
+    const fresh = await tx.connectorRefreshToken.findUnique({ where: { jti } });
+    if (!fresh || fresh.revokedAt) return null;
+    if (fresh.rotatedAt) {
+      await revokeFamily(tx, fresh.familyId);
+      return null;
+    }
+    const won = await tx.connectorRefreshToken.updateMany({
+      where: { jti, rotatedAt: null, revokedAt: null },
+      data: { rotatedAt: new Date() },
+    });
+    if (won.count !== 1) {
+      await revokeFamily(tx, fresh.familyId);
+      return null;
+    }
+    return issueTokens(tx, clientId, resource, current, fresh.familyId, fresh.scope || scope);
+  });
+  if (!issued) throw new OAuthError("invalid_grant", REFRESH_INVALID);
+  return issued;
 }
 
-/** Whether a bearer token lets Claude use Casefile Jobs now; the client it was issued to, if so. */
-export async function verifyAccessToken(token: string | null | undefined): Promise<{ clientId: string } | null> {
+/** Whether a bearer token lets an app use Casefile Jobs now, and which scope it carries. */
+export async function verifyAccessToken(token: string | null | undefined): Promise<{ clientId: string; scope: string } | null> {
   const [claims, current] = await Promise.all([verify("access", token), stamp()]);
-  if (!claims || claims.scope !== SCOPE || !stillValid(claims, current)) return null;
-  return { clientId: String(claims.cid ?? "") };
+  const scope = tokenScope(claims?.scope);
+  if (!claims || !scope || !stillValid(claims, current)) return null;
+  return { clientId: String(claims.cid ?? ""), scope };
 }
 
 // ─── Addresses ───────────────────────────────────────────────────────────────
@@ -211,7 +379,7 @@ export function authorizationServerMetadata(origin: string) {
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES_SUPPORTED],
   };
 }
 
@@ -220,7 +388,7 @@ export function protectedResourceMetadata(origin: string) {
   return {
     resource: mcpUrl(origin),
     authorization_servers: [origin],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES_SUPPORTED],
     bearer_methods_supported: ["header"],
     resource_name: "Casefile Jobs",
   };
