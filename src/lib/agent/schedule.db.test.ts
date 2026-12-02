@@ -4,6 +4,7 @@ import type { AgentRun } from "@/lib/settings";
 import { saveSettings } from "@/lib/settings-data";
 import { EMPTY_QUERY } from "@/lib/job-search/search";
 import { createTestClient, resetDatabase } from "@/test/db";
+import { watchSchedulerWakeups } from "@/test/scheduler-timers";
 
 import { checkAgentSchedule, nextAgentRun, resetInterruptedDrafts, scheduledRunDue, startDueRun } from "./schedule";
 import { nextSourceBudgetAt, runLimitProblem } from "./runs";
@@ -179,15 +180,15 @@ describe("the schedule (E16-4)", () => {
     await prisma().agentSearch.create({ data: { name: "Two", query: { ...EMPTY_QUERY, keywords: "Writer", country: "nl" }, sort: 1, enabled: true } });
     const { startJob } = await import("@/lib/jobs/runner");
     vi.mocked(startJob).mockClear();
-    const timer = vi.spyOn(globalThis, "setTimeout");
+    const timer = watchSchedulerWakeups();
     try {
       expect(await startDueRun(due)).toBeNull();
       await checkAgentSchedule();
       expect(startJob).not.toHaveBeenCalled();
-      expect(timer.mock.calls.filter((call) => typeof call[1] === "number")).toEqual([]);
+      // The driver's 10s idle timers still fire; the scheduler must not arm its own wake-up.
+      expect(timer.delays()).toEqual([]);
     } finally {
-      for (const result of timer.mock.results) if (result.type === "return") clearTimeout(result.value);
-      timer.mockRestore();
+      timer.stop();
     }
   });
 

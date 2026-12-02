@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadSettings, saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase } from "@/test/db";
+import { watchSchedulerWakeups } from "@/test/scheduler-timers";
 
 import { nextSourceBudgetAt, recordRunEnd, recordSourceRequest, reserveRun, runLimitProblem, sourceRequestsInPastDay } from "./runs";
 import { checkAgentSchedule, nextAgentRun, startDueRun } from "./schedule";
@@ -101,15 +102,14 @@ describe("durable source-request budget", () => {
     await saveSettings({ agentEnabled: true, agentHour: 7, agentMaxRequestsPerPortalPerDay: 3, portals: FREEHIRE_ON, agentRuns: [{ at: new Date(now.getTime() - day + 5_000).toISOString(), sourceRequests: 3, manual: false, message: "Finished" }] });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
-    const timer = vi.spyOn(globalThis, "setTimeout");
+    const timer = watchSchedulerWakeups();
     try {
       const runs = (await loadSettings()).agentRuns;
       expect(nextAgentRun(now, { mode: "daily", hour: 7, intervalMinutes: 60, maxRequestsPerPortalPerDay: 3 }, "UTC", runs, slots(1, "FREEHIRE"))).toEqual(new Date(now.getTime() + 5_000));
       await checkAgentSchedule();
-      expect(timer).toHaveBeenCalledWith(expect.any(Function), 5_000);
+      expect(timer.delays()).toEqual([5_000]);
     } finally {
-      for (const result of timer.mock.results) if (result.type === "return") clearTimeout(result.value);
-      timer.mockRestore();
+      timer.stop();
       vi.useRealTimers();
     }
   });
@@ -162,14 +162,14 @@ describe("durable source-request budget", () => {
     expect(await startDueRun(now)).toBeNull();
     const { startJob } = await import("@/lib/jobs/runner");
     vi.mocked(startJob).mockClear();
-    const timer = vi.spyOn(globalThis, "setTimeout");
+    const timer = watchSchedulerWakeups();
     try {
       await checkAgentSchedule();
       expect(startJob).not.toHaveBeenCalled();
-      expect(timer.mock.calls.filter((call) => typeof call[1] === "number")).toEqual([]);
+      // The driver's 10s idle timers still fire; the scheduler must not arm its own wake-up.
+      expect(timer.delays()).toEqual([]);
     } finally {
-      for (const result of timer.mock.results) if (result.type === "return") clearTimeout(result.value);
-      timer.mockRestore();
+      timer.stop();
     }
     expect(await reserveRun(now, false, over, "UTC", 1)).toContain("exceeds your daily cap of 1 per portal");
   });
