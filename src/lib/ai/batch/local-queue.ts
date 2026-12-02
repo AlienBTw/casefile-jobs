@@ -61,7 +61,10 @@ export async function withConcurrencyGate<T>(
     throw new DOMException("Aborted", "AbortError");
   }
   if (!poolKey) return fn();
-  const safeLimit = Math.max(1, Math.floor(limit));
+  // Comparisons with NaN are always false, and Infinity never saturates, so a
+  // non-finite limit would skip the cap entirely. Treat those as one slot.
+  const floored = Math.floor(limit);
+  const safeLimit = Number.isFinite(floored) ? Math.max(1, floored) : 1;
   const pool = getPool(poolKey);
   let waited = false;
   while (pool.active + pool.waking >= safeLimit) {
