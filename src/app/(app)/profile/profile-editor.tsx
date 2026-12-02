@@ -18,6 +18,8 @@ import type { Country } from "@/lib/job-search/countries";
 import { cn } from "@/lib/cn";
 import type { RoleUsage } from "@/lib/role-usage-count";
 import type { Demand } from "@/lib/demand-count";
+import { formatDocumentBytes, PROFILE_DOCUMENT_MAX_FILES, PROFILE_DOCUMENT_QUOTA_BYTES } from "@/lib/profile-documents/constants";
+import type { ProfileDocumentQuota, ProfileDocumentView } from "@/lib/profile-documents/data";
 import { Card } from "@/components/ui/card";
 
 import { saveResumeSections } from "../resume/actions";
@@ -27,6 +29,7 @@ import { AskedForCard, useAskedFor } from "./asked-for";
 import { BasicsSection } from "./basics-section";
 import { CertificationsSection } from "./certifications-section";
 import { CustomSectionEditor } from "./custom-section";
+import { DocumentsSection } from "./documents-section";
 import { EducationSection } from "./education-section";
 import { ExperienceSection } from "./experience-section";
 import { FactsSection } from "./facts-section";
@@ -63,6 +66,13 @@ export function ProfileEditor({
   sections,
   roleUsage,
   demand,
+  documents: initialDocuments = [],
+  documentQuota: initialDocumentQuota = {
+    count: 0,
+    totalBytes: 0,
+    maxFiles: PROFILE_DOCUMENT_MAX_FILES,
+    maxTotalBytes: PROFILE_DOCUMENT_QUOTA_BYTES,
+  },
 }: {
   profileId: string;
   /** Every profile, for the switcher (E24-2). */
@@ -80,10 +90,14 @@ export function ProfileEditor({
   roleUsage: RoleUsage;
   /** What employers ask for (E33-3), with the skills marked "I don't have this". */
   demand: Demand & { hidden: string[]; notHere: string[] };
+  documents?: ProfileDocumentView[];
+  documentQuota?: ProfileDocumentQuota;
 }) {
   const [profile, setProfile] = useState(initial);
   const [levels, setLevels] = useState(initialLevels);
   const [workplaceSeen, setWorkplaceSeen] = useState(workplace.seen);
+  const [documents, setDocuments] = useState(initialDocuments);
+  const [documentQuota, setDocumentQuota] = useState(initialDocumentQuota);
   const onWorkplaceSeen = useCallback(() => setWorkplaceSeen(true), []);
   const [layout, setLayout] = useState(sections);
   const asked = useAskedFor({ profileId, demand, hidden: demand.hidden, notHere: demand.notHere, profile, update: setProfile });
@@ -97,11 +111,11 @@ export function ProfileEditor({
   const previous = nav[index - 1];
   const next = nav[index + 1];
   const customOf = (id: ProfileSectionId) => profile.customSections.find((entry) => `custom:${entry.id}` === id);
-  const custom = section === "new" || section === "target" ? undefined : customOf(section);
+  const custom = section === "new" || section === "target" || section === "documents" ? undefined : customOf(section);
   const atsReport = evaluateAtsReadiness({ profile, sections: layout });
   const atsSectionKey = section === "basics" ? "contact" : section;
   const sectionAtsFindings =
-    section === "new" || section === "target" ? [] : findingsForSection(atsReport, atsSectionKey);
+    section === "new" || section === "target" || section === "documents" ? [] : findingsForSection(atsReport, atsSectionKey);
   const atsActionCount = atsReport.errorCount + atsReport.warningCount;
 
   // Profile strength counts the summary with the basics; here it has its own row.
@@ -229,6 +243,24 @@ export function ProfileEditor({
               {levels && !workplaceSeen && " · check where it wants to work"}
             </span>
           </Link>
+          <Link
+            href={sectionHref("documents", profileId)}
+            aria-current={section === "documents" ? "page" : undefined}
+            className={cn(
+              "flex flex-col gap-0.5 rounded-card border border-line-card bg-card px-4 py-3 text-sm text-ink hover:border-muted hover:text-ink",
+              section === "documents" && "border-muted font-medium",
+            )}
+          >
+            <span className="flex items-center justify-between gap-2">
+              Documents
+              <span className="text-[11px] font-normal text-muted">All profiles</span>
+            </span>
+            <span className="text-xs font-normal text-muted">
+              {documents.length > 0
+                ? `${plural(documents.length, "file", "files")} · ${formatDocumentBytes(documentQuota.totalBytes)}`
+                : "Referral letters, certificates, diplomas"}
+            </span>
+          </Link>
           <SectionNav
             rows={nav.map((entry) => {
               const own = customOf(entry.id);
@@ -245,7 +277,24 @@ export function ProfileEditor({
         </div>
 
         <div className="flex max-w-[860px] min-w-0 flex-[999_1_420px] flex-col gap-6">
-          {section === "target" ? (
+          {section === "documents" ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <h2 className="font-serif text-section">Supporting documents</h2>
+                <p className="text-sm text-pretty text-muted">
+                  Referral letters, certificates, diplomas, and transcripts you can attach to applications. Stored locally on your server and never sent to AI providers.
+                </p>
+              </div>
+              <DocumentsSection
+                documents={documents}
+                quota={documentQuota}
+                onDocumentsChange={(nextDocs, nextQuota) => {
+                  setDocuments(nextDocs);
+                  setDocumentQuota(nextQuota);
+                }}
+              />
+            </>
+          ) : section === "target" ? (
             <>
               <div className="flex flex-col gap-1.5">
                 <h2 className="font-serif text-section">Jobs it&apos;s for</h2>

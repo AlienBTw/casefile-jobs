@@ -39,6 +39,7 @@ import { tabFrom } from "./tabs";
 import { listProfiles } from "@/lib/profiles";
 import { loadHistory } from "@/lib/application-history-data";
 import { loadSavedRecruiterContacts } from "@/lib/recruiter/contacts-data";
+import { listDocumentsForApplication } from "@/lib/profile-documents/data";
 
 /**
  * Takes an interview moved or deleted in Google Calendar into the
@@ -84,9 +85,10 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
   const writing = last && writingInput?.success ? { id: last.id, write: writingInput.data.write } : null;
   const notifies = writing ? await anyChannelFor("documents.written") : false;
   // Every change across the documents, and the answers (E30-11).
-  const [history, groupResumes] = await Promise.all([
+  const [history, groupResumes, profileDocuments] = await Promise.all([
     loadHistory(id, application.messages),
     listGroupResumes(application.profileId),
+    listDocumentsForApplication(id),
   ]);
   // Where a mail linked here by mistake can go instead (public #134).
   const moveTo = emails.some((mail) => mail.direction === "INCOMING") ? await applicationChoices(id) : [];
@@ -209,6 +211,7 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
       }}
       checkingRequirements={checkJobs.at(-1)?.id ?? null}
       attachments={{ resume: resume ? fileName("RESUME") : null, letter: letter ? fileName("COVER_LETTER") : null }}
+      profileDocuments={profileDocuments}
       gmail={
         google.status === "not-configured" && emails.length === 0
           ? undefined
