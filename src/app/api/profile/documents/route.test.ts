@@ -28,6 +28,7 @@ vi.mock("@/lib/profile-documents/storage", () => ({
 
 import { GET as listRoute, POST as uploadRoute } from "./route";
 import { DELETE as deleteRoute, GET as downloadRoute } from "./[id]/route";
+import { GET as zipRoute } from "./zip/route";
 
 function postFormRequest(formData: FormData): NextRequest {
   return new NextRequest("http://localhost:3000/api/profile/documents", {
@@ -146,5 +147,83 @@ describe("/api/profile/documents", () => {
     );
     expect(res.status).toBe(200);
     expect(removeDocumentBytesMock).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111.pdf");
+  });
+
+  it("rejects uploads over 8 MB with 413", async () => {
+    const req = new NextRequest("http://localhost:3000/api/profile/documents", {
+      method: "POST",
+      headers: {
+        host: "localhost:3000",
+        origin: "http://localhost:3000",
+        "content-length": String(10 * 1024 * 1024),
+      },
+      body: new FormData(),
+    });
+    const res = await uploadRoute(req, {});
+    expect(res.status).toBe(413);
+    expect(saveDocumentBytesMock).not.toHaveBeenCalled();
+  });
+
+  it("enforces the 50-file quota with 409", async () => {
+    prismaMock.profileDocument.aggregate.mockResolvedValueOnce({
+      _count: { _all: 50 },
+      _sum: { sizeBytes: 1024 },
+    });
+    const formData = new FormData();
+    formData.set("file", new File(["%PDF-1.7\n..."], "doc.pdf", { type: "application/pdf" }));
+    const res = await uploadRoute(postFormRequest(formData), {});
+    expect(res.status).toBe(409);
+    expect(saveDocumentBytesMock).not.toHaveBeenCalled();
+  });
+
+  it("enforces the 100 MB total storage quota with 409", async () => {
+    prismaMock.profileDocument.aggregate.mockResolvedValueOnce({
+      _count: { _all: 1 },
+      _sum: { sizeBytes: 100 * 1024 * 1024 },
+    });
+    const formData = new FormData();
+    formData.set("file", new File(["%PDF-1.7\n..."], "doc.pdf", { type: "application/pdf" }));
+    const res = await uploadRoute(postFormRequest(formData), {});
+    expect(res.status).toBe(409);
+    expect(saveDocumentBytesMock).not.toHaveBeenCalled();
+  });
+
+  it("serves ZIP downloads with attachment + nosniff and explains missing files", async () => {
+    getSessionMock.mockResolvedValueOnce(null);
+    const unauth = await zipRoute(new NextRequest("http://localhost:3000/api/profile/documents/zip"), {});
+    expect(unauth.status).toBe(401);
+
+    prismaMock.profileDocument.findMany.mockResolvedValueOnce([]);
+    const empty = await zipRoute(new NextRequest("http://localhost:3000/api/profile/documents/zip"), {});
+    expect(empty.status).toBe(404);
+    expect((await empty.json()).error).toContain("No uploaded profile documents");
+
+    prismaMock.profileDocument.findMany.mockResolvedValueOnce([
+      {
+        title: "Missing",
+        originalName: "missing.pdf",
+        mimeType: "application/pdf",
+        storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+      },
+    ]);
+    readDocumentBytesMock.mockResolvedValueOnce(null);
+    const missing = await zipRoute(new NextRequest("http://localhost:3000/api/profile/documents/zip"), {});
+    expect(missing.status).toBe(404);
+    expect((await missing.json()).error).toContain("missing from the server's data directory");
+
+    prismaMock.profileDocument.findMany.mockResolvedValueOnce([
+      {
+        title: "Diploma",
+        originalName: "diploma.pdf",
+        mimeType: "application/pdf",
+        storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+      },
+    ]);
+    readDocumentBytesMock.mockResolvedValueOnce(new TextEncoder().encode("%PDF-1.7\nok"));
+    const ok = await zipRoute(new NextRequest("http://localhost:3000/api/profile/documents/zip"), {});
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("application/zip");
+    expect(ok.headers.get("content-disposition")).toContain("attachment;");
+    expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
   });
 });

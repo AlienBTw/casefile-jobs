@@ -727,7 +727,7 @@ describe("importExport (E10-6)", () => {
     const v20Parsed = parseExport(JSON.stringify(await buildExport(prisma(), { now })));
     expect(v20Parsed.ok).toBe(true);
     if (!v20Parsed.ok) throw new Error(v20Parsed.error);
-    expect(v20Parsed.data.schemaVersion).toBe(20);
+    expect(v20Parsed.data.schemaVersion).toBe(EXPORT_SCHEMA_VERSION);
     await importExport(prisma(), v20Parsed.data);
 
     const roundTripped = await prisma().recruiterContact.findUniqueOrThrow({ where: { id: "rc-v19-found" } });
@@ -736,6 +736,62 @@ describe("importExport (E10-6)", () => {
       sourceUrl: "https://acme.de/contact",
       mxStatus: "valid",
     });
+  });
+
+  it("restores profileDocuments and application attachments (v21), deduplicates attachments, and imports v20 exports with applications", async () => {
+    const application = await prisma().application.findFirstOrThrow();
+    const doc = await prisma().profileDocument.create({
+      data: {
+        id: "pdoc-1",
+        title: "University Diploma",
+        category: "diploma",
+        originalName: "diploma.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1234,
+        sha256: "abc123",
+        storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+      },
+    });
+    await prisma().applicationAttachment.create({
+      data: { applicationId: application.id, documentId: doc.id },
+    });
+
+    const exported = JSON.parse(JSON.stringify(await buildExport(prisma(), { now })));
+    expect(exported.schemaVersion).toBe(21);
+    expect(exported.profileDocuments).toHaveLength(1);
+
+    // Duplicate attachment entry in export file should be deduplicated cleanly.
+    const appWithDup = exported.applications.map((a: { id: string; attachments?: { documentId: string; createdAt: string }[] }) =>
+      a.id === application.id
+        ? { ...a, attachments: [...(a.attachments ?? []), ...(a.attachments ?? [])] }
+        : a,
+    );
+    const parsedV21 = parseExport(JSON.stringify({ ...exported, applications: appWithDup }));
+    expect(parsedV21.ok).toBe(true);
+    if (!parsedV21.ok) throw new Error(parsedV21.error);
+    await importExport(prisma(), parsedV21.data);
+    expect(await prisma().profileDocument.count()).toBe(1);
+    expect(await prisma().applicationAttachment.count({ where: { applicationId: application.id } })).toBe(1);
+
+    // Legacy v20 export containing applications (without profileDocuments or attachments) imports without error.
+    const v20Apps = exported.applications.map((app: Record<string, unknown>) => {
+      const copy = { ...app };
+      delete copy.attachments;
+      return copy;
+    });
+    const parsedV20 = parseExport(
+      JSON.stringify({
+        ...exported,
+        schemaVersion: 20,
+        profileDocuments: undefined,
+        applications: v20Apps,
+      }),
+    );
+    expect(parsedV20.ok).toBe(true);
+    if (!parsedV20.ok) throw new Error(parsedV20.error);
+    await importExport(prisma(), parsedV20.data);
+    expect(await prisma().profileDocument.count()).toBe(0);
+    expect(await prisma().application.count()).toBe(exported.applications.length);
   });
 });
 

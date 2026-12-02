@@ -122,14 +122,29 @@ describe("the SQLite migrations", () => {
   it("creates ProfileDocument and ApplicationAttachment tables cleanly with cascade delete", () => {
     const db = new DatabaseSync(":memory:");
     try {
+      db.exec(`PRAGMA foreign_keys = ON`);
       migrate(db, "", "20261202110000_profile_documents");
       db.exec(`INSERT INTO "Application" ("id", "company", "role", "updatedAt") VALUES ('app-1', 'Acme', 'Engineer', CURRENT_TIMESTAMP)`);
 
       migrate(db, "20261202110000_profile_documents");
-      db.exec(`INSERT INTO "ProfileDocument" ("id", "title", "category", "originalName", "mimeType", "sizeBytes", "sha256", "storageKey", "updatedAt") VALUES ('doc-1', 'Diploma', 'diploma', 'diploma.pdf', 'application/pdf', 1024, 'abc', 'uuid-1.pdf', CURRENT_TIMESTAMP)`);
+      db.exec(`INSERT INTO "ProfileDocument" ("id", "title", "category", "originalName", "mimeType", "sizeBytes", "sha256", "storageKey", "updatedAt") VALUES ('doc-1', 'Diploma', 'diploma', 'diploma.pdf', 'application/pdf', 1024, 'abc', '11111111-1111-4111-8111-111111111111.pdf', CURRENT_TIMESTAMP)`);
+      db.exec(`INSERT INTO "ProfileDocument" ("id", "title", "category", "originalName", "mimeType", "sizeBytes", "sha256", "storageKey", "updatedAt") VALUES ('doc-2', 'Transcript', 'transcript', 'transcript.pdf', 'application/pdf', 1024, 'def', '22222222-2222-4222-8222-222222222222.pdf', CURRENT_TIMESTAMP)`);
       db.exec(`INSERT INTO "ApplicationAttachment" ("applicationId", "documentId") VALUES ('app-1', 'doc-1')`);
-      expect(one(db, `SELECT "documentId" FROM "ApplicationAttachment" WHERE "applicationId" = 'app-1'`)).toEqual({
+      db.exec(`INSERT INTO "ApplicationAttachment" ("applicationId", "documentId") VALUES ('app-1', 'doc-2')`);
+      expect(one(db, `SELECT "documentId" FROM "ApplicationAttachment" WHERE "applicationId" = 'app-1' AND "documentId" = 'doc-1'`)).toEqual({
         documentId: "doc-1",
+      });
+
+      // Deleting ProfileDocument cascades to ApplicationAttachment
+      db.exec(`DELETE FROM "ProfileDocument" WHERE "id" = 'doc-1'`);
+      expect(one(db, `SELECT COUNT(*) AS count FROM "ApplicationAttachment" WHERE "documentId" = 'doc-1'`)).toEqual({
+        count: 0,
+      });
+
+      // Deleting Application cascades to ApplicationAttachment
+      db.exec(`DELETE FROM "Application" WHERE "id" = 'app-1'`);
+      expect(one(db, `SELECT COUNT(*) AS count FROM "ApplicationAttachment" WHERE "applicationId" = 'app-1'`)).toEqual({
+        count: 0,
       });
     } finally {
       db.close();
