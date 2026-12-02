@@ -29,6 +29,8 @@ import { aboutWords } from "./tabs";
 /** The PDFs to attach, by their file names; null when the application doesn't have one. */
 export type Attachments = { resume: string | null; letter: string | null };
 
+const EMPTY_PROFILE_DOCUMENTS: ApplicationDocumentAttachment[] = [];
+
 /**
  * The Email tab: the email to send the application with, to whoever the
  * posting says to send it to. Each part copies on its own for a mail app's
@@ -47,7 +49,7 @@ export function EmailTab({
   writing,
   onWrite,
   attachments,
-  profileDocuments = [],
+  profileDocuments = EMPTY_PROFILE_DOCUMENTS,
   gmail,
   markAsSent,
   before,
