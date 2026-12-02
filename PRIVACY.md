@@ -81,6 +81,8 @@ Never sent in a prompt: your email, phone, address, date of birth and links, you
 
 What happens to the data then depends on the provider and your account with them: how long they keep it, whether they use it to train models, and where it's processed. Read their terms for API use, and check the settings your account offers, before you send them a resume. LM Studio or an OpenAI-compatible server on your own network keeps everything on it.
 
+When **Batch processing** uses an official Cloud Batch API (Anthropic Message Batches, OpenAI Batch API, or Mistral Batch Jobs), requests are processed asynchronously (up to a 24-hour SLA). OpenAI and Mistral batch APIs temporarily store uploaded input and output JSONL files on their servers; Casefile Jobs automatically deletes those temporary batch files upon completion or cancellation.
+
 ### What TypeSafe receives
 
 With **Jev by TypeSafe** chosen in Settings → Scoring, each posting you score goes to TypeSafe AI, Inc. instead of your AI provider: the posting's text (up to 20,000 characters) with its title, company, place, salary and whether it's remote, and the profile it's scored against, as your AI model would get it for scoring: without your name, contact details, references or links, and with the items kept off resumes. Casefile Jobs' questions quote the posting's lines. **Test connection** sends one sentence of Casefile Jobs' own. Nothing else is sent, and Casefile Jobs keeps only the score and how it adds up, which it works out from the answers.
