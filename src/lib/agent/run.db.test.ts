@@ -757,6 +757,23 @@ describe("incremental search and existing-listing dedupe (F3)", () => {
 
     const watermarks = await prisma().agentSearchWatermark.findMany({ orderBy: { portal: "asc" } });
     expect(watermarks.map((w) => w.portal)).toEqual(["JSEARCH"]);
+
+    // Subsequent failure or quota skip on a portal with a prior watermark preserves its old timestamp.
+    const priorTimestamp = watermarks[0].lastSuccessAt.getTime();
+    vi.mocked(searchPostings).mockImplementationOnce(async () => {
+      fake.searches += 1;
+      throw new Error("socket hang up");
+    });
+    vi.mocked(searchPostings).mockImplementationOnce(async () => {
+      fake.searches += 1;
+      const { JobSearchError } = await import("@/lib/job-search/errors");
+      throw new JobSearchError("quota", "Out of searches");
+    });
+    await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour));
+    const afterFailure = await prisma().agentSearchWatermark.findMany({ orderBy: { portal: "asc" } });
+    expect(afterFailure).toHaveLength(1);
+    expect(afterFailure[0].portal).toBe("JSEARCH");
+    expect(afterFailure[0].lastSuccessAt.getTime()).toBe(priorTimestamp);
   });
 
   it("resets search watermarks when the saved search query changes, but keeps them on rename", async () => {
@@ -769,5 +786,184 @@ describe("incremental search and existing-listing dedupe (F3)", () => {
 
     await saveAgentSearch({ name: "Renamed search", query: { ...search.query, keywords: "Staff Engineer" }, enabled: true, sort: 0, profileId: null, allProfiles: false }, search.id);
     expect(await prisma().agentSearchWatermark.count({ where: { searchId: search.id } })).toBe(0);
+  });
+
+  it("dedupes cross-board duplicates against older AgentCandidate rows even when >500 newer candidates exist", async () => {
+    await prisma().agentCandidate.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "old-acme",
+        dedupeKey: "old-acme-dedupe",
+        title: "Senior Product Designer",
+        company: "Acme GmbH",
+        place: "Berlin",
+        url: "https://adzuna.example/old-acme",
+        createdAt: new Date(now.getTime() - 48 * hour),
+      },
+    });
+    await prisma().agentCandidate.createMany({
+      data: Array.from({ length: 505 }, (_, i) => ({
+        source: "ADZUNA",
+        externalId: `filler-${i}`,
+        dedupeKey: `filler-dedupe-${i}`,
+        title: `Other Role ${i}`,
+        company: `OtherCo ${i}`,
+        place: "Munich",
+        url: `https://adzuna.example/filler-${i}`,
+        createdAt: new Date(now.getTime() - hour + i * 1000),
+      })),
+    });
+
+    fake.postings = [
+      posting("j-acme", "Sr. Product Designer", new Date(now.getTime() + 1000).toISOString(), {
+        company: "Acme",
+        place: "Berlin",
+        url: "https://jsearch.example/acme-new",
+      }),
+    ];
+    const result = await runAgentScan({ manual: false }, context(), now);
+    expect(result).toMatchObject({ found: 1, fresh: 0, scored: 0, skippedSeen: 1, skippedOld: 0 });
+  });
+
+  it("dedupes pre-existing library postings by normalized linkKey even on job board URLs", async () => {
+    await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "manual-board-1",
+        title: "Staff Designer",
+        company: "Different Name",
+        place: "Berlin",
+        url: "https://www.linkedin.com/jobs/view/987654321?utm_source=manual",
+        matchCompany: "differentname",
+      },
+    });
+
+    fake.postings = [
+      posting("j-board-dup", "Staff Designer", new Date(now.getTime() + 1000).toISOString(), {
+        company: "Northwind",
+        place: "Berlin",
+        url: "https://linkedin.com/jobs/view/987654321/?trk=agent",
+      }),
+    ];
+    const result = await runAgentScan({ manual: false }, context(), now);
+    expect(result).toMatchObject({ found: 1, fresh: 0, scored: 0, skippedSeen: 1, skippedOld: 0 });
+  });
+
+  it("evaluates watermark cutoff using the fetched portal item rather than the merged canonical row", async () => {
+    fake.extra = ["FREEHIRE"];
+    const [search] = await listAgentSearches();
+    // Portal A (JSEARCH) already has an advanced watermark; Portal B (FREEHIRE) has none yet.
+    await prisma().agentSearchWatermark.create({
+      data: { searchId: search.id, portal: "JSEARCH", lastSuccessAt: now },
+    });
+    const oldIso = new Date(now.getTime() - 3 * hour).toISOString();
+    fake.postings = [
+      posting("same-role", "Senior Product Designer", oldIso, {
+        company: "Acme",
+        place: "Berlin",
+      }),
+    ];
+
+    const result = await runAgentScan({ manual: false }, context(), new Date(now.getTime() + hour));
+    // FREEHIRE had no watermark, so the merged posting must not be dropped as skippedOld.
+    expect(result).toMatchObject({ found: 1, fresh: 1, scored: 1, skippedOld: 0, skippedSeen: 0 });
+  });
+
+  it("classifies a pre-existing older canonical posting merged with a new portal hit as skippedSeen, not skippedOld", async () => {
+    fake.extra = ["FREEHIRE"];
+    const [search] = await listAgentSearches();
+    await prisma().agentSearchWatermark.create({
+      data: { searchId: search.id, portal: "JSEARCH", lastSuccessAt: now },
+    });
+    await prisma().posting.create({
+      data: {
+        source: "JSEARCH",
+        externalId: "pre-1",
+        title: "Senior Product Designer",
+        company: "Acme",
+        place: "Berlin",
+        url: "https://jsearch.example/pre-1",
+        postedAt: new Date(now.getTime() - 5 * hour),
+        matchCompany: "acme",
+      },
+    });
+    const { searchPostings } = await import("@/lib/job-search");
+    vi.mocked(searchPostings).mockImplementationOnce(async () => {
+      fake.searches += 1;
+      return { postings: [], next: null };
+    });
+    vi.mocked(searchPostings).mockImplementationOnce(async (source) => {
+      fake.searches += 1;
+      return {
+        postings: [
+          posting("fh-1", "Senior Product Designer", new Date(now.getTime() + 1000).toISOString(), {
+            source,
+            company: "Acme",
+            place: "Berlin",
+            url: "https://freehire.example/fh-1",
+          }),
+        ],
+        next: null,
+      };
+    });
+
+    const result = await runAgentScan({ manual: false }, context(), new Date(now.getTime() + hour));
+    expect(result).toMatchObject({ found: 1, fresh: 0, scored: 0, skippedSeen: 1, skippedOld: 0 });
+  });
+
+  it("handles concurrent search deletion and query edits safely during advanceWatermark", async () => {
+    const [search] = await listAgentSearches();
+    const { searchPostings } = await import("@/lib/job-search");
+
+    // 1. Concurrent delete while searchPostings is in flight: no P2003 crash, no orphan watermark.
+    vi.mocked(searchPostings).mockImplementationOnce(async () => {
+      fake.searches += 1;
+      await prisma().agentSearch.delete({ where: { id: search.id } });
+      return { postings: fake.postings, next: null };
+    });
+    await expect(runAgentScan({ manual: false }, context(), now)).resolves.toMatchObject({ found: 3 });
+    expect(await prisma().agentSearchWatermark.count()).toBe(0);
+
+    // 2. Concurrent query edit while searchPostings is in flight: watermark is not written for the old query.
+    const recreated = await saveAgentSearch({ name: "My search", query: search.query, enabled: true, sort: 0, profileId: null, allProfiles: false });
+    vi.mocked(searchPostings).mockImplementationOnce(async () => {
+      fake.searches += 1;
+      await saveAgentSearch(
+        { name: "My search", query: { ...search.query, keywords: "Principal Engineer" }, enabled: true, sort: 0, profileId: null, allProfiles: false },
+        recreated.id,
+      );
+      return { postings: fake.postings, next: null };
+    });
+    await expect(runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour))).resolves.toMatchObject({ found: 3 });
+    expect(await prisma().agentSearchWatermark.count({ where: { searchId: recreated.id } })).toBe(0);
+  });
+
+  it("respects user-split posting pairs in splitPostingPairs when deduplicating", async () => {
+    await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "split-a",
+        title: "Senior Product Designer",
+        company: "Acme",
+        place: "Berlin",
+        url: "https://adzuna.example/split-a",
+        matchCompany: "acme",
+      },
+    });
+    await prisma().setting.upsert({
+      where: { key: "splitPostingPairs" },
+      create: { key: "splitPostingPairs", value: JSON.stringify([["ADZUNA:split-a", "JSEARCH:split-b"]]) },
+      update: { value: JSON.stringify([["ADZUNA:split-a", "JSEARCH:split-b"]]) },
+    });
+
+    fake.postings = [
+      posting("split-b", "Senior Product Designer", new Date(now.getTime() + 1000).toISOString(), {
+        company: "Acme",
+        place: "Berlin",
+        url: "https://jsearch.example/split-b",
+      }),
+    ];
+    const result = await runAgentScan({ manual: false }, context(), now);
+    expect(result).toMatchObject({ found: 1, fresh: 1, scored: 1, skippedSeen: 0, skippedOld: 0 });
   });
 });
