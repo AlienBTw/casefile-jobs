@@ -41,6 +41,9 @@ describe("extractContactsFromHtml", () => {
           <a href="mailto:Jane.Doe@acme.de?subject=Hi">Jane Doe</a>
           <p>Reach our team at careers [at] acme [dot] de or jobs@acme.de</p>
           <a href="mailto:noreply@acme.de">No reply</a>
+          <a href="mailto:datenschutz@acme.de">Datenschutz</a>
+          <a href="mailto:privacy@acme.de">Privacy</a>
+          <a href="mailto:legal@acme.de">Legal</a>
           <a href="mailto:partner@other.com">External</a>
         </body>
       </html>
@@ -134,5 +137,70 @@ describe("lookUpCompanySite", () => {
     expect(result.verified).toBe(false);
     expect(result.contacts).toEqual([]);
     expect(httpMock.getSitePage).toHaveBeenCalledTimes(1);
+  });
+
+  it("crawls same-domain links discovered from / even when all default paths are allowed and 404", async () => {
+    httpMock.getSitePage.mockImplementation(async (url: string) => {
+      if (url === "https://acme.de/") {
+        return {
+          ok: true,
+          url,
+          status: 200,
+          html: '<html><head><title>Acme GmbH</title></head><body><a href="/en/contact-us">Contact Us</a></body></html>',
+        };
+      }
+      if (url === "https://acme.de/en/contact-us") {
+        return {
+          ok: true,
+          url,
+          status: 200,
+          html: '<html><body><a href="mailto:talent@acme.de">Talent</a></body></html>',
+        };
+      }
+      return { ok: false, status: 404, error: "Not found" };
+    });
+
+    const result = await lookUpCompanySite({ domain: "acme.de", company: "Acme GmbH", requireBrandMatch: true });
+    expect(result.verified).toBe(true);
+    expect(result.contacts.map((c) => c.email)).toEqual(["talent@acme.de"]);
+    expect(httpMock.getSitePage).toHaveBeenCalledWith("https://acme.de/en/contact-us", expect.anything());
+  });
+
+  it("keeps apex-domain emails when scanning a careers subdomain and propagates AbortSignal", async () => {
+    const controller = new AbortController();
+    httpMock.getSitePage.mockImplementation(async (url: string) => {
+      if (url === "https://jobs.acme.de/") {
+        return {
+          ok: true,
+          url,
+          status: 200,
+          html: '<html><head><title>Acme Jobs</title></head><body><a href="mailto:jobs@acme.de">Apply</a></body></html>',
+        };
+      }
+      return { ok: false, status: 404, error: "Not found" };
+    });
+
+    const result = await lookUpCompanySite({
+      domain: "jobs.acme.de",
+      company: "Acme",
+      origin: "posting-url",
+      signal: controller.signal,
+    });
+    expect(result.verified).toBe(true);
+    expect(result.contacts.map((c) => c.email)).toEqual(["jobs@acme.de"]);
+    expect(httpMock.robotsAllowed).toHaveBeenCalledWith("https://jobs.acme.de/", { signal: controller.signal });
+    expect(httpMock.getSitePage).toHaveBeenCalledWith("https://jobs.acme.de/", expect.objectContaining({ signal: controller.signal }));
+  });
+
+  it("does not mark posting-url as verified when robots.txt blocks all pages or site refuses with 403/429", async () => {
+    httpMock.robotsAllowed.mockResolvedValue(false);
+    const blocked = await lookUpCompanySite({ domain: "board.example", company: "Acme", origin: "posting-url" });
+    expect(blocked.verified).toBe(false);
+
+    httpMock.robotsAllowed.mockResolvedValue(true);
+    httpMock.getSitePage.mockResolvedValue({ ok: false, status: 403, error: "Forbidden" });
+    const refused = await lookUpCompanySite({ domain: "board.example", company: "Acme", origin: "posting-url" });
+    expect(refused.verified).toBe(false);
+    expect(refused.refused).toBe(true);
   });
 });

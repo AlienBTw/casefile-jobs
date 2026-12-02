@@ -162,4 +162,45 @@ describe("recruiterContactFinderJob", () => {
       ),
     ).rejects.toThrow("Hunter API error (401)");
   });
+
+  it("ignores non-http(s) postingUrl for sourceUrl, skips Adzuna board host, and resolves careers subdomains to apex", async () => {
+    dnsMock.resolveMx.mockResolvedValue([{ priority: 10, exchange: "mx.ledgerly.com" }]);
+    siteMock.getSitePage.mockImplementation(async (url: string) => {
+      if (url === "https://ledgerly.com/contact") {
+        return { ok: true, url, status: 200, html: '<a href="mailto:talent@ledgerly.com">Talent</a>' };
+      }
+      return { ok: false, status: 404, error: "Not found" };
+    });
+
+    const careerResult = await recruiterContactFinderJob.run(
+      {
+        posting: "Reach Jane Doe at jane@ledgerly.com",
+        company: "Ledgerly",
+        postingUrl: "https://jobs.ledgerly.com/senior-designer",
+      },
+      context(),
+    );
+    expect(careerResult.domain).toBe("ledgerly.com");
+    expect(careerResult.contacts.find((c) => c.email === "talent@ledgerly.com")?.sourceUrl).toBe("https://ledgerly.com/contact");
+
+    const jsUrlResult = await recruiterContactFinderJob.run(
+      {
+        posting: "Reach Bob at bob@other.de",
+        company: "AdzunaListed Co",
+        postingUrl: "javascript:alert(1)",
+      },
+      context(),
+    );
+    expect(jsUrlResult.contacts.find((c) => c.email === "bob@other.de")?.sourceUrl).toBe("");
+
+    const adzunaResult = await recruiterContactFinderJob.run(
+      {
+        posting: "Senior Engineer at Unknown Startup",
+        company: "Unknown Startup",
+        postingUrl: "https://www.adzuna.de/details/999",
+      },
+      context(),
+    );
+    expect(adzunaResult.domain).toBeNull();
+  });
 });

@@ -106,18 +106,100 @@ describe("RecruiterCard", () => {
     expect(screen.getByText("1 found contact saved")).toBeInTheDocument();
     expect(screen.getByText("Found")).toBeInTheDocument();
     expect(screen.getByText("Company site")).toBeInTheDocument();
-    expect(screen.getByText("MX valid")).toBeInTheDocument();
     const sourceLink = screen.getByRole("link", { name: "Source for jane@acme.de" });
     expect(sourceLink).toHaveAttribute("href", "https://acme.de/contact");
     expect(sourceLink).toHaveAttribute("rel", "noopener noreferrer");
 
     expect(screen.getByText("Unverified guesses (not found)")).toBeInTheDocument();
     expect(screen.getByText("Unverified guess")).toBeInTheDocument();
+    expect(screen.getAllByText("MX valid")).toHaveLength(2);
     expect(screen.getByText("jobs@acme.de")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Forget jane@acme.de" }));
     await waitFor(() => expect(actionsMock.forgetRecruiterContacts).toHaveBeenCalledWith({ ids: ["c1"] }));
     await waitFor(() => expect(screen.queryByText("jane@acme.de")).not.toBeInTheDocument());
+  });
+
+  it("never renders legacy source='pattern' rows as Found even if confidence='found', and hides forgotten guesses", async () => {
+    jobHook.current = {
+      id: "job-1",
+      type: "find-recruiter-contacts",
+      status: "DONE",
+      step: null,
+      error: null,
+      result: {
+        contacts: [],
+        guesses: [{ name: "", role: "", email: "old@acme.de", source: "pattern", sourceUrl: "", confidence: "guess", domain: "acme.de", mxStatus: "valid" }],
+        domain: "acme.de",
+        mxStatus: "valid",
+      },
+    };
+    actionsMock.fetchSavedRecruiterContacts.mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          id: "legacy-1",
+          company: "Acme GmbH",
+          name: "",
+          role: "",
+          email: "old@acme.de",
+          source: "pattern",
+          sourceUrl: "",
+          confidence: "found",
+          domain: "acme.de",
+          mxStatus: "",
+          foundAt: new Date("2026-11-25T12:00:00Z"),
+        },
+      ],
+    });
+
+    render(
+      <RecruiterCard
+        posting="Hiring"
+        company="Acme GmbH"
+        initialJobId="job-1"
+        initialContacts={[
+          {
+            id: "legacy-1",
+            company: "Acme GmbH",
+            name: "",
+            role: "",
+            email: "old@acme.de",
+            source: "pattern",
+            sourceUrl: "",
+            confidence: "found",
+            domain: "acme.de",
+            mxStatus: "",
+            foundAt: new Date("2026-11-25T12:00:00Z"),
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.queryByText("Found")).not.toBeInTheDocument();
+    expect(screen.getByText("Unverified guesses (not found)")).toBeInTheDocument();
+    expect(screen.getByText("old@acme.de")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Forget old@acme.de" }));
+    await waitFor(() => expect(actionsMock.forgetRecruiterContacts).toHaveBeenCalledWith({ ids: ["legacy-1"] }));
+    await waitFor(() => expect(screen.queryByText("old@acme.de")).not.toBeInTheDocument());
+  });
+
+  it("renders loading step checklist and Cancel button while job is running", async () => {
+    jobHook.current = {
+      id: "job-1",
+      type: "find-recruiter-contacts",
+      status: "RUNNING",
+      step: "Scanning public company pages for published emails",
+      error: null,
+      result: null,
+    };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" />);
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(screen.getByText("Checking DNS mail records")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(jobActionsMock.cancel).toHaveBeenCalledWith({ id: "job-1" }));
   });
 
   it("labels found general inboxes as 'General inbox' while keeping badges and actions", () => {
