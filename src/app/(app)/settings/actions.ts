@@ -10,7 +10,7 @@ import { lockAgentSearches } from "@/lib/agent/searches";
 import { AiError, createProvider } from "@/lib/ai";
 import { applyApiKeyChange } from "@/lib/ai/api-key";
 import { keyEnding, keyStateOf, loadAiConfig, loadAiSettingsView, resolveAiConfig, sameServer } from "@/lib/ai/config";
-import { AI_TIMEOUT_LIMITS, type KeyState } from "@/lib/ai/provider-options";
+import { AI_BATCH_CONCURRENCY_LIMITS, AI_BATCH_MODES, AI_TIMEOUT_LIMITS, type KeyState } from "@/lib/ai/provider-options";
 import { DOCUMENT_LANGUAGES, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import { deleteAllBackups } from "@/lib/backups";
 import { env } from "@/lib/env";
@@ -113,6 +113,25 @@ export const saveAiTimeout = action(
   async ({ seconds }) => {
     await saveSettings({ aiTimeoutSeconds: seconds });
     return { seconds };
+  },
+);
+
+/** Batch processing mode and concurrency limits (JH-5 F5), validated server-side. */
+export const saveAiBatchSettings = action(
+  z
+    .object({
+      batchMode: z.enum(AI_BATCH_MODES),
+      localConcurrency: z.number().int().min(AI_BATCH_CONCURRENCY_LIMITS.local.min).max(AI_BATCH_CONCURRENCY_LIMITS.local.max),
+      hostedConcurrency: z.number().int().min(AI_BATCH_CONCURRENCY_LIMITS.hosted.min).max(AI_BATCH_CONCURRENCY_LIMITS.hosted.max),
+    })
+    .strict(),
+  async ({ batchMode, localConcurrency, hostedConcurrency }) => {
+    await saveSettings({
+      aiBatchMode: batchMode,
+      aiBatchLocalConcurrency: localConcurrency,
+      aiBatchHostedConcurrency: hostedConcurrency,
+    });
+    return { batchMode, localConcurrency, hostedConcurrency };
   },
 );
 

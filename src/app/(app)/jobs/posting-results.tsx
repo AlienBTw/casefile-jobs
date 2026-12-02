@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
+import { BatchProgressBar } from "@/components/batch-progress-bar";
 import { FitDetails } from "@/components/fit-details";
 import { ScoreMenu } from "@/components/score-menu";
 import { listingList, listingPreview, ListingRow, listingSplit, PreviewBody, PreviewCard, PreviewFacts, PreviewHeader, RowTag } from "@/components/listing";
@@ -18,12 +19,15 @@ import { useJob } from "@/hooks/use-job";
 import { openPendingTab, sendPendingTab } from "@/lib/claude-tab";
 import { cn } from "@/lib/cn";
 import { isBoardLink } from "@/lib/dedupe";
+import type { BatchView } from "@/lib/ai/batch/runner";
 import type { JobView } from "@/lib/jobs/runner";
 import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type PostingState, type ProfileFit, type ShownPosting } from "@/lib/job-search/search";
 import { portalNames, postingPage, sourceInfo } from "@/lib/job-search/sources";
 
 import {
+  cancelAiBatchAction,
   dismissFoundPosting,
+  getAiBatchStatus,
   loadFullText,
   loadLibraryPage,
   markPostingsSeen,
@@ -31,8 +35,11 @@ import {
   removeAllArchived,
   removeArchivedPostings,
   restorePosting,
+  retryAiBatchFailed,
   savePostingForLater,
   splitSameJob,
+  startBatchScore,
+  startBatchTailor,
   startScoringPosting,
   unsavePosting,
 } from "./actions";
@@ -116,6 +123,10 @@ export function PostingResults(props: PostingResultsProps) {
   const [confirmingRemoveAll, setConfirmingRemoveAll] = useState(false);
   // Postings being scored (#208), with the step under way, by postingKey.
   const [scoring, setScoring] = useState<Record<string, { jobId: string; step: string | null }>>({});
+  // Active batch job (JH-5 F5): batch score or batch prepare drafts.
+  const [activeBatch, setActiveBatch] = useState<BatchView | null>(null);
+  const [batchStep, setBatchStep] = useState<string | null>(null);
+  const [startingBatch, setStartingBatch] = useState<"score" | "tailor" | null>(null);
 
   const updateState = (key: string, change: Partial<PostingState>) =>
     setPostings((list) => list.map((posting) => (postingKey(posting) === key ? { ...posting, state: { ...posting.state, ...change } } : posting)));
@@ -249,6 +260,57 @@ export function PostingResults(props: PostingResultsProps) {
       return next;
     });
 
+  const runBatchScore = async (profiles?: string) => {
+    if (chosenPostings.length === 0 || startingBatch) return;
+    setStartingBatch("score");
+    const result = toastResult(await startBatchScore({ postings: chosenPostings.map(withoutState), profiles }));
+    setStartingBatch(null);
+    if (!result.ok) return;
+    if ("setLevels" in result.data) {
+      const { message, href } = result.data.setLevels;
+      toast(message, { action: { label: "Choose levels", onClick: () => window.location.assign(href) } });
+      return;
+    }
+    setActiveBatch(result.data.batch);
+    setBatchStep(null);
+    setChosen(new Set());
+  };
+
+  const runBatchTailor = async () => {
+    if (chosenPostings.length === 0 || startingBatch) return;
+    setStartingBatch("tailor");
+    const result = toastResult(await startBatchTailor({ postings: chosenPostings.map(withoutState) }));
+    setStartingBatch(null);
+    if (!result.ok) return;
+    setActiveBatch(result.data.batch);
+    setBatchStep(null);
+    setChosen(new Set());
+  };
+
+  const batchJobChanged = (job: JobView<unknown>) => {
+    setBatchStep(job.step);
+    if (!activeBatch) return;
+    void getAiBatchStatus({ batchId: activeBatch.id }).then((res) => {
+      if (res.ok) setActiveBatch(res.data.batch);
+      if (job.status === "DONE" || job.status === "FAILED") router.refresh();
+    });
+  };
+
+  const cancelActiveBatch = async () => {
+    if (!activeBatch) return;
+    const res = toastResult(await cancelAiBatchAction({ batchId: activeBatch.id }));
+    if (res.ok && res.data.batch) setActiveBatch(res.data.batch);
+  };
+
+  const retryActiveBatch = async () => {
+    if (!activeBatch) return;
+    const res = toastResult(await retryAiBatchFailed({ batchId: activeBatch.id }));
+    if (res.ok && res.data.batch) {
+      setActiveBatch(res.data.batch);
+      setBatchStep(null);
+    }
+  };
+
   /** "Not the same job" (E22-6): the postings merged into this one show on their own again. */
   const split = async (posting: ShownPosting) => {
     if (!posting.state.postingId) return;
@@ -281,10 +343,25 @@ export function PostingResults(props: PostingResultsProps) {
       {Object.entries(scoring).map(([key, { jobId }]) =>
         jobId ? <ScoreWatcher key={jobId} jobId={jobId} onChange={(job) => scoringChanged(key, job)} /> : null,
       )}
+      {activeBatch?.jobId && (activeBatch.status === "QUEUED" || activeBatch.status === "SUBMITTED" || activeBatch.status === "RUNNING") && (
+        <ScoreWatcher key={`batch-${activeBatch.jobId}`} jobId={activeBatch.jobId} onChange={(job) => batchJobChanged(job)} />
+      )}
       {/* The 600 px list (E32-1), beside the preview on wide windows. */}
       <div className={listingList}>
         <p className={cn("px-5 pt-3 pb-1 text-meta text-muted", visible.length === 0 && "hidden")}>{counted}</p>
-        {archive && visible.length > 0 && (
+        {activeBatch && (
+          <BatchProgressBar
+            batch={activeBatch}
+            stepText={batchStep}
+            onCancel={() => void cancelActiveBatch()}
+            onRetryFailed={() => void retryActiveBatch()}
+            onDismiss={() => {
+              setActiveBatch(null);
+              setBatchStep(null);
+            }}
+          />
+        )}
+        {visible.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-5 py-2">
             <Checkbox
               label={chosenPostings.length > 0 ? `${chosenPostings.length} selected` : "Select all"}
@@ -295,27 +372,52 @@ export function PostingResults(props: PostingResultsProps) {
               onChange={() => setChosen(chosenPostings.length === visible.length ? new Set() : new Set(visible.map(postingKey)))}
               className="mr-2"
             />
-            {chosenPostings.length > 0 && (
+            {archive ? (
               <>
-                <Button variant="secondary" size="sm" onClick={() => void moveBackFromArchive(chosenPostings)}>
-                  Move back
+                {chosenPostings.length > 0 && (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => void moveBackFromArchive(chosenPostings)}>
+                      Move back
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => void removeFromArchive(chosenPostings)}>
+                      Remove
+                    </Button>
+                  </>
+                )}
+                <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setConfirmingRemoveAll(true)}>
+                  Remove all
                 </Button>
-                <Button variant="secondary" size="sm" onClick={() => void removeFromArchive(chosenPostings)}>
-                  Remove
+                <ConfirmDialog
+                  open={confirmingRemoveAll}
+                  onOpenChange={setConfirmingRemoveAll}
+                  title={props.total === 1 ? "Remove the posting in the Archive?" : `Remove all ${props.total} postings in the Archive?`}
+                  description="They leave Casefile Jobs for good, and no search brings them back. Saved postings and applications aren't touched."
+                  confirmLabel="Remove all"
+                  onConfirm={() => void removeAll()}
+                />
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={chosenPostings.length === 0 || startingBatch !== null}
+                  title={chosenPostings.length === 0 ? "Select one or more postings first" : "Score selected postings in a batch"}
+                  onClick={() => void runBatchScore((props.profiles?.length ?? 0) > 1 ? "all" : undefined)}
+                >
+                  {startingBatch === "score" ? "Starting…" : "Batch score"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={chosenPostings.length === 0 || startingBatch !== null}
+                  title={chosenPostings.length === 0 ? "Select one or more postings first" : "Prepare reviewable draft applications for selected postings"}
+                  onClick={() => void runBatchTailor()}
+                >
+                  {startingBatch === "tailor" ? "Starting…" : "Batch prepare drafts"}
                 </Button>
               </>
             )}
-            <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setConfirmingRemoveAll(true)}>
-              Remove all
-            </Button>
-            <ConfirmDialog
-              open={confirmingRemoveAll}
-              onOpenChange={setConfirmingRemoveAll}
-              title={props.total === 1 ? "Remove the posting in the Archive?" : `Remove all ${props.total} postings in the Archive?`}
-              description="They leave Casefile Jobs for good, and no search brings them back. Saved postings and applications aren't touched."
-              confirmLabel="Remove all"
-              onConfirm={() => void removeAll()}
-            />
           </div>
         )}
 
@@ -324,7 +426,7 @@ export function PostingResults(props: PostingResultsProps) {
         ) : (
           <PostingList
             postings={visible}
-            chosen={archive ? chosen : null}
+            chosen={chosen}
             onChoose={toggle}
             selectedKey={selected ? postingKey(selected) : null}
             now={now}
@@ -374,9 +476,9 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return copy;
 }
 
-/** Follows a posting's scoring job (#208). */
-function ScoreWatcher({ jobId, onChange }: { jobId: string; onChange: (job: JobView<Scored>) => void }) {
-  useJob<Scored>(jobId, 0, onChange);
+/** Follows a posting's scoring job (#208) or a batch job. */
+function ScoreWatcher<T = Scored>({ jobId, onChange }: { jobId: string; onChange: (job: JobView<T>) => void }) {
+  useJob<T>(jobId, 0, onChange);
   return null;
 }
 
