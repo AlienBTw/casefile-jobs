@@ -26,6 +26,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 ### Fixed
 - **Positions selection checkboxes**: each posting's multi-select checkbox is 24px, so it meets the WCAG 2.2 target-size minimum.
 - **Narrow list rows**: a posting's title and source line truncate inside the row, so Positions no longer scrolls sideways on a phone-width window.
+- **Custom section format**: changing how a section looks on resumes (entries, lines, or inline) is saved. A re-render no longer postpones that save indefinitely.
 - **MCP connector sign-in**:
   - An authorization code can be exchanged only once. A second try, including two at the same time, is rejected with `invalid_grant`.
   - Using a refresh token replaces it immediately. Presenting an already-used refresh token again signs that app out (the whole refresh chain stops working). A refresh token issued before this change still works the first time it is used.
