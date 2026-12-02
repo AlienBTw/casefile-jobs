@@ -6,16 +6,16 @@ import { getSitePage } from "@/lib/startups/http";
 import { robotsAllowed } from "@/lib/startups/robots";
 import { emailOnDomain, htmlToText } from "@/lib/startups/text";
 
-import { cleanHost, domainBelongsToCompany, isPlatformHost } from "./domain";
+import { apexDomainOf, cleanHost, domainBelongsToCompany, isPlatformHost, type RankedDomainCandidate } from "./domain";
 import { extractContacts, normaliseEmail } from "./find-contacts";
 
 const DEFAULT_PATHS = ["/", "/contact", "/careers", "/jobs", "/team", "/about", "/imprint", "/impressum"] as const;
-const MAX_PAGES = 8;
+const MAX_PAGES = 11;
 const MAX_DISCOVERED_LINKS = 3;
 const PAGE_TIMEOUT_MS = 8_000;
 
 const IGNORED_EMAIL_RE =
-  /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example|sentry|wixpress|sentry-next|domain|email)\.|^(no-?reply|donotreply|mailer-daemon|abuse|dmca|unsubscribe)@/i;
+  /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example|sentry|wixpress|sentry-next|domain|email)\.|^(no-?reply|donotreply|mailer-daemon|privacy|dpo|gdpr|datenschutz|abuse|legal|security|dmca|unsubscribe|support|help|billing|invoices?|accounts?|sales|press|media|partners?|marketing)@/i;
 
 const RELEVANT_LINK_RE = /contact|kontakt|career|karriere|jobs?|team|about|ueber|imprint|impressum|people|recruit|talent/i;
 const SKIP_LINK_RE = /\/(login|signin|sign-in|auth|oauth|sso|account|register|signup|wp-login|wp-admin)\b|\.(pdf|png|jpe?g|gif|svg|webp|zip|docx?|xlsx?)$/i;
@@ -43,7 +43,9 @@ export type SiteLookupResult = {
 function isUsableEmail(email: string, domain: string): boolean {
   if (!email || !email.includes("@")) return false;
   if (IGNORED_EMAIL_RE.test(email)) return false;
-  return emailOnDomain(email, domain);
+  if (emailOnDomain(email, domain)) return true;
+  const apex = apexDomainOf(domain);
+  return Boolean(apex && apex !== domain && emailOnDomain(email, apex));
 }
 
 function looksLikePersonName(text: string, email: string): string {
@@ -207,11 +209,13 @@ export async function lookUpCompanySite({
   domain,
   company,
   requireBrandMatch = false,
+  origin: candidateOrigin,
   signal,
 }: {
   domain: string;
   company: string;
   requireBrandMatch?: boolean;
+  origin?: RankedDomainCandidate["origin"];
   signal?: AbortSignal;
 }): Promise<SiteLookupResult> {
   const host = cleanHost(domain);
@@ -227,6 +231,7 @@ export async function lookUpCompanySite({
   let brandVerified = !requireBrandMatch;
   let refused = false;
   let pagesScanned = 0;
+  let okPages = 0;
 
   while (queue.length > 0 && pagesScanned < MAX_PAGES) {
     signal?.throwIfAborted();
@@ -234,12 +239,12 @@ export async function lookUpCompanySite({
     if (visited.has(url)) continue;
     visited.add(url);
 
-    if (!(await robotsAllowed(url))) {
+    if (!(await robotsAllowed(url, { signal }))) {
       continue;
     }
 
     pagesScanned += 1;
-    const page = await getSitePage(url, { timeoutMs: PAGE_TIMEOUT_MS });
+    const page = await getSitePage(url, { timeoutMs: PAGE_TIMEOUT_MS, signal });
     if (!page.ok) {
       if (page.status === 403 || page.status === 429) {
         refused = true;
@@ -259,6 +264,8 @@ export async function lookUpCompanySite({
       continue;
     }
 
+    okPages += 1;
+
     if (requireBrandMatch && !brandVerified) {
       brandVerified = domainBelongsToCompany(page.html, page.url, company);
       if (!brandVerified) {
@@ -277,16 +284,20 @@ export async function lookUpCompanySite({
     }
 
     if (url === `${origin}/`) {
-      for (const discovered of discoverSameDomainLinks(page.html, page.url, host)) {
-        if (!visited.has(discovered) && !queue.includes(discovered)) {
-          queue.push(discovered);
-        }
+      const discoveredToQueue = discoverSameDomainLinks(page.html, page.url, host).filter(
+        (discovered) => !visited.has(discovered) && !queue.includes(discovered),
+      );
+      if (discoveredToQueue.length > 0) {
+        queue.unshift(...discoveredToQueue);
       }
     }
   }
 
+  const verified =
+    candidateOrigin === "posting-url" && (pagesScanned === 0 || (refused && okPages === 0)) ? false : brandVerified;
+
   return {
-    verified: brandVerified,
+    verified,
     domain: host,
     contacts: Array.from(byEmail.values()),
     refused,

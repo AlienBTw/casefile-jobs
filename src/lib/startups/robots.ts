@@ -12,10 +12,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 8_000;
 const cache = new Map<string, { rules: RobotsRules; at: number }>();
 
-async function rulesFor(origin: string): Promise<RobotsRules> {
+async function rulesFor(origin: string, signal?: AbortSignal): Promise<RobotsRules> {
   const known = cache.get(origin);
   if (known && Date.now() - known.at < DAY_MS) return known.rules;
-  const page = await getSitePage(`${origin}/robots.txt`, { timeoutMs: TIMEOUT_MS });
+  const page = await getSitePage(`${origin}/robots.txt`, { timeoutMs: TIMEOUT_MS, signal });
   let rules: RobotsRules;
   if (page.ok) rules = parseRobots(page.html, ROBOTS_TOKEN);
   // Missing (404, 410, …): nothing is off limits. Refused, failing or unreachable: everything is.
@@ -27,9 +27,9 @@ async function rulesFor(origin: string): Promise<RobotsRules> {
 }
 
 /** Whether robots.txt lets Casefile Jobs fetch `url`. */
-export async function robotsAllowed(url: string): Promise<boolean> {
+export async function robotsAllowed(url: string, { signal }: { signal?: AbortSignal } = {}): Promise<boolean> {
   const { origin, pathname, search } = new URL(url);
-  return robotsAllow(await rulesFor(origin), `${pathname}${search}`);
+  return robotsAllow(await rulesFor(origin, signal), `${pathname}${search}`);
 }
 
 /** Forgets what was read, for the tests. */

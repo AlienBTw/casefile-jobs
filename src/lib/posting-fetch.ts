@@ -110,13 +110,14 @@ type Response = { status: number; headers: http.IncomingHttpHeaders; body: Buffe
 const USER_AGENT = `Mozilla/5.0 (compatible; CasefileJobs/${appVersion}; self-hosted job search)`;
 
 /** One request, with the guarded lookup, a time limit and a size limit. */
-function request(url: URL, lookup: LookupFunction, timeoutMs: number, userAgent: string): Promise<Response> {
+function request(url: URL, lookup: LookupFunction, timeoutMs: number, userAgent: string, signal?: AbortSignal): Promise<Response> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === "https:" ? https : http;
     const outgoing = client.get(
       url,
       {
         lookup,
+        signal,
         headers: {
           "user-agent": userAgent,
           accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
@@ -180,7 +181,12 @@ export type FetchedPage = { ok: true; html: string; url: string } | { ok: false;
  */
 export async function fetchHtml(
   link: string,
-  { lookup = guardedLookup, timeoutMs = TIMEOUT_MS, userAgent = USER_AGENT }: { lookup?: LookupFunction; timeoutMs?: number; userAgent?: string } = {},
+  {
+    lookup = guardedLookup,
+    timeoutMs = TIMEOUT_MS,
+    userAgent = USER_AGENT,
+    signal,
+  }: { lookup?: LookupFunction; timeoutMs?: number; userAgent?: string; signal?: AbortSignal } = {},
 ): Promise<FetchedPage> {
   let url: URL;
   try {
@@ -200,11 +206,13 @@ export async function fetchHtml(
     }
     let response: Response;
     try {
+      signal?.throwIfAborted();
       response = await Promise.race([
-        request(url, lookup, timeoutMs, userAgent),
+        request(url, lookup, timeoutMs, userAgent, signal),
         new Promise<never>((_, reject) => setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })), Math.max(0, deadline - Date.now())).unref()),
       ]);
     } catch (error) {
+      if (signal?.aborted) throw error;
       const code = (error as { code?: string }).code;
       if (code === "EPRIVATE") return { ok: false, error: FETCH_MESSAGES.privateAddress };
       if (code === "ETOOBIG") return { ok: false, error: FETCH_MESSAGES.tooBig };

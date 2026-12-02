@@ -110,6 +110,7 @@ export const recruiterContactFinderJob = defineJob({
         domain: candidate.domain,
         company,
         requireBrandMatch: candidate.requireBrandMatch,
+        origin: candidate.origin,
         signal,
       });
       if (!site.verified) continue;
@@ -164,7 +165,13 @@ export const recruiterContactFinderJob = defineJob({
       }
     }
 
-    const postingSourceUrl = postingUrl && URL.canParse(postingUrl) ? postingUrl : "";
+    let postingSourceUrl = "";
+    if (postingUrl && URL.canParse(postingUrl)) {
+      const protocol = new URL(postingUrl).protocol;
+      if (protocol === "http:" || protocol === "https:") {
+        postingSourceUrl = postingUrl;
+      }
+    }
     const textContacts: FoundContact[] = extracted.contacts.map((c) => {
       const emailDomain = domainOfEmail(c.email);
       return {

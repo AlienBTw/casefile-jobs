@@ -7,7 +7,7 @@ export function isPrivateHost(hostname: string): boolean {
     const [a, b] = [Number(ip[1]), Number(ip[2])];
     return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
   }
-  return hostname === "[::1]" || !hostname.includes(".") || /\.(local|lan|internal|home\.arpa)$/.test(hostname);
+  return hostname === "[::1]" || hostname === "localhost" || !hostname.includes(".") || /\.(localhost|local|lan|internal|home\.arpa)$/.test(hostname);
 }
 
 /** Whether an address is on this computer or its network (E34, ST3); one that can't be read isn't. */
