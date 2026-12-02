@@ -133,4 +133,61 @@ describe("DocumentsSection", () => {
       totalBytes: 0,
     });
   });
+
+  it("submits inline rename on Enter and shows field validation errors", async () => {
+    const user = userEvent.setup();
+    const onDocumentsChange = vi.fn();
+    renameMock.mockResolvedValueOnce({
+      ok: false,
+      error: "Check the highlighted fields.",
+      fieldErrors: { title: ["Give the document a name."] },
+    });
+
+    render(
+      <DocumentsSection
+        documents={[sampleDoc]}
+        quota={quota}
+        onDocumentsChange={onDocumentsChange}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Rename BSc Diploma" }));
+    const nameInput = screen.getByLabelText("Document name", { selector: "input[value='BSc Diploma']" });
+    await user.clear(nameInput);
+    await user.keyboard("{Enter}");
+
+    expect(renameMock).toHaveBeenCalledWith({
+      id: "doc-1",
+      title: "",
+      category: "diploma",
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("Give the document a name.");
+    expect(onDocumentsChange).not.toHaveBeenCalled();
+  });
+
+  it("shows a readable error instead of navigating when a downloaded file is missing on disk", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: "That file is missing from the server's data directory. Re-upload it on your profile." }),
+        { status: 410, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    render(
+      <DocumentsSection
+        documents={[sampleDoc]}
+        quota={quota}
+        onDocumentsChange={vi.fn()}
+      />,
+    );
+
+    const downloadLink = screen.getByRole("link", { name: "Download BSc Diploma" });
+    await user.click(downloadLink);
+
+    expect(fetchSpy).toHaveBeenCalledWith("/api/profile/documents/doc-1");
+    expect(screen.getByRole("alert")).toHaveTextContent(/missing from the server's data directory/i);
+    expect(toastMock).toHaveBeenCalledWith(expect.stringMatching(/missing from the server's data directory/i));
+    fetchSpy.mockRestore();
+  });
 });

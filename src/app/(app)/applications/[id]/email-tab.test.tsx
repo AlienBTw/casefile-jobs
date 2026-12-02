@@ -70,6 +70,50 @@ describe("EmailTab supporting documents", () => {
     await user.click(screen.getByRole("button", { name: "Send with Gmail" }));
     const dialog = screen.getByRole("alertdialog", { name: "Send this application?" });
     expect(dialog).toHaveTextContent("Jane – Resume.pdf");
-    expect(dialog).toHaveTextContent("referral.pdf");
+    expect(dialog).toHaveTextContent("Referral Letter.pdf");
+    expect(screen.getByRole("status")).toHaveTextContent("Attached Referral Letter.");
+  });
+
+  it("shows a readable toast when downloading an attached document that is missing on disk", async () => {
+    const user = userEvent.setup();
+    const { toast } = await import("@/components/toast");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: "That file is missing from the server's data directory. Re-upload it on your profile." }),
+        { status: 410, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    render(
+      <EmailTab
+        applicationId="app-1"
+        units={[
+          { id: "to", label: "To", text: "jobs@acme.example" },
+          { id: "subject", label: "Subject", text: "Application" },
+          { id: "body", label: "Body", text: "Hello!" },
+        ]}
+        renderUnit={plainUnit}
+        history={null}
+        writing={false}
+        onWrite={vi.fn()}
+        attachments={{ resume: null, letter: null }}
+        profileDocuments={[
+          {
+            id: "doc-1",
+            title: "Referral Letter",
+            category: "referral",
+            originalName: "referral.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 1024,
+            attached: true,
+          },
+        ]}
+      />,
+    );
+
+    await user.click(screen.getByRole("link", { name: "Download Referral Letter" }));
+    expect(fetchSpy).toHaveBeenCalledWith("/api/profile/documents/doc-1");
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/missing from the server's data directory/i));
+    fetchSpy.mockRestore();
   });
 });

@@ -63,7 +63,8 @@ describe("sniffProfileDocument", () => {
 describe("sanitizeOriginalFileName", () => {
   it("strips path traversal, NUL bytes, and unsafe characters", () => {
     expect(sanitizeOriginalFileName("../../etc/passwd\0.pdf", "pdf")).toBe("passwd.pdf");
-    expect(sanitizeOriginalFileName("..\\..\\secret\\file:name?.png", "png")).toBe("file name .png".replace(" .png", " .png"));
+    expect(sanitizeOriginalFileName("..\\..\\secret\\file:name?.png", "png")).toBe("file name .png");
+    expect(sanitizeOriginalFileName(". foo.pdf", "pdf")).toBe("foo.pdf");
     expect(sanitizeOriginalFileName("...", "pdf")).toBe("document.pdf");
     expect(sanitizeOriginalFileName("", "docx")).toBe("document.docx");
   });

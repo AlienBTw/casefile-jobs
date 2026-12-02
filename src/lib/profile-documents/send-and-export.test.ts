@@ -117,6 +117,42 @@ describe("sendApplicationEmail with profile documents", () => {
     await expect(sendApplicationEmail("app1")).rejects.toThrow("25 MB");
     expect(sendMailMock).not.toHaveBeenCalled();
   });
+
+  it("throws a readable error when an attached document file is missing on disk", async () => {
+    prismaMock.application.findUnique.mockResolvedValue({
+      id: "app1",
+      company: "Acme",
+      role: "Engineer",
+      status: "DRAFT",
+      groupResumeId: null,
+      frozenGroupResume: null,
+      documents: [
+        {
+          kind: "EMAIL",
+          units: [
+            { id: "to", label: "To", text: "jobs@acme.example" },
+            { id: "subject", label: "Subject", text: "Application" },
+            { id: "body", label: "Body", text: "Hello!" },
+          ],
+        },
+      ],
+      attachments: [
+        {
+          document: {
+            id: "doc1",
+            title: "University Diploma",
+            originalName: "diploma.pdf",
+            mimeType: "application/pdf",
+            storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+          },
+        },
+      ],
+    });
+    readDocumentBytesMock.mockResolvedValueOnce(null);
+
+    await expect(sendApplicationEmail("app1")).rejects.toThrow(/missing from the server's data directory/i);
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("exportSchema v21 backward compatibility", () => {
@@ -146,5 +182,66 @@ describe("exportSchema v21 backward compatibility", () => {
     if (parsed.success) {
       expect(parsed.data.profileDocuments).toEqual([]);
     }
+  });
+
+  it("rejects invalid mimeType, category, or traversal storageKey in profileDocuments", () => {
+    const now = "2026-12-01T10:00:00.000Z";
+    const base = {
+      format: EXPORT_FORMAT,
+      schemaVersion: 21 as const,
+      appVersion: "1.16.0",
+      exportedAt: now,
+      profile: {
+        fields: [],
+        skills: [],
+        languages: [],
+        experience: [],
+        education: [],
+        references: [],
+      },
+      themes: [],
+      settings: [],
+      applications: [],
+      postings: [],
+      searches: [],
+      agentCandidates: [],
+    };
+    const badKey = exportSchema.safeParse({
+      ...base,
+      profileDocuments: [
+        {
+          id: "d1",
+          title: "Bad",
+          category: "diploma",
+          originalName: "bad.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 100,
+          sha256: "abc",
+          storageKey: "../../etc/passwd",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    });
+    expect(badKey.success).toBe(false);
+
+    const badMime = exportSchema.safeParse({
+      ...base,
+      profileDocuments: [
+        {
+          id: "d1",
+          title: "Bad",
+          category: "diploma",
+          originalName: "bad.html",
+          mimeType: "text/html",
+          sizeBytes: 100,
+          sha256: "abc",
+          storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    });
+    expect(badMime.success).toBe(false);
   });
 });
