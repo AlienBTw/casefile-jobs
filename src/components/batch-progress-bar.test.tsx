@@ -69,7 +69,10 @@ describe("BatchProgressBar", () => {
     expect(screen.getByText(/Finished 2 of 3 \(1 failed\)/)).toBeInTheDocument();
     expect(screen.getByText(/Prepared 2 drafts for review/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /Show 1 failed\/cancelled item/ }));
+    const toggle = screen.getByRole("button", { name: /Show 1 failed\/cancelled item/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Role C · Gamma")).toBeInTheDocument();
     expect(screen.getByText("The model took too long to answer.")).toBeInTheDocument();
 
@@ -78,5 +81,45 @@ describe("BatchProgressBar", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-enables Cancel button after cancelling and retrying the same batch id", async () => {
+    const onCancel = vi.fn();
+    const onRetryFailed = vi.fn();
+    const { rerender } = render(
+      <BatchProgressBar batch={baseBatch} onCancel={onCancel} onRetryFailed={onRetryFailed} onDismiss={vi.fn()} />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Cancelling…" })).toHaveAttribute("aria-disabled", "true");
+
+    rerender(
+      <BatchProgressBar
+        batch={{
+          ...baseBatch,
+          status: "CANCELLED",
+          finishedAt: "2026-12-02T10:02:00.000Z",
+          items: [{ id: "i1", itemKey: "k1", label: "Role A", status: "CANCELLED", attempts: 0, error: "Cancelled.", result: null }],
+        }}
+        onCancel={onCancel}
+        onRetryFailed={onRetryFailed}
+        onDismiss={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry failed (1)" }));
+    expect(onRetryFailed).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <BatchProgressBar
+        batch={{ ...baseBatch, status: "QUEUED", finishedAt: null }}
+        onCancel={onCancel}
+        onRetryFailed={onRetryFailed}
+        onDismiss={vi.fn()}
+      />,
+    );
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelBtn).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(cancelBtn);
+    expect(onCancel).toHaveBeenCalledTimes(2);
   });
 });

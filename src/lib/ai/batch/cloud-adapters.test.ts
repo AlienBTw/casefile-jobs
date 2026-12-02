@@ -114,6 +114,8 @@ describe("OpenAI batch adapter", () => {
 
     const sub = await submitOpenAiBatch(config, [sampleReq], undefined, client);
     expect(sub).toEqual({ externalBatchId: "batch_openai_1", inputFileId: "file-in-1" });
+    const createdBatchLine = JSON.parse(String((await (filesCreate.mock.calls[0][0].file as File).text()).trim()));
+    expect(createdBatchLine.body.max_completion_tokens).toBeGreaterThan(sampleReq.maxTokens);
 
     expect((await pollOpenAiBatch(config, "batch_openai_1", undefined, client)).state).toBe("processing");
     const done = await pollOpenAiBatch(config, "batch_openai_1", undefined, client);
@@ -130,6 +132,28 @@ describe("OpenAI batch adapter", () => {
 
     await cancelOpenAiBatch(config, "batch_openai_1", undefined, client);
     expect(batchesCancel).toHaveBeenCalledWith("batch_openai_1", { signal: undefined });
+  });
+
+  it("deletes uploaded JSONL file when OpenAI batch creation fails", async () => {
+    const filesDelete = vi.fn(async () => ({ deleted: true }));
+    const client = {
+      files: {
+        create: vi.fn(async () => ({ id: "orphan-file-1" })),
+        content: vi.fn(),
+        delete: filesDelete,
+      },
+      batches: {
+        create: vi.fn(async () => {
+          throw new Error("batch create failed");
+        }),
+        retrieve: vi.fn(),
+        cancel: vi.fn(),
+      },
+    } as unknown as OpenAiClientLike;
+
+    const config = { baseUrl: "https://api.openai.com/v1", apiKey: "sk-proj-123", model: "gpt-5", timeoutMs: 10_000 };
+    await expect(submitOpenAiBatch(config, [sampleReq], undefined, client)).rejects.toThrow("batch create failed");
+    expect(filesDelete).toHaveBeenCalledWith("orphan-file-1");
   });
 });
 
@@ -185,5 +209,27 @@ describe("Mistral batch adapter", () => {
     await cleanupMistralBatchFiles(config, ["mis-file-in", "mis-file-out"], fetchMock as typeof fetch);
     expect(fetchMock).toHaveBeenCalledWith("https://api.mistral.ai/v1/files/mis-file-in", expect.objectContaining({ method: "DELETE" }));
     expect(fetchMock).toHaveBeenCalledWith("https://api.mistral.ai/v1/files/mis-file-out", expect.objectContaining({ method: "DELETE" }));
+  });
+
+  it("deletes uploaded JSONL file when Mistral batch creation fails", async () => {
+    const deleted: string[] = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = typeof url === "string" ? url : url.toString();
+      if (target.endsWith("/files") && init?.method === "POST") {
+        return new Response(JSON.stringify({ id: "mis-orphan-1" }), { status: 200 });
+      }
+      if (target.endsWith("/batch/jobs") && init?.method === "POST") {
+        return new Response("bad request", { status: 400, statusText: "Bad Request" });
+      }
+      if (init?.method === "DELETE") {
+        deleted.push(target);
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const config = { baseUrl: "https://api.mistral.ai/v1", apiKey: "mis-key", model: "mistral-small-2603", timeoutMs: 10_000 };
+    await expect(submitMistralBatch(config, [sampleReq], undefined, fetchMock as typeof fetch)).rejects.toThrow();
+    expect(deleted).toEqual(["https://api.mistral.ai/v1/files/mis-orphan-1"]);
   });
 });

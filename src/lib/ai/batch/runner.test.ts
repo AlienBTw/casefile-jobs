@@ -15,6 +15,7 @@ const mockPrisma = vi.hoisted(() => ({
     findMany: vi.fn(),
     updateMany: vi.fn(),
   },
+  $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
 }));
 
 const mockRecordUsage = vi.hoisted(() => vi.fn());
@@ -41,6 +42,7 @@ describe("batch runner lifecycle", () => {
   it("submits, polls, records usage, and persists per-item cloud batch results", async () => {
     mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue({
       id: "b1",
+      provider: "ANTHROPIC",
       externalBatchId: null,
       inputFileId: null,
       startedAt: null,
@@ -95,6 +97,7 @@ describe("batch runner lifecycle", () => {
   it("resumes in-flight cloud batch polling without re-submitting when externalBatchId already exists", async () => {
     mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue({
       id: "b2",
+      provider: "ANTHROPIC",
       externalBatchId: "ext-existing",
       inputFileId: null,
       startedAt: new Date("2026-12-02T10:00:00Z"),
@@ -127,6 +130,7 @@ describe("batch runner lifecycle", () => {
   });
 
   it("prepareRetryFailedItems resets only FAILED/CANCELLED items and never touches SUCCEEDED", async () => {
+    mockPrisma.aiBatch.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.aiBatchItem.updateMany.mockResolvedValue({ count: 2 });
     mockPrisma.aiBatchItem.findMany.mockResolvedValue([{ status: "SUCCEEDED" }, { status: "PENDING" }, { status: "PENDING" }]);
 
@@ -138,9 +142,9 @@ describe("batch runner lifecycle", () => {
     });
   });
 
-  it("recoverInterruptedBatches marks interrupted queues partial/failed and returns in-flight cloud batches", async () => {
+  it("recoverInterruptedBatches marks interrupted queues and pre-submit cloud batches failed/partial, and returns in-flight cloud batches", async () => {
     mockPrisma.aiBatch.findMany
-      .mockResolvedValueOnce([{ id: "q1" }])
+      .mockResolvedValueOnce([{ id: "q1", mode: "queue" }, { id: "c0", mode: "cloud_batch" }])
       .mockResolvedValueOnce([{ id: "c1", kind: "score" }]);
     mockPrisma.aiBatchItem.findMany.mockResolvedValue([{ status: "SUCCEEDED" }, { status: "FAILED" }]);
 
@@ -150,6 +154,52 @@ describe("batch runner lifecycle", () => {
       expect.objectContaining({
         where: { id: "q1" },
         data: expect.objectContaining({ status: "PARTIAL" }),
+      }),
+    );
+    expect(mockPrisma.aiBatch.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "c0" },
+        data: expect.objectContaining({
+          status: "PARTIAL",
+          error: "Casefile Jobs restarted before this batch was submitted. Retry failed items to continue.",
+        }),
+      }),
+    );
+  });
+
+  it("fails clearly instead of looping when active provider mismatches cloud batch provider", async () => {
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue({
+      id: "batch-mismatch",
+      provider: "ANTHROPIC",
+      externalBatchId: "msgbatch_1",
+      inputFileId: null,
+      startedAt: new Date(),
+    });
+    mockPrisma.aiBatch.findUnique.mockResolvedValue({ status: "SUBMITTED" });
+    mockPrisma.aiBatchItem.findMany.mockResolvedValue([{ status: "FAILED" }]);
+
+    await expect(
+      executeCloudPromptBatch({
+        batchId: "batch-mismatch",
+        config: {
+          provider: "LOCAL",
+          baseUrl: "http://localhost:11434",
+          model: "llama3",
+          apiKey: null,
+          apiKeyProblem: null,
+          timeoutMs: 10_000,
+        },
+        task: "score-posting",
+        requests: [],
+        signal: new AbortController().signal,
+        onItemSuccess: async () => ({}),
+      }),
+    ).rejects.toThrow(/AI provider changed from ANTHROPIC to LOCAL/);
+
+    expect(mockPrisma.aiBatch.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "batch-mismatch" },
+        data: expect.objectContaining({ status: "FAILED" }),
       }),
     );
   });

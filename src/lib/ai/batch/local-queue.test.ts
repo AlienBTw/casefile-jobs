@@ -138,6 +138,32 @@ describe("runConcurrentQueue", () => {
     expect(summary.cancelled).toBe(3);
     expect(cancelled).toEqual(["c-2", "c-3", "c-4"]);
   });
+
+  it("enforces poolKey concurrency limit across overlapping queue runs", async () => {
+    let active = 0;
+    let peak = 0;
+    const run = (prefix: string) =>
+      runConcurrentQueue(
+        [1, 2, 3].map((n) => ({ itemKey: `${prefix}-${n}`, data: n })),
+        {
+          concurrency: 1,
+          poolKey: "test-local-pool",
+          baseDelayMs: 1,
+          runItem: async (n) => {
+            active++;
+            peak = Math.max(peak, active);
+            await new Promise((r) => setTimeout(r, 15));
+            active--;
+            return n;
+          },
+        },
+      );
+
+    const [a, b] = await Promise.all([run("a"), run("b")]);
+    expect(a.succeeded).toBe(3);
+    expect(b.succeeded).toBe(3);
+    expect(peak).toBe(1);
+  });
 });
 
 describe("resolveBatchPlan & clampConcurrency", () => {

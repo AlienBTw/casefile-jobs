@@ -24,6 +24,8 @@ import {
   showMorePostings,
   splitSameJob,
   startApplicationFrom,
+  startBatchScore,
+  cancelAiBatchAction,
   unsavePosting,
 } from "./actions";
 import { prepareAgentDraft } from "../agent/actions";
@@ -56,6 +58,11 @@ vi.mock("./actions", () => ({
   moveBackPostings: vi.fn(),
   removeArchivedPostings: vi.fn(),
   removeAllArchived: vi.fn(),
+  startBatchScore: vi.fn(),
+  startBatchTailor: vi.fn(),
+  cancelAiBatchAction: vi.fn(),
+  retryAiBatchFailed: vi.fn(),
+  getAiBatchStatus: vi.fn(),
 }));
 
 const countries = [
@@ -853,5 +860,112 @@ describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
     expect(router.push).toHaveBeenLastCalledWith("/jobs?exclude=C%2B%2B", { scroll: false });
     await user.click(second.getByRole("button", { name: "Clear excludes" }));
     expect(router.push).toHaveBeenLastCalledWith("/jobs", { scroll: false });
+  });
+
+  it("supports multi-select batch toolbar, hides it on Dismissed/Archive, and preserves active batch across filter changes", async () => {
+    const user = userEvent.setup();
+    const first = posting("1");
+    const second = posting("2");
+    vi.mocked(startBatchScore).mockResolvedValue({
+      ok: true,
+      data: {
+        batch: {
+          id: "batch-ui-1",
+          kind: "score",
+          provider: "ANTHROPIC",
+          mode: "cloud_batch",
+          concurrency: 1,
+          status: "SUBMITTED",
+          total: 2,
+          succeeded: 0,
+          failed: 0,
+          jobId: "job-ui-1",
+          error: null,
+          createdAt: "2026-12-02T10:00:00.000Z",
+          finishedAt: null,
+          items: [],
+        },
+      },
+    });
+    vi.mocked(cancelAiBatchAction).mockResolvedValue({
+      ok: true,
+      data: {
+        batch: {
+          id: "batch-ui-1",
+          kind: "score",
+          provider: "ANTHROPIC",
+          mode: "cloud_batch",
+          concurrency: 1,
+          status: "CANCELLED",
+          total: 2,
+          succeeded: 0,
+          failed: 0,
+          jobId: "job-ui-1",
+          error: "Cancelled.",
+          createdAt: "2026-12-02T10:00:00.000Z",
+          finishedAt: "2026-12-02T10:01:00.000Z",
+          items: [
+            { id: "i1", itemKey: "k1", label: "Designer 1", status: "CANCELLED", attempts: 0, error: "Cancelled.", result: null },
+          ],
+        },
+      },
+    });
+
+    const view = renderScreen(showing("open", [first, second], { open: 2 }));
+    const scoreBtn = screen.getByRole("button", { name: "Batch score" });
+    const tailorBtn = screen.getByRole("button", { name: "Batch prepare drafts" });
+    expect(scoreBtn).toBeDisabled();
+    expect(tailorBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+    expect(scoreBtn).toBeEnabled();
+    expect(tailorBtn).toBeEnabled();
+
+    await user.click(scoreBtn);
+    expect(startBatchScore).toHaveBeenCalledWith({
+      postings: [expect.objectContaining({ externalId: "1" }), expect.objectContaining({ externalId: "2" })],
+      profiles: undefined,
+    });
+    expect(await screen.findByText("Batch scoring")).toBeInTheDocument();
+
+    // Changing filters/tab keeps BatchProgressBar visible (lifted above PostingResults).
+    view.rerender(
+      <JobsScreen
+        {...screenProps}
+        filters={{ ...DEFAULT_FILTERS, show: "dismissed" }}
+        library={{ postings: [posting("3", { state: { ...state, dismissed: true } })], total: 1, more: false }}
+        counts={{ open: 2, new: 0, saved: 0, applied: 0, dismissed: 1, archived: 0 }}
+      />,
+    );
+    expect(screen.getByText("Batch scoring")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Batch score" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancelAiBatchAction).toHaveBeenCalledWith({ batchId: "batch-ui-1" });
+    expect(await screen.findByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
+  });
+
+  it("renders initialBatch loaded from server on reload or restart", () => {
+    renderScreen({
+      ...showing("open", [posting("1")], { open: 1 }),
+      initialBatch: {
+        id: "batch-reloaded",
+        kind: "tailor",
+        provider: "LOCAL",
+        mode: "queue",
+        concurrency: 1,
+        status: "PARTIAL",
+        total: 2,
+        succeeded: 1,
+        failed: 1,
+        jobId: "job-reloaded",
+        error: "Casefile Jobs restarted before this batch finished.",
+        createdAt: "2026-12-02T10:00:00.000Z",
+        finishedAt: "2026-12-02T10:05:00.000Z",
+        items: [{ id: "i1", itemKey: "k1", label: "Designer 1", status: "FAILED", attempts: 1, error: "Restarted", result: null }],
+      },
+    });
+    expect(screen.getByText("Batch draft preparation")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
   });
 });
