@@ -506,14 +506,15 @@ function PostingList({
         const title = posting.title || "Untitled posting";
         const fit = posting.state.score;
         return (
-          <li key={key} className="relative flex items-start">
+          <li key={key} className="relative flex w-full min-w-0 items-start">
             {chosen && (
               <input
                 type="checkbox"
                 aria-label={`Select “${title}”`}
                 checked={chosen.has(key)}
                 onChange={() => onChoose(key)}
-                className="mt-5 ml-5 size-4 shrink-0 accent-primary"
+                // 24px square: size-4 is 16px, under the WCAG 2.2 target-size minimum.
+                className="mt-5 ml-5 size-6 shrink-0 accent-primary"
               />
             )}
             <ListingRow

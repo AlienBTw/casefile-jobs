@@ -216,7 +216,7 @@ export function ListingRow({
       type="button"
       aria-pressed={selected}
       className={cn(
-        "flex w-full items-start gap-3.5 border-b border-line px-5 py-3.5 text-left hover:bg-hover",
+        "flex w-full min-w-0 items-start gap-3.5 border-b border-line px-5 py-3.5 text-left hover:bg-hover",
         selected && "bg-selected shadow-[inset_3px_0_0_var(--color-primary)] hover:bg-selected",
         dimmed && "opacity-60",
         className,
@@ -224,12 +224,12 @@ export function ListingRow({
       {...button}
     >
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex items-start justify-between gap-3">
-          <span className="truncate text-[14.5px] font-medium text-ink">{title}</span>
+        <span className="flex min-w-0 items-start justify-between gap-3">
+          <span className="min-w-0 truncate text-[14.5px] font-medium text-ink">{title}</span>
           {tag}
         </span>
-        <span className="truncate text-[13px] text-ink/85">{sub}</span>
-        {meta && <span className="truncate text-[12.5px] text-muted">{meta}</span>}
+        <span className="min-w-0 truncate text-[13px] text-ink/85">{sub}</span>
+        {meta && <span className="min-w-0 truncate text-[12.5px] text-muted">{meta}</span>}
       </span>
       {/* First on screen, last in the button's name: the title is what it's called. */}
       {lead !== undefined && <span className="order-first flex w-12 flex-none justify-center pt-0.5">{lead}</span>}
