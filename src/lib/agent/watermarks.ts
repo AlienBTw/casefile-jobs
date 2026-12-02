@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
-import { POSTED_WITHIN, type PostedWithin } from "@/lib/job-search/search";
+import { POSTED_WITHIN, searchQuerySchema, type PostedWithin, type SearchQuery } from "@/lib/job-search/search";
 import { prisma } from "@/lib/prisma";
+
+import { lockAgentSearches } from "./search-lock";
 
 /** Clock-skew buffer applied when narrowing outbound queries and filtering fetched postings (15 minutes). */
 export const WATERMARK_SKEW_BUFFER_MS = 15 * 60 * 1000;
@@ -68,12 +70,25 @@ export async function advanceWatermark(
   searchId: string,
   portal: string,
   lastSuccessAt: Date,
+  expectedQuery?: SearchQuery,
   db: PrismaClient = prisma,
-): Promise<void> {
-  await db.agentSearchWatermark.upsert({
-    where: { searchId_portal: { searchId, portal } },
-    create: { searchId, portal, lastSuccessAt },
-    update: { lastSuccessAt },
+): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    await lockAgentSearches(tx);
+    const search = await tx.agentSearch.findUnique({ where: { id: searchId }, select: { query: true } });
+    if (!search) return false;
+    if (expectedQuery) {
+      const currentQuery = searchQuerySchema.safeParse(search.query);
+      if (!currentQuery.success || JSON.stringify(currentQuery.data) !== JSON.stringify(expectedQuery)) {
+        return false;
+      }
+    }
+    await tx.agentSearchWatermark.upsert({
+      where: { searchId_portal: { searchId, portal } },
+      create: { searchId, portal, lastSuccessAt },
+      update: { lastSuccessAt },
+    });
+    return true;
   });
 }
 

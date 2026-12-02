@@ -11,6 +11,7 @@ import {
   isJobSource,
   postingKey,
   searchQuerySchema,
+  type FoundPosting,
   type PastSearchDay,
   type SearchPortal,
   type JobSource,
@@ -62,11 +63,13 @@ export async function runPortals(
     signal,
     onChange,
     queryForPortal,
+    onPortalPostings,
   }: {
     more?: boolean;
     signal?: AbortSignal;
     onChange?: (portals: SearchPortal[]) => Promise<void> | void;
     queryForPortal?: (portalId: string, query: SearchQuery) => SearchQuery;
+    onPortalPostings?: (portalId: string, postings: readonly FoundPosting[]) => void;
   } = {},
 ): Promise<number> {
   const search = await prisma.postingSearch.findUnique({ where: { id: searchId } });
@@ -115,6 +118,7 @@ export async function runPortals(
       const unseen = answer.postings.filter((posting) => !kept.has(postingKey(posting)));
       const { kept: fresh, filtered } = filterExcludedPostings(unseen, query.excludeKeywords);
       await keepFound(searchId, id, fresh);
+      onPortalPostings?.(id as JobSource, fresh);
       added += fresh.length;
       await change(id, {
         status: "done",
