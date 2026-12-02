@@ -9,6 +9,15 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased] - 2026-12-02
+
+### Added
+- **Profile supporting document uploads**:
+  - Added `ProfileDocument` and `ApplicationAttachment` models with additive PostgreSQL and SQLite migrations (`20261202100000_profile_documents`) and bumped `EXPORT_SCHEMA_VERSION` from `20` to `21` (backward-compatible with v1–v20 exports). **Upgrade note:** export a backup in **Settings → Data and backups** (or copy `DOSSIER_DATA_DIR/backups`) before applying migrations.
+  - Added safe local storage in `DOSSIER_DATA_DIR/profile-documents` under random UUID keys with strict path containment (`src/lib/profile-documents/storage.ts`), magic-byte content validation allowing PDF, PNG, JPEG, and DOCX up to 8 MB/file and 100 MB / 50 files total (`src/lib/profile-documents/sniffer.ts`), and authenticated Route Handlers (`/api/profile/documents`, `/api/profile/documents/[id]`, `/api/profile/documents/zip`) serving downloads with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+  - Added **Profile → Documents** (`src/app/(app)/profile/documents-section.tsx`) for uploading, naming, categorizing (`referral`, `certificate`, `diploma`, `transcript`, `portfolio`, `other`), downloading, and deleting documents (with confirmation warning when attached to applications).
+  - Added supporting-document attachment checkboxes on the Application **Email** tab (`src/app/(app)/applications/[id]/email-tab.tsx`), surfaced attached documents in `SendWithGmail`, attached them in `sendApplicationEmail` (`src/lib/google/send.ts`, enforcing Gmail's 25 MB total MIME limit), included attached documents in `zipPdfsJob` (`src/lib/jobs/zip-pdfs.ts`), added **Download all uploaded documents** (ZIP) in **Settings → Data and backups**, and wiped `profile-documents` in `deleteEverything`.
+
 ## [Unreleased] - 2026-12-01
 
 ### Fixed
