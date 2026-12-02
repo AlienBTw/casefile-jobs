@@ -182,6 +182,32 @@ describe("AiBatch DB integration", () => {
     expect((await getBatchView(preSubmitCloudId))?.status).toBe("FAILED");
   });
 
+  it("scores a pending posting in queue mode and stores the score", async () => {
+    const batchId = await createAiBatch({
+      kind: "score",
+      provider: "LOCAL",
+      mode: "queue",
+      concurrency: 1,
+      profileId: TEST_PROFILE_ID,
+      items: [{ itemKey: "score-1", input: { posting: samplePosting, profileId: TEST_PROFILE_ID } }],
+    });
+
+    const result = await batchScoreJob.run({ batchId }, { id: "job-score-1", signal: new AbortController().signal, step: async () => {} });
+
+    expect(result).toMatchObject({ batchId, status: "DONE", succeeded: 1, failed: 0, total: 1 });
+    expect(await prisma().postingScore.findMany()).toEqual([
+      expect.objectContaining({
+        source: "JSEARCH",
+        externalId: "batch-job-1",
+        profileId: TEST_PROFILE_ID,
+        score: 85,
+        scoredWith: "TEST",
+        reasons: ["Good match"],
+        redFlags: [],
+      }),
+    ]);
+  });
+
   it("marks batchScoreJob FAILED when setup throws", async () => {
     scorerMock.failSetup = true;
     const batchId = await createAiBatch({

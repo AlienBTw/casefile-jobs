@@ -232,4 +232,79 @@ describe("Mistral batch adapter", () => {
     await expect(submitMistralBatch(config, [sampleReq], undefined, fetchMock as typeof fetch)).rejects.toThrow();
     expect(deleted).toEqual(["https://api.mistral.ai/v1/files/mis-orphan-1"]);
   });
+
+  it("maps Mistral poll states, result lines, and cleanup misses", async () => {
+    const config = { baseUrl: "https://api.mistral.ai/v1/", apiKey: "mis-key", model: "mistral-small-2603", timeoutMs: 10_000 };
+    await expect(submitMistralBatch({ ...config, model: "" }, [sampleReq])).rejects.toThrow(/model/);
+    await expect(pollMistralBatch({ ...config, apiKey: null }, "job")).rejects.toThrow(/API key/);
+
+    const job = (status: string, output: string | null = "out", error: string | null = "err") =>
+      new Response(JSON.stringify({ status, output_file: output, error_file: error }), { status: 200 });
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = typeof url === "string" ? url : url.toString();
+      if (target.endsWith("/batch/jobs/cancelled")) return job("cancelled", null, null);
+      if (target.endsWith("/batch/jobs/failed")) return job("FAILED");
+      if (target.endsWith("/batch/jobs/timed")) return job("TIMEOUT_EXCEEDED");
+      if (target.endsWith("/batch/jobs/queued")) return job("QUEUED");
+      if (target.endsWith("/batch/jobs/bad%20id")) return new Response("no", { status: 404, statusText: "Not Found" });
+      if (target.endsWith("/batch/jobs/nope/cancel")) return new Response("no", { status: 500, statusText: "Error" });
+      if (target.endsWith("/cancel")) return new Response("conflict", { status: 409, statusText: "Conflict" });
+      if (target.includes("/files/out/content")) {
+        return new Response(
+          [
+            JSON.stringify({ custom_id: "ok", response: { status_code: 200, body: { model: "", choices: [{ message: { content: "plain" } }], usage: {} } } }),
+            JSON.stringify({ custom_id: "empty", response: { status_code: 200, body: { choices: [{ message: { content: [{ type: "image" }] } }] } } }),
+            JSON.stringify({ custom_id: "busy", response: { status_code: 429, body: { choices: [{ message: { content: "" } }] } } }),
+            JSON.stringify({ custom_id: "down", response: { status_code: 503 } }),
+          ].join("\n"),
+          { status: 200 },
+        );
+      }
+      if (target.includes("/files/err/content")) {
+        return new Response(
+          [
+            JSON.stringify({ custom_id: "ok", error: { message: "duplicate" } }),
+            JSON.stringify({ custom_id: "late", response: { status_code: 500 } }),
+            JSON.stringify({ custom_id: "hard", response: { status_code: 400 } }),
+          ].join("\n"),
+          { status: 200 },
+        );
+      }
+      if (target.includes("/files/missing/content")) return new Response("gone", { status: 404, statusText: "Not Found" });
+      if (init?.method === "DELETE") return new Response("no", { status: 500, statusText: "Error" });
+      return new Response("not found", { status: 404, statusText: "Not Found" });
+    });
+
+    expect(await pollMistralBatch(config, "cancelled", undefined, fetchMock as typeof fetch)).toEqual({ state: "cancelled", outputFileId: null, errorFileId: null });
+    expect(await pollMistralBatch(config, "failed", undefined, fetchMock as typeof fetch)).toMatchObject({ state: "failed", error: "The Mistral batch failed." });
+    expect(await pollMistralBatch(config, "timed", undefined, fetchMock as typeof fetch)).toMatchObject({ state: "failed", error: "The Mistral batch timed out." });
+    expect(await pollMistralBatch(config, "queued", undefined, fetchMock as typeof fetch)).toEqual({ state: "processing" });
+    await expect(pollMistralBatch(config, "bad id", undefined, fetchMock as typeof fetch)).rejects.toThrow();
+
+    const results = await fetchMistralBatchResults(config, { outputFileId: "out", errorFileId: "err" }, undefined, fetchMock as typeof fetch);
+    expect(results).toEqual([
+      { customId: "ok", ok: true, text: "plain", tokens: { input: null, output: null }, model: "mistral-small-2603" },
+      { customId: "empty", ok: false, error: "The AI provider couldn't process this item.", retryable: false },
+      { customId: "busy", ok: false, error: "The AI provider was busy. Try retrying failed items.", retryable: true },
+      { customId: "down", ok: false, error: "The AI provider was busy. Try retrying failed items.", retryable: true },
+      { customId: "late", ok: false, error: "The AI provider was busy. Try retrying failed items.", retryable: true },
+      { customId: "hard", ok: false, error: "The AI provider couldn't process this item.", retryable: false },
+    ]);
+    await expect(fetchMistralBatchResults(config, { outputFileId: "missing" }, undefined, fetchMock as typeof fetch)).rejects.toThrow();
+    expect(await fetchMistralBatchResults(config, {}, undefined, fetchMock as typeof fetch)).toEqual([]);
+
+    await cancelMistralBatch(config, "cancelled", undefined, fetchMock as typeof fetch);
+    await expect(cancelMistralBatch(config, "nope", undefined, fetchMock as typeof fetch)).rejects.toThrow();
+    await cleanupMistralBatchFiles({ ...config, apiKey: null }, ["out"]);
+    await cleanupMistralBatchFiles(config, [null, "out"], fetchMock as typeof fetch);
+
+    const plain = { ...sampleReq, jsonSchema: undefined };
+    const uploaded = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = typeof url === "string" ? url : url.toString();
+      if (target.endsWith("/files") && init?.method === "POST") return new Response(JSON.stringify({ id: "file-plain" }), { status: 200 });
+      if (target.endsWith("/batch/jobs")) return new Response(JSON.stringify({ id: "job-plain" }), { status: 200 });
+      return new Response("{}", { status: 200 });
+    });
+    await expect(submitMistralBatch(config, [plain], undefined, uploaded as typeof fetch)).resolves.toEqual({ externalBatchId: "job-plain", inputFileId: "file-plain" });
+  });
 });
