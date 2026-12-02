@@ -24,6 +24,7 @@ describe("AiDataFlows (E34-4)", () => {
       "Postings, for scoring, leaves this server",
       "A resume you import, leaves this server",
       "Replies, with Gmail connected, leaves this server",
+      "Batch processing, leaves this server",
       "Your password and keys, stays here",
       "Your applications and notes, stays here",
     ]);

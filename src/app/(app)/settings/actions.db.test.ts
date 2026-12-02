@@ -22,6 +22,7 @@ import {
   disconnectApps,
   removeConnectorRedirect,
   listAiModels,
+  saveAiBatchSettings,
   saveAiProvider,
   saveAiTimeout,
   saveApiKey,
@@ -373,5 +374,21 @@ describe("the MCP connector (#221, #281)", () => {
     expect(await addConnectorRedirect({ uri: "http://localhost:5678/callback" })).toMatchObject({ ok: true, data: { redirects: [n8n, "http://localhost:5678/callback"] } });
     expect((await settings()).connectorRedirects).toEqual([n8n, "http://localhost:5678/callback"]);
     expect(await removeConnectorRedirect({ uri: n8n })).toEqual({ ok: true, data: { redirects: ["http://localhost:5678/callback"] } });
+  });
+});
+
+describe("saveAiBatchSettings", () => {
+  it("validates batch mode and concurrency bounds on the server", async () => {
+    expect(await saveAiBatchSettings({ batchMode: "cloud_batch", localConcurrency: 2, hostedConcurrency: 4 })).toEqual({
+      ok: true,
+      data: { batchMode: "cloud_batch", localConcurrency: 2, hostedConcurrency: 4 },
+    });
+    expect((await settings()).aiBatchMode).toBe("cloud_batch");
+    expect((await settings()).aiBatchLocalConcurrency).toBe(2);
+    expect((await settings()).aiBatchHostedConcurrency).toBe(4);
+
+    expect((await saveAiBatchSettings({ batchMode: "auto", localConcurrency: 5, hostedConcurrency: 3 })).ok).toBe(false);
+    expect((await saveAiBatchSettings({ batchMode: "auto", localConcurrency: 0, hostedConcurrency: 3 })).ok).toBe(false);
+    expect((await saveAiBatchSettings({ batchMode: "auto", localConcurrency: 1, hostedConcurrency: 6 })).ok).toBe(false);
   });
 });
