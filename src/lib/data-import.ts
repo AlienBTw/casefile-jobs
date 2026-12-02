@@ -24,7 +24,14 @@ import { MAX_PROFILE_LINKS, validateProfileLinkLabel, validateProfileLinkUrl } f
 // one transaction, so a failure changes nothing. The caller backs up the
 // current data first.
 
-export type ImportSummary = { applications: number; roles: number; skills: number; themes: number; notes: number };
+export type ImportSummary = {
+  applications: number;
+  roles: number;
+  skills: number;
+  themes: number;
+  notes: number;
+  profileDocuments: number;
+};
 
 /** Reads an export file, or says in plain words why it can't be used. */
 export function parseExport(text: string): { ok: true; data: DossierExport } | { ok: false; error: string } {
@@ -61,19 +68,21 @@ export function summarizeExport(data: DossierExport): ImportSummary {
     skills: data.profile.skills.length,
     themes: data.themes.length,
     notes: data.applications.reduce((count, application) => count + application.notes.length, 0),
+    profileDocuments: data.profileDocuments.length,
   };
 }
 
 /** What the database holds now, the same way. */
 export async function currentSummary(db: PrismaClient): Promise<ImportSummary> {
-  const [applications, roles, skills, themes, notes] = await Promise.all([
+  const [applications, roles, skills, themes, notes, profileDocuments] = await Promise.all([
     db.application.count(),
     db.experience.count(),
     db.skill.count(),
     db.theme.count({ where: { builtIn: false } }),
     db.note.count(),
+    db.profileDocument.count(),
   ]);
-  return { applications, roles, skills, themes, notes };
+  return { applications, roles, skills, themes, notes, profileDocuments };
 }
 
 /** A copy of `value` without `keys`. */

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -63,6 +63,51 @@ describe("zipPdfsJob (E10-5)", () => {
     expect(new TextDecoder().decode(zip["Ledgerly/Jane Doe – Ledgerly – Resume.pdf"])).toBe("%PDF /print/resume/a1");
     expect(steps).toEqual(["Rendering 5 documents", ...[1, 2, 3, 4, 5].map((n) => `Rendered ${n} of 5`), "Zipping"]);
     expect(await countTailoredDocuments()).toBe(5);
+  });
+
+  it("zips attached supporting documents and counts missing disk files", async () => {
+    const presentKey = "11111111-1111-4111-8111-111111111111.pdf";
+    const missingKey = "22222222-2222-4222-8222-222222222222.pdf";
+    await mkdir(path.join(dataDir.path, "profile-documents"), { recursive: true });
+    await writeFile(path.join(dataDir.path, "profile-documents", presentKey), new TextEncoder().encode("%PDF-1.4 present"));
+
+    await prisma().profileDocument.createMany({
+      data: [
+        {
+          id: "pd-present",
+          title: "Referral Letter",
+          category: "referral",
+          originalName: "ref.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 16,
+          sha256: "a".repeat(64),
+          storageKey: presentKey,
+        },
+        {
+          id: "pd-missing",
+          title: "Missing Certificate",
+          category: "certificate",
+          originalName: "cert.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 16,
+          sha256: "b".repeat(64),
+          storageKey: missingKey,
+        },
+      ],
+    });
+    await prisma().applicationAttachment.createMany({
+      data: [
+        { applicationId: "a1", documentId: "pd-present" },
+        { applicationId: "a1", documentId: "pd-missing" },
+      ],
+    });
+
+    const result = await zipPdfsJob.run({}, context);
+    expect(result.missingAttachments).toBe(1);
+    const zip = unzipSync(await readFile(path.join(dataDir.path, "downloads", result.file)));
+    expect(zip["Ledgerly/Referral Letter.pdf"]).toBeDefined();
+    expect(new TextDecoder().decode(zip["Ledgerly/Referral Letter.pdf"])).toBe("%PDF-1.4 present");
+    expect(zip["Ledgerly/Missing Certificate.pdf"]).toBeUndefined();
   });
 
   it("clears out zips nobody collected", async () => {

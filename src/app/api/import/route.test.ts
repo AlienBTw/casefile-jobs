@@ -5,6 +5,8 @@ import { getSession } from "@/lib/auth/session";
 import { writeBackup } from "@/lib/backups";
 import { importExport, parseExport } from "@/lib/data-import";
 
+import { countMissingDocumentFiles } from "@/lib/profile-documents/storage";
+
 import { POST } from "./route";
 
 vi.mock("@/lib/auth/session", () => ({ getSession: vi.fn() }));
@@ -12,10 +14,11 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { job: { findMany: vi.fn(async () => []) } } }));
 vi.mock("@/lib/jobs/runner", () => ({ cancelJob: vi.fn() }));
 vi.mock("@/lib/backups", () => ({ writeBackup: vi.fn(async () => "dossier-backup-before-import-2026-09-28-120000.json") }));
-const summary = { applications: 2, roles: 3, skills: 7, themes: 0, notes: 1 };
+vi.mock("@/lib/profile-documents/storage", () => ({ countMissingDocumentFiles: vi.fn(async () => 0) }));
+const summary = { applications: 2, roles: 3, skills: 7, themes: 0, notes: 1, profileDocuments: 0 };
 vi.mock("@/lib/frozen-copy", () => ({ freezeSentApplications: vi.fn() }));
 vi.mock("@/lib/data-import", () => ({
-  parseExport: vi.fn(() => ({ ok: true, data: { exportedAt: new Date("2026-09-27T10:00:00Z") } })),
+  parseExport: vi.fn(() => ({ ok: true, data: { exportedAt: new Date("2026-09-27T10:00:00Z"), profileDocuments: [] } })),
   summarizeExport: vi.fn(() => summary),
   currentSummary: vi.fn(async () => ({ ...summary, applications: 9 })),
   importExport: vi.fn(),
@@ -50,8 +53,36 @@ describe("POST /api/import (E10-6)", () => {
     vi.mocked(writeBackup).mockImplementationOnce(async () => (order.push("backup"), "backup.json"));
     vi.mocked(importExport).mockImplementationOnce(async () => void order.push("import"));
     const response = await post();
-    expect(await response.json()).toEqual({ incoming: summary, backup: "backup.json" });
+    expect(await response.json()).toEqual({ incoming: summary, backup: "backup.json", missingProfileDocuments: 0 });
     expect(order).toEqual(["backup", "import"]);
+  });
+
+  it("reports missingProfileDocuments as 0 when imported profile document files are present", async () => {
+    vi.mocked(parseExport).mockReturnValueOnce({
+      ok: true,
+      data: {
+        exportedAt: new Date("2026-09-27T10:00:00Z"),
+        profileDocuments: [{ storageKey: "11111111-1111-4111-8111-111111111111.pdf" }],
+      } as never,
+    });
+    vi.mocked(countMissingDocumentFiles).mockResolvedValueOnce(0);
+    const response = await post();
+    expect(await response.json()).toMatchObject({ missingProfileDocuments: 0 });
+    expect(countMissingDocumentFiles).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111.pdf"]);
+  });
+
+  it("reports missingProfileDocuments when imported profile document files are absent on disk", async () => {
+    vi.mocked(parseExport).mockReturnValueOnce({
+      ok: true,
+      data: {
+        exportedAt: new Date("2026-09-27T10:00:00Z"),
+        profileDocuments: [{ storageKey: "11111111-1111-4111-8111-111111111111.pdf" }],
+      } as never,
+    });
+    vi.mocked(countMissingDocumentFiles).mockResolvedValueOnce(1);
+    const response = await post();
+    expect(await response.json()).toEqual({ incoming: summary, backup: "dossier-backup-before-import-2026-09-28-120000.json", missingProfileDocuments: 1 });
+    expect(countMissingDocumentFiles).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111.pdf"]);
   });
 
   it("refuses a file that isn't an export", async () => {

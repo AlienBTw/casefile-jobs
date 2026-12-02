@@ -243,3 +243,159 @@ describe("Delete everything (E10-8)", () => {
     expect(screen.queryByRole("textbox", { name: "Type DELETE to confirm" })).not.toBeInTheDocument();
   });
 });
+
+describe("Profile documents & missing-file warnings", () => {
+  const file = new File(["{}"], "dossier-export-2026-12-02.json", { type: "application/json" });
+
+  it("shows uploaded document counts in preview and warns when an export without documents replaces existing ones", async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn(async () =>
+      Response.json({
+        incoming: { applications: 2, roles: 1, skills: 3, themes: 0, notes: 0, profileDocuments: 0 },
+        current: { applications: 4, roles: 2, skills: 5, themes: 0, notes: 1, profileDocuments: 2 },
+        exportedAt: "2026-12-02T10:00:00Z",
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { container } = render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+      await user.upload(container.querySelector("input[type=file]")!, file);
+      const dialog = await screen.findByRole("alertdialog", { name: "Replace everything with this export?" });
+      expect(dialog).toHaveTextContent("4 applications, 2 roles, 5 skills and 2 uploaded documents");
+      expect(dialog).toHaveTextContent(/no uploaded profile documents, so your current 2 uploaded document records will be replaced/);
+      expect(dialog).not.toHaveTextContent(/0 uploaded/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the preview wording unchanged when neither side has uploaded documents", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          incoming: { applications: 8, roles: 3, skills: 12, themes: 1, notes: 0, profileDocuments: 0 },
+          current: { applications: 10, roles: 3, skills: 12, themes: 0, notes: 0, profileDocuments: 0 },
+          exportedAt: "2026-09-27T10:00:00Z",
+        }),
+      ),
+    );
+    try {
+      const { container } = render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+      await user.upload(container.querySelector("input[type=file]")!, file);
+      const dialog = await screen.findByRole("alertdialog", { name: "Replace everything with this export?" });
+      expect(dialog).toHaveTextContent(
+        "The file, exported 27 September 2026, has 8 applications, 3 roles, 12 skills and 1 custom theme. It replaces your profile, settings and 10 applications, 3 roles and 12 skills. Your current data is backed up first.",
+      );
+      expect(dialog).not.toHaveTextContent(/uploaded document/i);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("warns persistently and inline after import when profile document files are missing on disk", async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith("?preview=1")
+        ? Response.json({
+            incoming: { applications: 1, roles: 1, skills: 1, themes: 0, notes: 0, profileDocuments: 2 },
+            current: { applications: 0, roles: 0, skills: 0, themes: 0, notes: 0, profileDocuments: 0 },
+            exportedAt: "2026-12-02T10:00:00Z",
+          })
+        : Response.json({
+            incoming: { applications: 1, roles: 1, skills: 1, themes: 0, notes: 0, profileDocuments: 2 },
+            backup: "backup.json",
+            missingProfileDocuments: 2,
+          }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { container } = render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+      await user.upload(container.querySelector("input[type=file]")!, file);
+      const dialog = await screen.findByRole("alertdialog", { name: "Replace everything with this export?" });
+      expect(dialog).toHaveTextContent("1 application, 1 role, 1 skill and 2 uploaded documents");
+      await user.click(screen.getByRole("button", { name: "Import and replace" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/2 uploaded document files are missing from the server's data directory/i);
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.stringMatching(/Imported 2 uploaded documents, but 2 uploaded document files are missing from the server's data directory/i),
+        { persist: true },
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports the imported document count when every file is on disk", async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith("?preview=1")
+        ? Response.json({
+            incoming: { applications: 1, roles: 1, skills: 1, themes: 0, notes: 0, profileDocuments: 2 },
+            current: { applications: 0, roles: 0, skills: 0, themes: 0, notes: 0, profileDocuments: 0 },
+            exportedAt: "2026-12-02T10:00:00Z",
+          })
+        : Response.json({
+            incoming: { applications: 1, roles: 1, skills: 1, themes: 0, notes: 0, profileDocuments: 2 },
+            backup: "backup.json",
+            missingProfileDocuments: 0,
+          }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { container } = render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+      await user.upload(container.querySelector("input[type=file]")!, file);
+      await screen.findByRole("alertdialog", { name: "Replace everything with this export?" });
+      await user.click(screen.getByRole("button", { name: "Import and replace" }));
+      expect(toast).toHaveBeenLastCalledWith(
+        "Imported (including 2 uploaded documents). Your previous data is backed up as backup.json.",
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("warns persistently and inline when downloading all uploaded documents with x-missing-documents", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => "blob:docs");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(new Blob(["zip"]), {
+          headers: {
+            "content-disposition": 'attachment; filename="docs.zip"',
+            "x-missing-documents": "1",
+          },
+        }),
+      ),
+    );
+    try {
+      render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+      await user.click(screen.getByRole("link", { name: "Download ZIP" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/1 uploaded document file was missing from the server's data directory/i);
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.stringMatching(/1 uploaded document file was missing from the server's data directory/i),
+        { persist: true },
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("warns persistently and inline when zipPdfsJob completes with missingAttachments", async () => {
+    const user = userEvent.setup();
+    render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={backups} />);
+    await user.click(screen.getByRole("button", { name: "Download" }));
+
+    const result = { file: "f.zip", fileName: "casefile-jobs-pdfs-2026-12-02.zip", documents: 4, missingAttachments: 2 };
+    act(() => jobs.report?.({ id: "zip-1", type: "zip-pdfs", status: "DONE", step: null, error: null, result }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/2 attached supporting documents were missing from the server's data directory/i);
+    expect(toast).toHaveBeenLastCalledWith(
+      expect.stringMatching(/2 attached supporting documents were missing/i),
+      expect.objectContaining({ persist: true }),
+    );
+  });
+});

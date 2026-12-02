@@ -96,6 +96,7 @@ export const zipPdfsJob = defineJob({
     file: z.string().regex(/^[\w-]+\.zip$/),
     fileName: z.string(),
     documents: z.number().int(),
+    missingAttachments: z.number().int().min(0).default(0),
   }),
   async run(_input, { step, signal }) {
     const now = new Date();
@@ -158,6 +159,7 @@ export const zipPdfsJob = defineJob({
       // PDFs are compressed already: store them as they are.
       files[`${folder}/${fileName}`] = [pdf, { level: 0 }];
     }
+    let missingAttachments = 0;
     for (const application of applications) {
       if (application.attachments.length === 0) continue;
       const folder = folderName(application.company);
@@ -165,7 +167,10 @@ export const zipPdfsJob = defineJob({
       taken.set(folder.toLocaleLowerCase(), names);
       for (const { document: doc } of application.attachments) {
         const bytes = await readDocumentBytes(doc.storageKey);
-        if (!bytes) continue;
+        if (!bytes) {
+          missingAttachments += 1;
+          continue;
+        }
         const fileName = unique(documentDownloadFileName(doc), names);
         files[`${folder}/${fileName}`] = [bytes, { level: 0 }];
       }
@@ -173,6 +178,6 @@ export const zipPdfsJob = defineJob({
     await mkdir(downloadsDir(), { recursive: true });
     const file = `${randomUUID()}.zip`;
     await writeFile(path.join(downloadsDir(), file), zipSync(files));
-    return { file, fileName: zipFileName(now), documents: documents.length };
+    return { file, fileName: zipFileName(now), documents: documents.length, missingAttachments };
   },
 });

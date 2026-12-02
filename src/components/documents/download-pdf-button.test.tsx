@@ -119,4 +119,28 @@ describe("DownloadPdfButton", () => {
     await userEvent.click(screen.getByRole("link", { name: "Download PDF" }));
     expect(toast).toHaveBeenCalledWith("Rendering your cover letter as a PDF…");
   });
+
+  it("passes the Response to onDownloaded for non-held downloads so headers can be inspected", async () => {
+    const onDownloaded = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(new Blob(["zip"]), {
+          headers: {
+            "content-disposition": 'attachment; filename="docs.zip"',
+            "x-missing-documents": "2",
+          },
+        }),
+      ),
+    );
+    render(
+      <DownloadPdfButton href="/api/profile/documents/zip" held={false} onDownloaded={onDownloaded}>
+        Download ZIP
+      </DownloadPdfButton>,
+    );
+    await userEvent.click(screen.getByRole("link", { name: "Download ZIP" }));
+    expect(onDownloaded).toHaveBeenCalledTimes(1);
+    const received = onDownloaded.mock.calls[0][0] as Response;
+    expect(received.headers.get("x-missing-documents")).toBe("2");
+  });
 });

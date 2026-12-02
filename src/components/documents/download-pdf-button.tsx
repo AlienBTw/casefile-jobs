@@ -33,6 +33,7 @@ export function DownloadPdfButton({
   variant = "primary",
   size = "md",
   progress = "Rendering your PDF on the server. It'll download in a moment.",
+  onDownloaded,
   className,
   children,
 }: {
@@ -47,6 +48,8 @@ export function DownloadPdfButton({
   size?: ButtonSize;
   /** The toast while it renders, e.g. "Rendering your cover letter as a PDF…". */
   progress?: string;
+  /** Called after a successful download response so callers can inspect headers. */
+  onDownloaded?: (response: Response) => void;
   className?: string;
   children: ReactNode;
 }) {
@@ -67,8 +70,10 @@ export function DownloadPdfButton({
       if (held) {
         const { url } = (await response.json()) as { url: string };
         downloadFrom(url);
+        onDownloaded?.(response);
       } else {
         saveFile(await response.blob(), fileNameFrom(response.headers.get("content-disposition")) ?? "document.pdf");
+        onDownloaded?.(response);
       }
     } catch {
       toast(messages.offline);
