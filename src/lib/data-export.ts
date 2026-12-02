@@ -13,6 +13,12 @@ import { decryptSecret, JOB_SOURCE_KEY } from "@/lib/secrets";
 import { settingsFromRows } from "@/lib/settings";
 import { appVersion } from "@/lib/version";
 import { workplaceFrom } from "@/lib/profile-workplace";
+import {
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  isProfileDocumentCategory,
+  PROFILE_DOCUMENT_CATEGORIES,
+  PROFILE_DOCUMENT_STORAGE_KEY_RE,
+} from "@/lib/profile-documents/constants";
 
 // Everything a user keeps in Casefile Jobs as one JSON file (E10-4, SET-10): the
 // profile, custom themes, settings and applications with their history,
@@ -496,12 +502,12 @@ const groupResume = z.object({
 const profileDocumentExport = z.object({
   id: text,
   title: text.default(""),
-  category: text.default("other"),
+  category: z.enum(PROFILE_DOCUMENT_CATEGORIES).default("other"),
   originalName: text.default(""),
-  mimeType: text.default(""),
+  mimeType: z.enum(ALLOWED_DOCUMENT_MIME_TYPES),
   sizeBytes: int.default(0),
   sha256: text.default(""),
-  storageKey: text,
+  storageKey: text.regex(PROFILE_DOCUMENT_STORAGE_KEY_RE),
   createdAt: date,
   updatedAt: date,
 });
@@ -731,7 +737,11 @@ export async function buildExport(
       ...(apiKey ? { apiKey } : {}),
       ...(Object.keys(portalKeys).length > 0 ? { portalKeys } : {}),
       groupResumes,
-      profileDocuments,
+      profileDocuments: profileDocuments.map((doc) => ({
+        ...doc,
+        category: isProfileDocumentCategory(doc.category) ? doc.category : "other",
+        mimeType: doc.mimeType as (typeof ALLOWED_DOCUMENT_MIME_TYPES)[number],
+      })),
       recruiterContacts,
       applications,
       postings,

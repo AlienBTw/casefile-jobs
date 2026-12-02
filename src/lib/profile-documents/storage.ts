@@ -6,9 +6,8 @@ import path from "node:path";
 
 import { env } from "@/lib/env";
 
+import { PROFILE_DOCUMENT_STORAGE_KEY_RE } from "./constants";
 import type { AllowedDocumentType } from "./sniffer";
-
-const STORAGE_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|png|jpg|docx)$/;
 
 /** Where uploaded profile documents live on disk, outside public/. */
 export const profileDocumentsDir = () => path.join(env.DOSSIER_DATA_DIR, "profile-documents");
@@ -18,7 +17,7 @@ export const profileDocumentsDir = () => path.join(env.DOSSIER_DATA_DIR, "profil
  * path containment so traversal is impossible.
  */
 export function resolveContainedDocumentPath(storageKey: string): string {
-  if (!STORAGE_KEY_RE.test(storageKey)) {
+  if (!PROFILE_DOCUMENT_STORAGE_KEY_RE.test(storageKey)) {
     throw new Error("Invalid document storage key.");
   }
   const base = path.resolve(profileDocumentsDir());
