@@ -27,6 +27,7 @@ import { cancelJob, startJob } from "@/lib/jobs/runner";
 import { checkForUpdate } from "@/lib/update-check";
 import { redirectProblem } from "@/lib/connector/oauth";
 import { countTailoredDocuments, deleteAllDownloads, zipPdfsJob } from "@/lib/jobs/zip-pdfs";
+import { deleteAllProfileDocuments } from "@/lib/profile-documents/storage";
 import { disconnectGoogle } from "@/lib/google/account";
 import { prisma } from "@/lib/prisma";
 import { loadScoringConfig, SCORER_KEY_CONTEXT, scoringView } from "@/lib/scoring/config";
@@ -512,6 +513,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
     // Every profile, with whatever is left of its own (E24-1).
     await tx.profile.deleteMany();
     await tx.fact.deleteMany();
+    await tx.profileDocument.deleteMany();
     await tx.profileLink.deleteMany();
     await tx.profileField.deleteMany();
     await tx.theme.deleteMany({ where: { builtIn: false } });
@@ -521,7 +523,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
   await seedBuiltIns(prisma);
   await firstProfileId();
   await loadInstalledPortals();
-  await Promise.all([deleteAllBackups(), deleteAllDownloads()]);
+  await Promise.all([deleteAllBackups(), deleteAllDownloads(), deleteAllProfileDocuments()]);
 
   revalidatePath("/", "layout");
   redirect("/");

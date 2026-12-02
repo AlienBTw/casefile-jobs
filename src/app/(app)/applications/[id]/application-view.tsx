@@ -91,6 +91,7 @@ import {
   stopWritingApplication,
 } from "./actions";
 import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
+import type { ApplicationDocumentAttachment } from "@/lib/profile-documents/data";
 import { FitColumn, FitPanel, type GapAnswer } from "./fit-column";
 import { InterviewPanel, type InterviewView } from "./interview-panel";
 import { MessageDraftCard } from "./message-draft-card";
@@ -268,6 +269,8 @@ export type ApplicationViewProps = {
   versions?: Partial<Record<DocumentKind, number>>;
   /** The PDFs to attach to the email. */
   attachments: Attachments;
+  /** Supporting documents from the profile that can be attached to the email. */
+  profileDocuments?: ApplicationDocumentAttachment[];
   /** Sending through Gmail (E15-2), and the application's mail (E15-3). */
   gmail?: { sender: GmailSender; sentBefore: boolean; emails: EmailView[]; moveTo: { id: string; label: string }[]; reading: boolean };
   profile: ProfileData;
@@ -340,6 +343,7 @@ export function ApplicationView({
   writingApplication = null,
   versions = {},
   attachments,
+  profileDocuments = [],
   gmail,
   profile,
   paper,
@@ -1590,6 +1594,7 @@ export function ApplicationView({
             writing={emailJob !== null}
             onWrite={() => void writeEmail()}
             attachments={attachments}
+            profileDocuments={profileDocuments}
             gmail={gmail && { sender: gmail.sender, sentBefore: gmail.sentBefore }}
             markAsSent={application.status === "DRAFT" ? <MarkAsSent id={application.id} variant={email ? "secondary" : "primary"} /> : undefined}
             before={messageTab === "email" ? messageCard : null}

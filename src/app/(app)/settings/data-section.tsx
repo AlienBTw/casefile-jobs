@@ -166,7 +166,7 @@ export function DataSection({
       <Card padding="none" className="flex flex-col px-7 pt-1.5 pb-2.5">
         <DataRow
           title="Export everything"
-          description="Profile, applications, documents and themes in one JSON file. Handy for backups or moving servers."
+          description="Profile, applications, documents and themes in one JSON file. Uploaded profile document metadata is included; download the files themselves below."
           action={
             <DownloadPdfButton
               variant="secondary"
@@ -220,6 +220,21 @@ export function DataSection({
             </p>
           )}
         </DataRow>
+        <DataRow
+          title="Download all uploaded documents"
+          description="Every referral letter, certificate, diploma, or transcript uploaded to your profile, in one ZIP file."
+          action={
+            <DownloadPdfButton
+              variant="secondary"
+              size="sm"
+              href="/api/profile/documents/zip"
+              held={false}
+              progress="Preparing your uploaded documents…"
+            >
+              Download ZIP
+            </DownloadPdfButton>
+          }
+        />
         <DataRow
           title="Import"
           description="Restore from an export file. Your current data is backed up first."

@@ -171,6 +171,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.emailMessage.deleteMany();
       await tx.application.deleteMany();
       await tx.groupResume.deleteMany();
+      await tx.profileDocument.deleteMany();
       await tx.recruiterContact.deleteMany();
       // Every profile, and with it its own rows (E24-1).
       await tx.profile.deleteMany();
@@ -219,6 +220,9 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.publication.createMany({ data: profile.publications.map(own) });
       await tx.reference.createMany({ data: profile.references.map(own) });
       await tx.fact.createMany({ data: profile.facts });
+      if (data.profileDocuments.length > 0) {
+        await tx.profileDocument.createMany({ data: data.profileDocuments });
+      }
       await tx.theme.createMany({ data: themes.map((theme) => ({ ...theme, linkStyle: theme.linkStyle ?? LinkStyle.LABEL, builtIn: false })) });
       await tx.setting.createMany({
         data: settings.filter(
@@ -319,6 +323,14 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       });
       await tx.knownGap.createMany({
         data: applications.flatMap((application) => application.knownGaps.map((gap) => ({ ...gap, applicationId: application.id }))),
+      });
+      const importedDocIds = new Set(data.profileDocuments.map((doc) => doc.id));
+      await tx.applicationAttachment.createMany({
+        data: applications.flatMap((application) =>
+          (application.attachments ?? [])
+            .filter((att) => importedDocIds.has(att.documentId))
+            .map((att) => ({ ...att, applicationId: application.id })),
+        ),
       });
       // A posting's application that isn't in the file leaves it unlinked.
       const applicationIds = new Set(applications.map((application) => application.id));

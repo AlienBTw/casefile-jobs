@@ -14,6 +14,8 @@ import { resolveFileName } from "@/lib/file-name";
 import { renderPdf } from "@/lib/pdf/render";
 import { prisma } from "@/lib/prisma";
 import { loadProfileName } from "@/lib/profile-data";
+import { documentDownloadFileName } from "@/lib/profile-documents/data";
+import { readDocumentBytes } from "@/lib/profile-documents/storage";
 import { loadSettings } from "@/lib/settings-data";
 
 import { defineJob } from "./runner";
@@ -36,8 +38,11 @@ function folderName(company: string): string {
 
 /** Adds " (2)", " (3)"… before ".pdf" while a name is taken. */
 function unique(name: string, taken: Set<string>): string {
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
   let candidate = name;
-  for (let n = 2; taken.has(candidate.toLocaleLowerCase()); n++) candidate = name.replace(/\.pdf$/, ` (${n}).pdf`);
+  for (let n = 2; taken.has(candidate.toLocaleLowerCase()); n++) candidate = `${stem} (${n})${ext}`;
   taken.add(candidate.toLocaleLowerCase());
   return candidate;
 }
@@ -112,6 +117,10 @@ export const zipPdfsJob = defineJob({
           groupResumeId: true,
           frozenGroupResume: true,
           documents: { where: { kind: { in: PRINTED } }, select: { kind: true }, orderBy: { kind: "asc" } },
+          attachments: {
+            orderBy: { createdAt: "asc" },
+            select: { document: { select: { title: true, originalName: true, mimeType: true, storageKey: true } } },
+          },
         },
       }),
       loadProfileName(),
@@ -148,6 +157,18 @@ export const zipPdfsJob = defineJob({
       );
       // PDFs are compressed already: store them as they are.
       files[`${folder}/${fileName}`] = [pdf, { level: 0 }];
+    }
+    for (const application of applications) {
+      if (application.attachments.length === 0) continue;
+      const folder = folderName(application.company);
+      const names = taken.get(folder.toLocaleLowerCase()) ?? new Set<string>();
+      taken.set(folder.toLocaleLowerCase(), names);
+      for (const { document: doc } of application.attachments) {
+        const bytes = await readDocumentBytes(doc.storageKey);
+        if (!bytes) continue;
+        const fileName = unique(documentDownloadFileName(doc), names);
+        files[`${folder}/${fileName}`] = [bytes, { level: 0 }];
+      }
     }
     await mkdir(downloadsDir(), { recursive: true });
     const file = `${randomUUID()}.zip`;
