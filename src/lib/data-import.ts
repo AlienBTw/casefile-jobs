@@ -263,7 +263,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       });
       await tx.application.createMany({
         data: applications.map((application) => ({
-          ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote"),
+          ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote", "attachments"),
           // Its profile is one of the file's, or the first (E24-6).
           profileId: application.profileId && known.has(application.profileId) ? application.profileId : null,
           groupResumeId: application.groupResumeId && groupIds.has(application.groupResumeId) ? application.groupResumeId : null,
@@ -325,10 +325,17 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
         data: applications.flatMap((application) => application.knownGaps.map((gap) => ({ ...gap, applicationId: application.id }))),
       });
       const importedDocIds = new Set(data.profileDocuments.map((doc) => doc.id));
+      const seenAttachments = new Set<string>();
       await tx.applicationAttachment.createMany({
         data: applications.flatMap((application) =>
           (application.attachments ?? [])
-            .filter((att) => importedDocIds.has(att.documentId))
+            .filter((att) => {
+              if (!importedDocIds.has(att.documentId)) return false;
+              const key = `${application.id}:${att.documentId}`;
+              if (seenAttachments.has(key)) return false;
+              seenAttachments.add(key);
+              return true;
+            })
             .map((att) => ({ ...att, applicationId: application.id })),
         ),
       });

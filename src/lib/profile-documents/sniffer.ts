@@ -1,6 +1,8 @@
 import { unzipSync } from "fflate";
 
-import { PROFILE_DOCUMENT_MAX_BYTES } from "./constants";
+import { PROFILE_DOCUMENT_MAX_BYTES, sanitizeOriginalFileName } from "./constants";
+
+export { sanitizeOriginalFileName };
 
 export type AllowedDocumentType = {
   mimeType: "application/pdf" | "image/png" | "image/jpeg" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -80,31 +82,6 @@ export function sniffProfileDocument(bytes: Uint8Array): SniffResult {
   }
 
   return { ok: false, error: UNSUPPORTED_TYPE_ERROR };
-}
-
-/**
- * Strips directory traversal, NUL bytes, control characters, and reserved
- * filesystem characters from an uploaded filename.
- */
-export function sanitizeOriginalFileName(raw: string, fallbackExt: string): string {
-  const withoutNul = raw.replace(/\0/g, "");
-  const base = withoutNul.split(/[/\\]/).pop() ?? "";
-  const cleaned = base
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .replace(/[:*?"<>|]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^\.+/, "");
-
-  if (!cleaned) return `document.${fallbackExt}`;
-  if (cleaned.length <= 120) return cleaned;
-
-  const dot = cleaned.lastIndexOf(".");
-  if (dot > 0 && cleaned.length - dot <= 10) {
-    const ext = cleaned.slice(dot);
-    return `${cleaned.slice(0, 120 - ext.length)}${ext}`;
-  }
-  return cleaned.slice(0, 120);
 }
 
 /** Derives a human-readable default title from a sanitized filename. */

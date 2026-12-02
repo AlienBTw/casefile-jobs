@@ -5,13 +5,15 @@ import { zipSync, type Zippable } from "fflate";
 import { prisma } from "@/lib/prisma";
 
 import {
+  documentDownloadFileName,
   isProfileDocumentCategory,
   PROFILE_DOCUMENT_MAX_FILES,
   PROFILE_DOCUMENT_QUOTA_BYTES,
   type ProfileDocumentCategory,
 } from "./constants";
-import { sanitizeOriginalFileName } from "./sniffer";
 import { readDocumentBytes } from "./storage";
+
+export { documentDownloadFileName };
 
 export type ProfileDocumentView = {
   id: string;
@@ -41,20 +43,6 @@ export type ApplicationDocumentAttachment = {
   sizeBytes: number;
   attached: boolean;
 };
-
-const MIME_TO_EXT: Record<string, string> = {
-  "application/pdf": "pdf",
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-};
-
-export function documentDownloadFileName(doc: { title: string; originalName: string; mimeType: string }): string {
-  const ext = MIME_TO_EXT[doc.mimeType] ?? "bin";
-  const base = doc.title.trim() || doc.originalName.trim() || "document";
-  const hasExt = base.toLowerCase().endsWith(`.${ext}`);
-  return sanitizeOriginalFileName(hasExt ? base : `${base}.${ext}`, ext);
-}
 
 /** Lists all uploaded supporting documents (without exposing server storage keys). */
 export async function listProfileDocuments(): Promise<ProfileDocumentView[]> {

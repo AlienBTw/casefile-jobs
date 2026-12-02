@@ -95,10 +95,11 @@ export async function sendApplicationEmail(applicationId: string): Promise<SentA
     });
   }
 
-  // Gmail caps total raw MIME message size at 25 MB (base64 expands attachments by ~4/3).
+  // Gmail caps total raw MIME message size at 25 MB (base64 + 76-char CRLF wrapping expands 57 bytes -> 78 bytes).
+  const encodedBodyBytes = Math.ceil(Buffer.byteLength(body, "utf8") / 57) * 78 + 512;
   const estimatedMimeBytes =
-    Buffer.byteLength(body, "utf8") +
-    attachments.reduce((sum, file) => sum + Math.ceil((file.data.byteLength * 4) / 3) + 512, 0);
+    encodedBodyBytes +
+    attachments.reduce((sum, file) => sum + Math.ceil(file.data.byteLength / 57) * 78 + 512, 0);
   if (estimatedMimeBytes > GMAIL_MAX_MESSAGE_BYTES) {
     throw new GoogleError(
       "unavailable",
