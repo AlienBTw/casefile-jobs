@@ -7,12 +7,15 @@ import { useEffect, useId, useRef, useState, useTransition, type FormEvent } fro
 import { Search, SlidersHorizontal } from "lucide-react";
 
 import { ArbeitsagenturNote } from "@/components/arbeitsagentur-note";
+import { BatchProgressBar } from "@/components/batch-progress-bar";
 import { FilterChip, FilterChips, FilterToggle, listingScreen, type ListingTab, ListingTabs, SourceBar } from "@/components/listing";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { RemovableChip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
+import type { BatchView } from "@/lib/ai/batch/runner";
+import type { JobView } from "@/lib/jobs/runner";
 import { cn } from "@/lib/cn";
 import type { Country } from "@/lib/job-search/countries";
 import { parseExcludeInput, validateExcludeKeywords } from "@/lib/job-search/excludes";
@@ -39,7 +42,18 @@ import { knownPortals, sourceInfo } from "@/lib/job-search/sources";
 import { useJob } from "@/hooks/use-job";
 import { COVERS, COVERS_LABELS } from "@/lib/posting-coverage";
 
-import { acceptArbeitsagenturNote, markAllPostingsSeen, removeJobSearch, rescanDuplicatePostings, retryPortalSearch, runJobSearch, showMorePostings } from "./actions";
+import {
+  acceptArbeitsagenturNote,
+  cancelAiBatchAction,
+  getAiBatchStatus,
+  markAllPostingsSeen,
+  removeJobSearch,
+  rescanDuplicatePostings,
+  retryAiBatchFailed,
+  retryPortalSearch,
+  runJobSearch,
+  showMorePostings,
+} from "./actions";
 import { PostingResults } from "./posting-results";
 import { countryCoverage, RemoteOnlyField, SearchFields } from "./search-fields";
 
@@ -75,7 +89,17 @@ export type JobsScreenProps = {
   profiles?: { id: string; name: string }[];
   /** The URL asks for a search: the form opens with it (E32-3). */
   editing?: boolean;
+  /** Active or recent AI batch loaded on the server so it survives reloads, filter changes, and restarts. */
+  initialBatch?: BatchView | null;
 };
+
+const DISMISSED_BATCH_KEY = "casefile:dismissedBatchId";
+const ACTIVE_BATCH_STATUSES = new Set(["QUEUED", "SUBMITTED", "RUNNING"]);
+
+function BatchJobWatcher({ jobId, onChange }: { jobId: string; onChange: (job: JobView<unknown>) => void }) {
+  useJob<unknown>(jobId, 0, onChange);
+  return null;
+}
 
 const SETTINGS_HREF = "/settings?section=jobs";
 
@@ -100,6 +124,7 @@ export function JobsScreen({
   today,
   profiles = [],
   editing: editingAsked = false,
+  initialBatch = null,
 }: JobsScreenProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -107,6 +132,72 @@ export function JobsScreen({
   const [editing, setEditing] = useState(editingAsked || (searches.length === 0 && !foundSearch));
   // A search that didn't work, with what was asked, for Try again.
   const [failed, setFailed] = useState<{ problem: Problem; query: SearchQuery } | null>(null);
+  const [activeBatch, setActiveBatch] = useState<BatchView | null>(initialBatch);
+  const [seenInitial, setSeenInitial] = useState(initialBatch);
+  if (initialBatch !== seenInitial) {
+    setSeenInitial(initialBatch);
+    if (initialBatch) {
+      setActiveBatch((current) => {
+        if (!current || current.id === initialBatch.id) return initialBatch;
+        return ACTIVE_BATCH_STATUSES.has(current.status) ? current : initialBatch;
+      });
+    }
+  }
+  const [dismissedBatchId, setDismissedBatchId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.sessionStorage.getItem(DISMISSED_BATCH_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [batchStep, setBatchStep] = useState<string | null>(null);
+
+  const visibleBatch =
+    activeBatch && (ACTIVE_BATCH_STATUSES.has(activeBatch.status) || activeBatch.id !== dismissedBatchId) ? activeBatch : null;
+
+  const batchJobChanged = (job: JobView<unknown>) => {
+    setBatchStep(job.step);
+    if (!activeBatch) return;
+    void getAiBatchStatus({ batchId: activeBatch.id }).then((res) => {
+      if (res.ok) setActiveBatch(res.data.batch);
+      if (job.status === "DONE" || job.status === "FAILED") router.refresh();
+    });
+  };
+
+  const cancelActiveBatch = async () => {
+    if (!activeBatch) return;
+    const res = toastResult(await cancelAiBatchAction({ batchId: activeBatch.id }));
+    if (res.ok && res.data.batch) setActiveBatch(res.data.batch);
+  };
+
+  const retryActiveBatch = async () => {
+    if (!visibleBatch) return;
+    const res = toastResult(await retryAiBatchFailed({ batchId: visibleBatch.id }));
+    if (res.ok && res.data.batch) {
+      try {
+        window.sessionStorage.removeItem(DISMISSED_BATCH_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+      setDismissedBatchId(null);
+      setActiveBatch(res.data.batch);
+      setBatchStep(null);
+    }
+  };
+
+  const dismissActiveBatch = () => {
+    if (visibleBatch && !ACTIVE_BATCH_STATUSES.has(visibleBatch.status)) {
+      try {
+        window.sessionStorage.setItem(DISMISSED_BATCH_KEY, visibleBatch.id);
+      } catch {
+        // Ignore storage errors.
+      }
+      setDismissedBatchId(visibleBatch.id);
+    }
+    setActiveBatch(null);
+    setBatchStep(null);
+  };
 
   // Each search is kept and gets its own history entry, so Back returns to it without asking the portal again.
   const run = (next: SearchQuery) =>
@@ -216,6 +307,20 @@ export function JobsScreen({
         {foundSearch && <FoundSearch search={foundSearch} />}
       </div>
       <LibraryBar filters={filters} searches={searches} counts={counts} countries={countries} archiveDays={archiveDays} profiles={profiles} />
+      {visibleBatch?.jobId && ACTIVE_BATCH_STATUSES.has(visibleBatch.status) && (
+        <BatchJobWatcher key={`batch-${visibleBatch.jobId}`} jobId={visibleBatch.jobId} onChange={batchJobChanged} />
+      )}
+      {visibleBatch && (
+        <div className="px-5">
+          <BatchProgressBar
+            batch={visibleBatch}
+            stepText={batchStep}
+            onCancel={() => void cancelActiveBatch()}
+            onRetryFailed={() => void retryActiveBatch()}
+            onDismiss={dismissActiveBatch}
+          />
+        </div>
+      )}
       <div className={cn("flex flex-1 flex-col motion-safe:transition-opacity lg:min-h-[360px]", pending && "opacity-60")} aria-busy={pending || undefined}>
         <PostingResults
           // New filters start the list over; a refresh (a portal answering, More, Mark all as seen) only updates it.
@@ -228,6 +333,16 @@ export function JobsScreen({
           today={today}
           scoreInClaude={scoreInClaude}
           profiles={profiles}
+          onBatchStarted={(batch) => {
+            try {
+              window.sessionStorage.removeItem(DISMISSED_BATCH_KEY);
+            } catch {
+              // Ignore storage errors.
+            }
+            setDismissedBatchId(null);
+            setActiveBatch(batch);
+            setBatchStep(null);
+          }}
         />
       </div>
     </div>
