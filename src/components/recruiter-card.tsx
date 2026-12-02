@@ -88,6 +88,7 @@ export function RecruiterCard({
   const [retrying, setRetrying] = useState(false);
   const [dismissedError, setDismissedError] = useState(false);
   const [forgettingId, setForgettingId] = useState<string | null>(null);
+  const [forgottenEmails, setForgottenEmails] = useState<string[]>([]);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
 
   const job = useJob<RecruiterContactFinderResult>(jobId, revision);
@@ -115,11 +116,12 @@ export function RecruiterCard({
   const unverifiedGuesses = useMemo<GuessItem[]>(() => {
     const byEmail = new Map<string, GuessItem>();
     const foundEmails = new Set(foundContacts.map((c) => c.email.toLowerCase()));
+    const hiddenEmails = new Set(forgottenEmails);
 
     for (const c of contacts) {
       if (c.confidence !== "guess" && c.source !== "pattern") continue;
       const key = c.email.toLowerCase();
-      if (foundEmails.has(key) || byEmail.has(key)) continue;
+      if (foundEmails.has(key) || hiddenEmails.has(key) || byEmail.has(key)) continue;
       byEmail.set(key, {
         id: c.id,
         name: c.name,
@@ -133,7 +135,7 @@ export function RecruiterCard({
     const jobGuesses: FoundContact[] = job?.status === "DONE" ? (job.result?.guesses ?? []) : [];
     for (const g of jobGuesses) {
       const key = g.email.toLowerCase();
-      if (foundEmails.has(key) || byEmail.has(key)) continue;
+      if (foundEmails.has(key) || hiddenEmails.has(key) || byEmail.has(key)) continue;
       byEmail.set(key, {
         name: g.name,
         role: g.role,
@@ -144,7 +146,7 @@ export function RecruiterCard({
     }
 
     return Array.from(byEmail.values());
-  }, [contacts, foundContacts, job]);
+  }, [contacts, foundContacts, forgottenEmails, job]);
 
   const startLookup = async () => {
     if (isFinding || !posting.trim()) return;
@@ -189,6 +191,7 @@ export function RecruiterCard({
     setForgettingId(null);
     if (res.ok) {
       setContacts((prev) => prev.filter((c) => c.id !== contact.id));
+      setForgottenEmails((prev) => (prev.includes(contact.email.toLowerCase()) ? prev : [...prev, contact.email.toLowerCase()]));
       toast(`Forgot ${contact.email}`);
     }
   };
@@ -394,7 +397,9 @@ export function RecruiterCard({
               </p>
             </div>
             <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card bg-canvas/40">
-              {unverifiedGuesses.map((guess) => (
+              {unverifiedGuesses.map((guess) => {
+                const mxLabel = mxBadgeLabel(guess.mxStatus);
+                return (
                 <li key={guess.id ?? guess.email} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -405,6 +410,11 @@ export function RecruiterCard({
                       <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] font-medium text-muted">
                         {sourceLabel(guess.source)}
                       </span>
+                      {mxLabel && (
+                        <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] text-muted" title="DNS MX record check only — not mailbox verification">
+                          {mxLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
@@ -432,7 +442,8 @@ export function RecruiterCard({
                     )}
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </div>
         )}

@@ -2,7 +2,9 @@ import { resolveMx } from "node:dns/promises";
 
 import { parse } from "node-html-parser";
 
+import { isBoardLink } from "@/lib/dedupe";
 import { isPrivateHost } from "@/lib/private-host";
+import { companySite } from "@/lib/startups/text";
 
 /**
  * Company domain inference, ownership verification, and DNS MX signal (Feature 5).
@@ -23,34 +25,20 @@ const TOP_TLDS = ["de", "com", "io", "co", "net", "org", "uk", "nl", "at", "ch"]
 const COMPANY_SUFFIXES =
   /\b(gmbh\s*&\s*co\.?\s*kg|gmbh|ag|e\.k\.|kg|ug|ohg|mbh|ltd|limited|llc|inc|incorporated|corp|corporation|group|technologies|technology|bv|sarl|sas|se|plc)\b/gi;
 
-/** Job boards and ATS hosts whose domain belongs to the platform, not the hiring company. */
-const PLATFORM_HOSTS = new Set([
-  "linkedin.com",
-  "indeed.com",
-  "indeed.de",
-  "stepstone.de",
-  "stepstone.com",
-  "glassdoor.com",
-  "glassdoor.de",
-  "xing.com",
-  "arbeitsagentur.de",
-  "greenhouse.io",
-  "boards.greenhouse.io",
-  "job-boards.greenhouse.io",
-  "lever.co",
-  "jobs.lever.co",
-  "ashbyhq.com",
-  "jobs.ashbyhq.com",
+/** Additional ATS and remote-catalog hosts not already in `dedupe.BOARDS` or `startups/text.HOSTING`. */
+const EXTRA_PLATFORM_HOSTS = new Set([
+  "remoteok.com",
+  "remotive.com",
+  "jobicy.com",
   "workday.com",
   "myworkdayjobs.com",
-  "smartrecruiters.com",
-  "jobs.smartrecruiters.com",
-  "personio.de",
-  "personio.com",
-  "jobs.personio.de",
   "join.com",
-  "wellfound.com",
 ]);
+
+const CAREERS_SUBDOMAIN_RE = /^(?:jobs|careers?|karriere|recruiting|recruitment|talent|apply|hr|people|work|hiring)\./i;
+
+const PARKED_DOMAIN_RE =
+  /\b(domain\s+(?:is\s+)?for\s+sale|buy\s+this\s+domain|domain\s+available|sedo|hugedomains|godaddy|dan\.com|afternic|parked\s+(?:domain|page)|this\s+domain\s+may\s+be\s+for\s+sale)\b/i;
 
 /** Common consumer webmail domains that shouldn't be treated as a company domain. */
 const FREEMAIL_HOSTS = new Set([
@@ -88,11 +76,28 @@ export function cleanHost(raw: string): string | null {
 }
 
 export function isPlatformHost(host: string): boolean {
-  if (PLATFORM_HOSTS.has(host)) return true;
-  for (const platform of PLATFORM_HOSTS) {
-    if (host.endsWith(`.${platform}`)) return true;
+  const clean = host.trim().toLowerCase().replace(/^www\./, "");
+  if (!clean) return false;
+  for (const extra of EXTRA_PLATFORM_HOSTS) {
+    if (clean === extra || clean.endsWith(`.${extra}`)) return true;
   }
-  return false;
+  const url = `https://${clean}/`;
+  return isBoardLink(url) || companySite(url) === "";
+}
+
+/**
+ * Strips known careers/recruiting subdomains (e.g. `jobs.acme.de` -> `acme.de`)
+ * when the remaining host still has at least two labels.
+ */
+export function apexDomainOf(host: string): string {
+  const clean = cleanHost(host);
+  if (!clean) return "";
+  const stripped = clean.replace(CAREERS_SUBDOMAIN_RE, "");
+  const parts = stripped.split(".");
+  if (parts.length >= 2 && parts.every(Boolean)) {
+    return stripped;
+  }
+  return clean;
 }
 
 export function isFreemailHost(host: string): boolean {
@@ -159,6 +164,10 @@ export function rankCompanyDomainCandidates(input: {
     if (!rawUrl || !URL.canParse(rawUrl)) continue;
     const host = cleanHost(new URL(rawUrl).hostname);
     if (host && !isPlatformHost(host) && !isFreemailHost(host)) {
+      const apex = apexDomainOf(host);
+      if (apex && apex !== host && !isPlatformHost(apex) && !isFreemailHost(apex)) {
+        add(apex, "posting-url", false);
+      }
       add(host, "posting-url", false);
     }
   }
@@ -254,14 +263,15 @@ export function domainBelongsToCompany(html: string, _pageUrl: string, company: 
   if (candidates.length === 0) return false;
 
   const combinedText = candidates.join(" ");
-  const siteTokens = new Set(normaliseBrandTokens(combinedText));
-  const compactSite = normaliseBrandTokens(combinedText).join("");
+  if (PARKED_DOMAIN_RE.test(combinedText)) return false;
 
-  if (slug.length >= 3 && compactSite.includes(slug)) {
+  const siteTokens = new Set(normaliseBrandTokens(combinedText));
+
+  if (companyTokens.every((token) => siteTokens.has(token))) {
     return true;
   }
 
-  return companyTokens.every((token) => siteTokens.has(token));
+  return slug.length >= 3 && siteTokens.has(slug);
 }
 
 /**
