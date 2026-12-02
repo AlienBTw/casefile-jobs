@@ -203,4 +203,37 @@ describe("recruiterContactFinderJob", () => {
     );
     expect(adzunaResult.domain).toBeNull();
   });
+
+  it("falls through from an all-404 apex posting-url domain to a careers subdomain and persists found contacts", async () => {
+    dnsMock.resolveMx.mockResolvedValue([{ priority: 10, exchange: "mx.acme.de" }]);
+    siteMock.getSitePage.mockImplementation(async (url: string) => {
+      if (url === "https://jobs.acme.de/") {
+        return {
+          ok: true,
+          url,
+          status: 200,
+          html: '<html><head><title>Acme Careers</title></head><body><a href="mailto:talent@acme.de">Talent</a></body></html>',
+        };
+      }
+      return { ok: false, status: 404, error: "Not found" };
+    });
+
+    const result = await recruiterContactFinderJob.run(
+      {
+        posting: "Senior Engineer at Acme GmbH",
+        company: "Acme GmbH",
+        postingUrl: "https://jobs.acme.de/role",
+      },
+      context(),
+    );
+
+    expect(result.domain).toBe("jobs.acme.de");
+    expect(result.contacts.find((c) => c.email === "talent@acme.de")).toMatchObject({
+      source: "site",
+      sourceUrl: "https://jobs.acme.de/",
+      confidence: "found",
+    });
+    const saved = await prisma().recruiterContact.findMany({ where: { company: "Acme GmbH" } });
+    expect(saved.some((row) => row.email === "talent@acme.de")).toBe(true);
+  });
 });

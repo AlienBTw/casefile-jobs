@@ -293,8 +293,7 @@ export async function lookUpCompanySite({
     }
   }
 
-  const verified =
-    candidateOrigin === "posting-url" && (pagesScanned === 0 || (refused && okPages === 0)) ? false : brandVerified;
+  const verified = candidateOrigin === "posting-url" && okPages === 0 ? false : brandVerified;
 
   return {
     verified,

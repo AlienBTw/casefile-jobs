@@ -142,10 +142,20 @@ describe("domainBelongsToCompany", () => {
     expect(domainBelongsToCompany("<html><head><title>Bäckerei Sonnenschein</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Domain for sale</title></head></html>", "https://acme.io", "Acme GmbH")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>acme.io is for sale | HugeDomains</title></head></html>", "https://acme.io", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>acme.io is for sale</title></head></html>", "https://acme.io", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>acme.de — for sale</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Acme — This website is for sale</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>acme.de may be for sale</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Acme Domain Parking</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Buy acme.de on Sedo</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Global Cloud Solutions</title></head></html>", "https://ion.io", "Ion")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Start Here</title></head></html>", "https://art.io", "Art")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Mac Media Studio</title></head></html>", "https://acme.de", "Acme")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Acme</title></head></html>", "https://acme.de", "")).toBe(false);
+  });
+
+  it("does not falsely reject legitimate company titles containing sales or real estate terms", () => {
+    expect(domainBelongsToCompany("<html><head><title>Acme — Software for Sales Teams</title></head></html>", "https://acme.io", "Acme")).toBe(true);
+    expect(domainBelongsToCompany("<html><head><title>Acme Real Estate</title></head></html>", "https://acme.com", "Acme")).toBe(true);
   });
 });

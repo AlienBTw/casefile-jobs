@@ -203,4 +203,43 @@ describe("lookUpCompanySite", () => {
     expect(refused.verified).toBe(false);
     expect(refused.refused).toBe(true);
   });
+
+  it("does not mark posting-url as verified when all probed pages return 404 or redirect off-domain", async () => {
+    httpMock.robotsAllowed.mockResolvedValue(true);
+    httpMock.getSitePage.mockResolvedValue({ ok: false, status: 404, error: "Not found" });
+    const all404 = await lookUpCompanySite({ domain: "acme.de", company: "Acme", origin: "posting-url" });
+    expect(all404.verified).toBe(false);
+    expect(all404.refused).toBe(false);
+    expect(all404.pagesScanned).toBeGreaterThan(0);
+
+    httpMock.getSitePage.mockResolvedValue({
+      ok: true,
+      url: "https://boards.greenhouse.io/acme",
+      status: 200,
+      html: "<html><head><title>Acme</title></head></html>",
+    });
+    const offDomain = await lookUpCompanySite({ domain: "acme.de", company: "Acme", origin: "posting-url" });
+    expect(offDomain.verified).toBe(false);
+    expect(offDomain.refused).toBe(false);
+    expect(offDomain.pagesScanned).toBeGreaterThan(0);
+  });
+
+  it("keeps user and posting-email origins verified when brand match is not required and posting-url verified when a same-domain page returns 200", async () => {
+    httpMock.robotsAllowed.mockResolvedValue(true);
+    httpMock.getSitePage.mockResolvedValue({ ok: false, status: 404, error: "Not found" });
+
+    const userOrigin = await lookUpCompanySite({ domain: "acme.de", company: "Acme", origin: "user" });
+    expect(userOrigin.verified).toBe(true);
+
+    const emailOrigin = await lookUpCompanySite({ domain: "acme.de", company: "Acme", origin: "posting-email" });
+    expect(emailOrigin.verified).toBe(true);
+
+    httpMock.getSitePage.mockImplementation(async (url: string) =>
+      url === "https://acme.de/contact"
+        ? { ok: true, url, status: 200, html: "<html><head><title>Acme</title></head></html>" }
+        : { ok: false, status: 404, error: "Not found" },
+    );
+    const postingWith200 = await lookUpCompanySite({ domain: "acme.de", company: "Acme", origin: "posting-url" });
+    expect(postingWith200.verified).toBe(true);
+  });
 });
