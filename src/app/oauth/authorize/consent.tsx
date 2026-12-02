@@ -13,6 +13,7 @@ export type ConsentRequest = {
   code_challenge_method: string;
   state: string;
   resource: string;
+  scope: string;
 };
 
 /** Allow and Deny: both send the browser back to Claude. */

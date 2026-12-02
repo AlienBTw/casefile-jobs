@@ -14,6 +14,7 @@ const request = z.object({
   code_challenge_method: z.string().max(20),
   state: z.string().max(2000),
   resource: z.string().max(2000),
+  scope: z.string().max(200).optional(),
   allow: z.boolean(),
 });
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { BrandMark } from "@/components/brand-mark";
 import { verifySession } from "@/lib/auth/session";
+import { connectionSummary } from "@/lib/connector/oauth";
 
 import { Consent } from "./consent";
 import { checkAuthorizeRequest } from "./request";
@@ -17,6 +18,7 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
   const params = await searchParams;
   const checked = await checkAuthorizeRequest(params);
   const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
+  const summary = "error" in checked ? null : connectionSummary(checked.scope);
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface px-8 py-12">
@@ -35,13 +37,14 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
           <>
             <div className="flex flex-col gap-3 text-sm leading-[1.6] text-pretty">
               <p>
-                <strong>{checked.clientName}</strong> wants to use your Casefile Jobs. Once you allow it, it can:
+                <strong>{checked.clientName}</strong> wants to use your Casefile Jobs. {summary?.lead} Once you allow it, it can:
               </p>
               <ul className="list-disc pl-5 text-muted">
-                <li>search for jobs with your job source, and score postings against your profile</li>
-                <li>read your profile and your applications, with their resumes and cover letters, but not your contact details or notes</li>
-                <li>save applications it writes for you as drafts, and change their status</li>
+                {summary?.can.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
               </ul>
+              {summary?.limit && <p className="text-muted">{summary.limit}</p>}
               <p className="text-muted">
                 It can never send an application or an email, or delete anything. Allow it only if you&apos;ve just added Casefile Jobs to{" "}
                 {checked.clientName} yourself: it sends you back to <strong className="text-ink">{new URL(checked.redirectUri).host}</strong>.
@@ -56,6 +59,7 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
                 code_challenge_method: one(params.code_challenge_method),
                 state: checked.state,
                 resource: checked.resource,
+                scope: checked.scope,
               }}
             />
           </>

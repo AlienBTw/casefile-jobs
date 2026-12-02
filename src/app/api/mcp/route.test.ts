@@ -8,8 +8,19 @@ vi.mock("@/lib/profiles", () => ({
   listProfiles: async () => [{ id: "first", name: "My profile" }],
   profileNamed: async () => ({ id: "first", name: "My profile" }),
 }));
-const db = vi.hoisted(() => ({ posting: { findUnique: vi.fn() }, postingSearch: { findUnique: vi.fn() }, postingFind: { findMany: vi.fn() }, postingScore: { upsert: vi.fn() } }));
-vi.mock("@/lib/prisma", () => ({ prisma: db }));
+const db = vi.hoisted(() => ({
+  posting: { findUnique: vi.fn() },
+  postingSearch: { findUnique: vi.fn() },
+  postingFind: { findMany: vi.fn() },
+  postingScore: { upsert: vi.fn() },
+  resetOauth: () => {},
+}));
+vi.mock("@/lib/prisma", async () => {
+  const { memoryConnectorOauth } = await import("@/test/memory-connector-oauth");
+  const oauth = memoryConnectorOauth();
+  db.resetOauth = () => oauth.reset();
+  return { prisma: { ...db, ...oauth } };
+});
 vi.mock("@/lib/ai/config", () => ({ isAiUsable: async () => false }));
 vi.mock("@/lib/profile-data", async () => {
   const { demoProfile } = await import("@/lib/demo-profile");
@@ -71,6 +82,7 @@ const tool = async (name: string, args: Record<string, unknown>) => {
 beforeEach(() => {
   settings.connectorEnabledAt = "2026-10-23T09:00:00.000Z";
   searches.ran = [];
+  db.resetOauth();
 });
 
 describe("the Claude connector at /api/mcp (#221)", () => {
@@ -86,7 +98,7 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     const response = await call({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(response.status).toBe(401);
     expect(response.headers.get("www-authenticate")).toBe(
-      'Bearer resource_metadata="https://dossier.example/.well-known/oauth-protected-resource/api/mcp", scope="dossier"',
+      'Bearer resource_metadata="https://dossier.example/.well-known/oauth-protected-resource/api/mcp", scope="dossier dossier:read dossier:write"',
     );
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "not-a-token")).status).toBe(401);
     expect((await call({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } })).status).toBe(401);

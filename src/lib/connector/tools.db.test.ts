@@ -75,12 +75,19 @@ beforeEach(async () => {
 });
 afterAll(() => prisma().$disconnect());
 
+async function bearer(scope?: string) {
+  const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
+  const verifier = "v".repeat(50);
+  const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(verifier), resource: "", scope });
+  return (await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier })).access_token;
+}
+
 /** Calls a tool; its text answer, parsed when it's JSON, and whether it's an error. */
-async function tool(name: string, args: Record<string, unknown> = {}): Promise<{ isError: boolean; text: string; json: Record<string, unknown> & unknown[] }> {
+async function tool(name: string, args: Record<string, unknown> = {}, access = token): Promise<{ isError: boolean; text: string; json: Record<string, unknown> & unknown[] }> {
   const response = await POST(
     new Request("https://dossier.example/api/mcp", {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${token}` },
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${access}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     }),
   );
@@ -117,6 +124,10 @@ describe("the Claude connector's tools (#221)", () => {
     expect(all.json[0]).toMatchObject({ status: expect.any(String), link: expect.stringMatching(/^https:\/\/dossier\.example\/applications\//) });
     const drafts = await tool("list_applications", { status: "DRAFT", limit: 2 });
     expect(drafts.json.every((row) => (row as { status: string }).status === "Draft")).toBe(true);
+    const skipped = await tool("list_applications", { limit: 1, offset: 1 });
+    expect(skipped.json).toHaveLength(1);
+    expect(skipped.json[0]).not.toEqual((await tool("list_applications", { limit: 1, offset: 0 })).json[0]);
+    expect((await tool("list_applications", { offset: 10_001 })).isError).toBe(true);
 
     const ledgerly = await prisma().application.findFirstOrThrow({ where: { company: "Ledgerly" }, include: { documents: true } });
     await prisma().note.create({ data: { applicationId: ledgerly.id, body: "Private: salary floor 80k" } });
@@ -614,6 +625,63 @@ describe("the Claude connector's tools (#221)", () => {
       group_resume_frozen: false,
     });
     expect(getRes.json.resume).toContain("Shared group summary text.");
+  });
+
+  it("does not write when get_posting reads a posting from a search", async () => {
+    const search = await storeSearch([found("p-read", "Quiet Designer")]);
+    const before = await prisma().posting.findMany({ orderBy: { id: "asc" } });
+    const finds = await prisma().postingFind.count();
+    const read = await tool("get_posting", { search_id: search.id, number: 1 });
+    expect(read.isError).toBe(false);
+    expect(read.json).toMatchObject({ title: "Quiet Designer" });
+    expect(await prisma().posting.findMany({ orderBy: { id: "asc" } })).toEqual(before);
+    expect(await prisma().postingFind.count()).toBe(finds);
+  });
+
+  it("lets a read token list and get, and refuses every write, including approving an agent draft", async () => {
+    const read = await bearer("dossier:read");
+    const ledgerly = await prisma().application.findFirstOrThrow({ where: { company: "Ledgerly" } });
+    expect((await tool("list_applications", {}, read)).isError).toBe(false);
+    expect((await tool("get_application", { id: ledgerly.id }, read)).isError).toBe(false);
+    expect((await tool("get_profile", {}, read)).isError).toBe(false);
+    expect((await tool("list_agent_candidates", {}, read)).isError).toBe(false);
+    await prisma().application.update({ where: { id: ledgerly.id }, data: { status: "DRAFT", awaitingReview: true } });
+    await prisma().agentCandidate.create({ data: { source: "JSEARCH", externalId: "scope-agent", dedupeKey: "scope-agent", status: "DRAFTED", applicationId: ledgerly.id } });
+
+    const apps = await prisma().application.count();
+    const postings = await prisma().posting.count();
+    const writes: [string, Record<string, unknown>][] = [
+      ["search_jobs", { keywords: "designer" }],
+      ["more_jobs", { search_id: "missing-search" }],
+      ["save_job_scores", { scores: [{ score: 10, reasons: ["A real reason"] }] }],
+      [
+        "save_application",
+        {
+          posting_text: "Designer at Acme",
+          details: { company: "Acme", role: "Designer" },
+          resume: { summary: "Ships calm products.", roles: [], skills: ["Figma"] },
+          cover_letter: { paragraphs: [{ text: "Hello." }] },
+          match: [],
+        },
+      ],
+      ["update_application", { application_id: ledgerly.id, change: "Shorter", cover_letter: { paragraphs: [{ text: "Shorter." }] } }],
+      ["draft_application", { posting_text: "Designer at Acme" }],
+      ["set_application_status", { id: ledgerly.id, status: "SENT" }],
+    ];
+    for (const [name, args] of writes) {
+      const result = await tool(name, args, read);
+      expect(result.isError, name).toBe(true);
+      expect(result.text, name).toContain("This connection can only read Casefile Jobs");
+    }
+    expect(await prisma().application.findUnique({ where: { id: ledgerly.id } })).toMatchObject({ status: "DRAFT", awaitingReview: true });
+    expect(await prisma().application.count()).toBe(apps);
+    expect(await prisma().posting.count()).toBe(postings);
+
+    const write = await bearer("dossier:write");
+    expect((await tool("get_profile", {}, write)).isError).toBe(false);
+    expect((await tool("set_application_status", { id: ledgerly.id, status: "SENT" }, write)).json).toMatchObject({ changed: true, status: "Sent" });
+    expect(await prisma().application.findUnique({ where: { id: ledgerly.id } })).toMatchObject({ status: "SENT", awaitingReview: false });
+    expect((await tool("set_application_status", { id: ledgerly.id, status: "INTERVIEW" })).json).toMatchObject({ changed: true, status: "Interview" });
   });
 });
 
