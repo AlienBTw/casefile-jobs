@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dnsMock = vi.hoisted(() => ({ resolveMx: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ resolveMx: dnsMock.resolveMx }));
 
-import { checkMxStatus, domainBelongsToCompany, inferCompanyDomainCandidates, mxRecordsOf, rankCompanyDomainCandidates } from "./domain";
+import { apexDomainOf, checkMxStatus, cleanHost, domainBelongsToCompany, inferCompanyDomainCandidates, isPlatformHost, mxRecordsOf, rankCompanyDomainCandidates } from "./domain";
 
 beforeEach(() => {
   dnsMock.resolveMx.mockReset();
@@ -83,6 +83,40 @@ describe("rankCompanyDomainCandidates", () => {
       requireBrandMatch: true,
     });
   });
+
+  it("excludes Adzuna, FreeHire, catalog portals, ATS hosts, and *.localhost, and resolves careers subdomains to apex", () => {
+    for (const host of [
+      "adzuna.de",
+      "www.adzuna.co.uk",
+      "freehire.org",
+      "remoteok.com",
+      "remotive.com",
+      "jobicy.com",
+      "workable.com",
+      "apply.workable.com",
+      "bamboohr.com",
+      "recruitee.com",
+      "teamtailor.com",
+      "kununu.com",
+      "welcometothejungle.com",
+      "indeed.co.uk",
+      "ycombinator.com",
+    ]) {
+      expect(isPlatformHost(host), host).toBe(true);
+    }
+    expect(cleanHost("admin.localhost")).toBeNull();
+    expect(cleanHost("localhost")).toBeNull();
+    expect(apexDomainOf("jobs.ledgerly.com")).toBe("ledgerly.com");
+
+    const ranked = rankCompanyDomainCandidates({
+      company: "Ledgerly",
+      urls: ["https://www.adzuna.de/details/123", "https://jobs.ledgerly.com/senior-designer"],
+      explicitDomain: "admin.localhost",
+    });
+    expect(ranked[0]).toEqual({ domain: "ledgerly.com", origin: "posting-url", requireBrandMatch: false });
+    expect(ranked[1]).toEqual({ domain: "jobs.ledgerly.com", origin: "posting-url", requireBrandMatch: false });
+    expect(ranked.some((c) => c.domain.includes("adzuna") || c.domain.includes("localhost"))).toBe(false);
+  });
 });
 
 describe("domainBelongsToCompany", () => {
@@ -104,9 +138,14 @@ describe("domainBelongsToCompany", () => {
     ).toBe(true);
   });
 
-  it("rejects unrelated websites or parked domains", () => {
+  it("rejects unrelated websites, substring coincidences, and parked/for-sale domains", () => {
     expect(domainBelongsToCompany("<html><head><title>Bäckerei Sonnenschein</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Domain for sale</title></head></html>", "https://acme.io", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>acme.io is for sale | HugeDomains</title></head></html>", "https://acme.io", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Buy acme.de on Sedo</title></head></html>", "https://acme.de", "Acme GmbH")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Global Cloud Solutions</title></head></html>", "https://ion.io", "Ion")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Start Here</title></head></html>", "https://art.io", "Art")).toBe(false);
+    expect(domainBelongsToCompany("<html><head><title>Mac Media Studio</title></head></html>", "https://acme.de", "Acme")).toBe(false);
     expect(domainBelongsToCompany("<html><head><title>Acme</title></head></html>", "https://acme.de", "")).toBe(false);
   });
 });

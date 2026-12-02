@@ -667,6 +667,76 @@ describe("importExport (E10-6)", () => {
   it("counts what's there", async () => {
     expect(await currentSummary(prisma())).toEqual({ applications: 9, roles: 3, skills: 7, themes: 1, notes: 1 });
   });
+
+  it("imports v19 recruiterContacts without provenance fields, downgrades pattern guesses, and round-trips v20 provenance", async () => {
+    const base = JSON.parse(JSON.stringify(await buildExport(prisma(), { now })));
+    const v19File = {
+      ...base,
+      schemaVersion: 19,
+      recruiterContacts: [
+        {
+          id: "rc-v19-found",
+          company: "Acme GmbH",
+          name: "Jane Doe",
+          role: "Recruiter",
+          email: "jane@acme.de",
+          source: "hunter",
+          confidence: "found",
+          domain: "acme.de",
+          foundAt: now.toISOString(),
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+        {
+          id: "rc-v19-pattern",
+          company: "Acme GmbH",
+          name: "",
+          role: "",
+          email: "guess@acme.de",
+          source: "pattern",
+          confidence: "found",
+          domain: "acme.de",
+          foundAt: now.toISOString(),
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+      ],
+    };
+
+    const parsedV19 = parseExport(JSON.stringify(v19File));
+    expect(parsedV19.ok).toBe(true);
+    if (!parsedV19.ok) throw new Error(parsedV19.error);
+    await importExport(prisma(), parsedV19.data);
+
+    const afterV19 = await prisma().recruiterContact.findMany({ orderBy: { email: "asc" } });
+    expect(afterV19.find((c) => c.id === "rc-v19-found")).toMatchObject({
+      confidence: "found",
+      sourceUrl: "",
+      mxStatus: "",
+    });
+    expect(afterV19.find((c) => c.id === "rc-v19-pattern")).toMatchObject({
+      confidence: "guess",
+      source: "pattern",
+    });
+
+    await prisma().recruiterContact.update({
+      where: { id: "rc-v19-found" },
+      data: { source: "site", sourceUrl: "https://acme.de/contact", mxStatus: "valid" },
+    });
+
+    const v20Parsed = parseExport(JSON.stringify(await buildExport(prisma(), { now })));
+    expect(v20Parsed.ok).toBe(true);
+    if (!v20Parsed.ok) throw new Error(v20Parsed.error);
+    expect(v20Parsed.data.schemaVersion).toBe(20);
+    await importExport(prisma(), v20Parsed.data);
+
+    const roundTripped = await prisma().recruiterContact.findUniqueOrThrow({ where: { id: "rc-v19-found" } });
+    expect(roundTripped).toMatchObject({
+      source: "site",
+      sourceUrl: "https://acme.de/contact",
+      mxStatus: "valid",
+    });
+  });
 });
 
 describe("parseExport (E10-6)", () => {
