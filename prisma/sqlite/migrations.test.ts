@@ -99,4 +99,23 @@ describe("the SQLite migrations", () => {
       db.close();
     }
   });
+
+  it("enforces AgentSearchWatermark uniqueness and ON DELETE CASCADE", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "");
+      db.exec(`PRAGMA foreign_keys = ON`);
+      db.exec(`INSERT INTO "AgentSearch" ("id", "name", "query", "updatedAt") VALUES ('s1', 'Design', '{}', CURRENT_TIMESTAMP)`);
+      db.exec(`INSERT INTO "AgentSearchWatermark" ("id", "searchId", "portal", "lastSuccessAt", "updatedAt") VALUES ('w1', 's1', 'JSEARCH', '2026-10-20T05:00:00Z', CURRENT_TIMESTAMP)`);
+
+      expect(() =>
+        db.exec(`INSERT INTO "AgentSearchWatermark" ("id", "searchId", "portal", "lastSuccessAt", "updatedAt") VALUES ('w2', 's1', 'JSEARCH', '2026-10-20T06:00:00Z', CURRENT_TIMESTAMP)`),
+      ).toThrow();
+
+      db.exec(`DELETE FROM "AgentSearch" WHERE "id" = 's1'`);
+      expect(one(db, `SELECT COUNT(*) AS count FROM "AgentSearchWatermark" WHERE "searchId" = 's1'`)).toEqual({ count: 0 });
+    } finally {
+      db.close();
+    }
+  });
 });

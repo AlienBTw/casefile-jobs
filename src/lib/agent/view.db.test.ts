@@ -153,4 +153,15 @@ describe("the Agent screen's data (E16-6)", () => {
       limitProblem: expect.stringContaining("exceeds your daily cap of 1 per portal"),
     });
   });
+
+  it("populates searchWatermarks formatted in the user's time zone", async () => {
+    const first = await prisma().agentSearch.findFirstOrThrow();
+    await prisma().agentSearchWatermark.create({
+      data: { searchId: first.id, portal: "JSEARCH", lastSuccessAt: new Date("2026-10-20T05:00:00Z") },
+    });
+    const view = await loadAgentView(now);
+    expect(view.searchWatermarks).toEqual({
+      [first.id]: [{ portal: "JSEARCH", name: "JSearch", at: "Tue 20 Oct, 07:00" }],
+    });
+  });
 });
