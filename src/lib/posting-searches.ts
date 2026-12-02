@@ -57,7 +57,17 @@ const firstPortal = (search: { source: string | null; portals: Prisma.JsonValue 
 export async function runPortals(
   searchId: string,
   which: readonly string[],
-  { more = false, signal, onChange }: { more?: boolean; signal?: AbortSignal; onChange?: (portals: SearchPortal[]) => Promise<void> | void } = {},
+  {
+    more = false,
+    signal,
+    onChange,
+    queryForPortal,
+  }: {
+    more?: boolean;
+    signal?: AbortSignal;
+    onChange?: (portals: SearchPortal[]) => Promise<void> | void;
+    queryForPortal?: (portalId: string, query: SearchQuery) => SearchQuery;
+  } = {},
 ): Promise<number> {
   const search = await prisma.postingSearch.findUnique({ where: { id: searchId } });
   if (!search) return 0;
@@ -86,9 +96,10 @@ export async function runPortals(
       const next = more ? before.next : null;
       if (more && !next) continue;
       await change(id, { status: "searching", message: null, problem: undefined });
+      const portalQuery = queryForPortal ? queryForPortal(id, query) : query;
       let answer: Awaited<ReturnType<typeof askSource>>;
       try {
-        answer = await askSource(query, { source: id as JobSource, next });
+        answer = await askSource(portalQuery, { source: id as JobSource, next });
       } catch (error) {
         // Anything unexpected fails this portal only, said plainly; the details go to the log.
         if (signal?.aborted) throw error;

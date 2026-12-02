@@ -116,6 +116,8 @@ const agentSearchRunSchema = z.object({
   searchName: z.string(),
   found: z.number().int().min(0),
   fresh: z.number().int().min(0),
+  skippedSeen: z.number().int().min(0).optional(),
+  skippedOld: z.number().int().min(0).optional(),
   error: z.string().nullable(),
   /** Since E22-8: the search it ran as, with what it found (Positions → Found by the agent). */
   postingSearchId: z.string().optional(),

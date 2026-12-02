@@ -286,7 +286,7 @@ describe("runAgentScan (E16-3)", () => {
     expect(fake.searches).toBe(1);
     expect(run.steps).toEqual(["Searching for new postings", "Scoring 3 postings"]);
     // Only the senior posting's requirements are covered; the others list none, so they don't pass the cut-off (E32-2).
-    expect(result).toEqual({ found: 3, fresh: 3, scored: 3, drafted: 0, skipped: 0, message: "1 new posting is waiting for a look." });
+    expect(result).toEqual({ found: 3, fresh: 3, scored: 3, drafted: 0, skipped: 0, skippedSeen: 0, skippedOld: 0, message: "1 new posting is waiting for a look." });
     const candidates = await prisma().agentCandidate.findMany({ orderBy: { score: "desc" } });
     expect(candidates.map((candidate) => [candidate.externalId, candidate.score, candidate.status])).toEqual([
       ["a", 100, "SCORED"],
@@ -372,6 +372,7 @@ describe("runAgentScan (E16-3)", () => {
     expect(emit).not.toHaveBeenCalled();
 
     await prisma().agentCandidate.deleteMany();
+    await prisma().agentSearchWatermark.deleteMany();
     await prisma().posting.deleteMany();
     await prisma().postingScore.deleteMany();
     await saveSettings({ agentRuns: [] });
@@ -433,13 +434,13 @@ describe("runAgentScan (E16-3)", () => {
   it("never brings back what it has seen, from another run or another source", async () => {
     await runAgentScan({ manual: false }, context(), now);
     const again = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour));
-    expect(again).toEqual({ found: 3, fresh: 0, scored: 0, drafted: 0, skipped: 3, message: "No new postings this time." });
+    expect(again).toEqual({ found: 3, fresh: 0, scored: 0, drafted: 0, skipped: 3, skippedSeen: 0, skippedOld: 3, message: "No new postings this time." });
 
     // The same jobs from Adzuna: one by its link, one by company, title and place.
     fake.postings = [
       posting("az-1", "Senior Product Designer", "2026-10-19T00:00:00Z", { source: "ADZUNA", url: "https://jobs.example/a?utm_medium=y" }),
       posting("az-2", "Office  Manager", "2026-10-18T00:00:00Z", { source: "ADZUNA", url: "", company: "COMPANY c" }),
-      posting("az-3", "Brand Designer", "2026-10-20T00:00:00Z", { source: "ADZUNA" }),
+      posting("az-3", "Brand Designer", "2026-10-20T11:00:00Z", { source: "ADZUNA" }),
     ];
     const third = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 4 * hour));
     expect(third).toMatchObject({ found: 3, fresh: 1, scored: 1, skipped: 2 });
@@ -532,6 +533,8 @@ describe("runAgentScan (E16-3)", () => {
     expect((await prisma().agentCandidate.findMany()).map((candidate) => candidate.externalId).sort()).toEqual(["a", "c"]);
 
     await prisma().agentCandidate.deleteMany();
+    await prisma().agentSearchWatermark.deleteMany();
+    await prisma().posting.deleteMany();
     fake.postings = [page[1]];
     const failed = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour));
     expect(failed).toMatchObject({ scored: 0, message: "The model's answer didn't come back in the expected shape. Try again." });
@@ -552,6 +555,8 @@ describe("runAgentScan (E16-3)", () => {
     expect(startJob).not.toHaveBeenCalled();
 
     await prisma().agentCandidate.deleteMany();
+    await prisma().agentSearchWatermark.deleteMany();
+    await prisma().posting.deleteMany();
     await saveSettings({ agentAutoDraft: true, agentMaxDrafts: 1 });
     const result = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour));
     expect(result).toMatchObject({ scored: 3, drafted: 1, message: "1 new posting is waiting for a look. Preparing a draft for the best one." });
@@ -648,5 +653,121 @@ describe("the agent on many portals (E22-8)", () => {
     expect(result.message).toContain("exceeds your daily cap of 1 per portal");
     expect(fake.searches).toBe(0);
     expect((await loadSettings()).agentRuns).toEqual([]);
+  });
+});
+
+describe("incremental search and existing-listing dedupe (F3)", () => {
+  it("narrows outbound postedWithin after a successful run and drops postings older than the watermark", async () => {
+    const { searchPostings } = await import("@/lib/job-search");
+    vi.mocked(searchPostings).mockClear();
+
+    const first = await runAgentScan({ manual: false }, context(), now);
+    expect(first).toMatchObject({ found: 3, fresh: 3, scored: 3, skippedOld: 0, skippedSeen: 0 });
+    expect(vi.mocked(searchPostings).mock.calls[0][2].postedWithin).toBe("any");
+
+    const watermarks = await prisma().agentSearchWatermark.findMany();
+    expect(watermarks).toHaveLength(1);
+    expect(watermarks[0].portal).toBe("JSEARCH");
+
+    // Second run 2 hours later: outbound query narrows to "day"; older posting is dropped, newer posting is picked up.
+    fake.postings = [
+      posting("old-1", "Senior Product Designer", new Date(now.getTime() - 2 * hour).toISOString()),
+      posting("new-1", "Senior Product Designer", new Date(now.getTime() + 1 * hour).toISOString()),
+    ];
+    const second = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour));
+    expect(vi.mocked(searchPostings).mock.calls[1][2].postedWithin).toBe("day");
+    expect(second).toMatchObject({ found: 2, fresh: 1, scored: 1, skippedOld: 1, skippedSeen: 0 });
+    expect((await prisma().agentCandidate.findMany({ where: { externalId: "new-1" } })).length).toBe(1);
+    expect((await prisma().agentCandidate.findMany({ where: { externalId: "old-1" } })).length).toBe(0);
+  });
+
+  it("dedupes undated postings and cross-board duplicates already in the library before creating candidates", async () => {
+    // Undated posting + cross-board listing already in library from a manual search (un-actioned).
+    await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "manual-undated",
+        title: "Staff Designer",
+        company: "Northwind",
+        place: "Berlin",
+        url: "https://adzuna.example/undated",
+        postedAt: null,
+        matchCompany: "northwind",
+      },
+    });
+    await prisma().posting.create({
+      data: {
+        source: "ADZUNA",
+        externalId: "manual-cross",
+        title: "Senior Product Designer",
+        company: "Acme GmbH",
+        place: "Berlin",
+        url: "https://adzuna.example/acme-1",
+        postedAt: new Date(now.getTime() - 5 * hour),
+        matchCompany: "acme",
+      },
+    });
+
+    fake.postings = [
+      // Same undated posting returned by JSEARCH (different externalId, same link) and another brand-new undated one.
+      posting("j-undated-dup", "Staff Designer", "2026-10-19T00:00:00Z", {
+        postedAt: null,
+        company: "Northwind",
+        place: "Berlin",
+        url: "https://adzuna.example/undated",
+      }),
+      posting("j-cross-dup", "Sr. Product Designer", new Date(now.getTime() + 1000).toISOString(), {
+        company: "Acme",
+        place: "Berlin",
+        url: "https://jsearch.example/acme-99",
+      }),
+      posting("j-undated-new", "Product Lead", "2026-10-19T00:00:00Z", {
+        postedAt: null,
+        company: "FreshCo",
+        url: "https://jsearch.example/fresh-undated",
+      }),
+    ];
+
+    const first = await runAgentScan({ manual: false }, context(), now);
+    expect(first).toMatchObject({ found: 3, fresh: 1, scored: 1, skippedSeen: 2, skippedOld: 0 });
+    expect((await prisma().agentCandidate.findMany()).map((c) => c.externalId)).toEqual(["j-undated-new"]);
+
+    // Second run with the same new undated posting: not dropped as too old, skipped as already seen.
+    fake.postings = [fake.postings[2]];
+    const second = await runAgentScan({ manual: true }, context(), new Date(now.getTime() + 2 * hour));
+    expect(second).toMatchObject({ found: 1, fresh: 0, scored: 0, skippedSeen: 1, skippedOld: 0 });
+  });
+
+  it("does not advance a failed portal's watermark on partial failure", async () => {
+    fake.extra = ["FREEHIRE"];
+    const { searchPostings } = await import("@/lib/job-search");
+    vi.mocked(searchPostings).mockImplementationOnce(async (source) => {
+      fake.searches += 1;
+      if (source === "FREEHIRE") throw new Error("socket hang up");
+      return { postings: fake.postings.map((p) => ({ ...p, source })), next: null };
+    });
+    vi.mocked(searchPostings).mockImplementationOnce(async (source) => {
+      fake.searches += 1;
+      if (source === "FREEHIRE") throw new Error("socket hang up");
+      return { postings: fake.postings.map((p) => ({ ...p, source })), next: null };
+    });
+
+    const first = await runAgentScan({ manual: false }, context(), now);
+    expect(first.scored).toBe(3);
+
+    const watermarks = await prisma().agentSearchWatermark.findMany({ orderBy: { portal: "asc" } });
+    expect(watermarks.map((w) => w.portal)).toEqual(["JSEARCH"]);
+  });
+
+  it("resets search watermarks when the saved search query changes, but keeps them on rename", async () => {
+    await runAgentScan({ manual: false }, context(), now);
+    const [search] = await listAgentSearches();
+    expect(await prisma().agentSearchWatermark.count({ where: { searchId: search.id } })).toBe(1);
+
+    await saveAgentSearch({ name: "Renamed search", query: search.query, enabled: true, sort: 0, profileId: null, allProfiles: false }, search.id);
+    expect(await prisma().agentSearchWatermark.count({ where: { searchId: search.id } })).toBe(1);
+
+    await saveAgentSearch({ name: "Renamed search", query: { ...search.query, keywords: "Staff Engineer" }, enabled: true, sort: 0, profileId: null, allProfiles: false }, search.id);
+    expect(await prisma().agentSearchWatermark.count({ where: { searchId: search.id } })).toBe(0);
   });
 });
