@@ -5,8 +5,8 @@ import { saveSettings } from "@/lib/settings-data";
 import { EMPTY_QUERY } from "@/lib/job-search/search";
 import { createTestClient, resetDatabase } from "@/test/db";
 
-import { nextAgentRun, resetInterruptedDrafts, scheduledRunDue, startDueRun } from "./schedule";
-import { runLimitProblem } from "./runs";
+import { checkAgentSchedule, nextAgentRun, resetInterruptedDrafts, scheduledRunDue, startDueRun } from "./schedule";
+import { nextSourceBudgetAt, runLimitProblem } from "./runs";
 
 const db = vi.hoisted(() => ({ client: undefined as ReturnType<typeof createTestClient> | undefined }));
 vi.mock("@/lib/prisma", async () => {
@@ -53,17 +53,17 @@ describe("when the daily run is due (E16-4)", () => {
   it("keeps the hour across daylight saving changes", () => {
     // Berlin leaves summer time on 25 October 2026: 07:00 is 05:00 UTC the day before, 06:00 UTC that day.
     const ranSaturday = [run("2026-10-24T05:00:00Z")];
-    expect(nextAgentRun(new Date("2026-10-24T09:00:00Z"), 7, "Europe/Berlin", ranSaturday).toISOString()).toBe("2026-10-25T06:00:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-24T09:00:00Z"), 7, "Europe/Berlin", ranSaturday)?.toISOString()).toBe("2026-10-25T06:00:00.000Z");
     // New York leaves it on 1 November 2026.
     const ranOn31st = [run("2026-10-31T11:00:00Z")];
-    expect(nextAgentRun(new Date("2026-10-31T15:00:00Z"), 7, "America/New_York", ranOn31st).toISOString()).toBe("2026-11-01T12:00:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-31T15:00:00Z"), 7, "America/New_York", ranOn31st)?.toISOString()).toBe("2026-11-01T12:00:00.000Z");
     // And Berlin goes back to summer time on 28 March 2027.
-    expect(nextAgentRun(new Date("2027-03-27T10:00:00Z"), 7, "Europe/Berlin", [run("2027-03-27T06:00:00Z")]).toISOString()).toBe("2027-03-28T05:00:00.000Z");
+    expect(nextAgentRun(new Date("2027-03-27T10:00:00Z"), 7, "Europe/Berlin", [run("2027-03-27T06:00:00Z")])?.toISOString()).toBe("2027-03-28T05:00:00.000Z");
   });
 
   it("says the next run is today's while it's still to come, and soon when it's overdue", () => {
-    expect(nextAgentRun(new Date("2026-10-20T03:00:00Z"), 7, "Europe/Berlin", []).toISOString()).toBe("2026-10-20T05:00:00.000Z");
-    expect(nextAgentRun(new Date("2026-10-20T05:07:01Z"), 7, "Europe/Berlin", []).toISOString()).toBe("2026-10-20T05:08:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-20T03:00:00Z"), 7, "Europe/Berlin", [])?.toISOString()).toBe("2026-10-20T05:00:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-20T05:07:01Z"), 7, "Europe/Berlin", [])?.toISOString()).toBe("2026-10-20T05:08:00.000Z");
   });
 });
 
@@ -75,25 +75,25 @@ describe("interval schedule mode (JH5-F2)", () => {
     expect(scheduledRunDue(t0, hourly, "Europe/Berlin", [])).toBe(true);
     expect(scheduledRunDue(new Date("2026-10-20T08:59:59Z"), hourly, "Europe/Berlin", [run("2026-10-20T08:00:00Z")])).toBe(false);
     expect(scheduledRunDue(new Date("2026-10-20T09:00:00Z"), hourly, "Europe/Berlin", [run("2026-10-20T08:00:00Z")])).toBe(true);
-    expect(nextAgentRun(new Date("2026-10-20T08:15:00Z"), hourly, "Europe/Berlin", [run("2026-10-20T08:00:00Z")]).toISOString()).toBe("2026-10-20T09:00:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-20T08:15:00Z"), hourly, "Europe/Berlin", [run("2026-10-20T08:00:00Z")])?.toISOString()).toBe("2026-10-20T09:00:00.000Z");
   });
 
   it("preserves exact elapsed interval across DST fall-back and spring-forward transitions", () => {
     // Europe/Berlin falls back at 2026-10-25T01:00:00Z (03:00 CEST -> 02:00 CET).
     const beforeFallBack = [run("2026-10-25T00:30:00Z")];
-    expect(nextAgentRun(new Date("2026-10-25T00:45:00Z"), hourly, "Europe/Berlin", beforeFallBack).toISOString()).toBe("2026-10-25T01:30:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-25T00:45:00Z"), hourly, "Europe/Berlin", beforeFallBack)?.toISOString()).toBe("2026-10-25T01:30:00.000Z");
     expect(scheduledRunDue(new Date("2026-10-25T01:30:00Z"), hourly, "Europe/Berlin", beforeFallBack)).toBe(true);
 
     // Europe/Berlin springs forward at 2027-03-28T01:00:00Z (02:00 CET -> 03:00 CEST).
     const beforeSpringForward = [run("2027-03-28T00:30:00Z")];
-    expect(nextAgentRun(new Date("2027-03-28T00:45:00Z"), hourly, "Europe/Berlin", beforeSpringForward).toISOString()).toBe("2027-03-28T01:30:00.000Z");
+    expect(nextAgentRun(new Date("2027-03-28T00:45:00Z"), hourly, "Europe/Berlin", beforeSpringForward)?.toISOString()).toBe("2027-03-28T01:30:00.000Z");
     expect(scheduledRunDue(new Date("2027-03-28T01:30:00Z"), hourly, "Europe/Berlin", beforeSpringForward)).toBe(true);
   });
 
   it("defers interval runs when the rolling per-portal cap is reached", () => {
     const capped = { mode: "interval" as const, hour: 7, intervalMinutes: 60, maxRequestsPerPortalPerDay: 2 };
     const runs = [run("2026-10-20T09:00:00Z"), run("2026-10-20T08:00:00Z")];
-    expect(nextAgentRun(new Date("2026-10-20T10:00:00Z"), capped, "UTC", runs, ["JSEARCH"]).toISOString()).toBe("2026-10-21T08:00:00.000Z");
+    expect(nextAgentRun(new Date("2026-10-20T10:00:00Z"), capped, "UTC", runs, ["JSEARCH"])?.toISOString()).toBe("2026-10-21T08:00:00.000Z");
   });
 });
 
@@ -159,6 +159,36 @@ describe("the schedule (E16-4)", () => {
       await saveSettings({ agentRuns: recorded });
     }
     expect(startJob).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not schedule a run when the enabled batch exceeds the daily portal cap", async () => {
+    const due = new Date("2026-10-20T06:00:00Z");
+    const over = ["FREEHIRE", "FREEHIRE"];
+    const blocked = { mode: "daily" as const, hour: 7, intervalMinutes: 60, maxRequestsPerPortalPerDay: 1 };
+    expect(nextSourceBudgetAt([], due, over, 1)).toBeNull();
+    expect(nextAgentRun(due, blocked, "Europe/Berlin", [], over)).toBeNull();
+    expect(nextAgentRun(due, { ...blocked, mode: "interval" }, "Europe/Berlin", [], over)).toBeNull();
+
+    await saveSettings({
+      agentEnabled: true,
+      agentHour: 7,
+      agentMaxRequestsPerPortalPerDay: 1,
+      portals: { FREEHIRE: { on: true, fields: {}, acceptedAt: null } },
+    });
+    await prisma().agentSearch.create({ data: { name: "One", query: { ...EMPTY_QUERY, keywords: "Designer", country: "nl" }, sort: 0, enabled: true } });
+    await prisma().agentSearch.create({ data: { name: "Two", query: { ...EMPTY_QUERY, keywords: "Writer", country: "nl" }, sort: 1, enabled: true } });
+    const { startJob } = await import("@/lib/jobs/runner");
+    vi.mocked(startJob).mockClear();
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    try {
+      expect(await startDueRun(due)).toBeNull();
+      await checkAgentSchedule();
+      expect(startJob).not.toHaveBeenCalled();
+      expect(timer.mock.calls.filter((call) => typeof call[1] === "number")).toEqual([]);
+    } finally {
+      for (const result of timer.mock.results) if (result.type === "return") clearTimeout(result.value);
+      timer.mockRestore();
+    }
   });
 
   it("sends drafts a restart interrupted back to the queue, saying so", async () => {

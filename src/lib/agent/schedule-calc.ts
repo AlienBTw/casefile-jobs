@@ -67,9 +67,10 @@ export function scheduledRunDue(
 
 /**
  * Next scheduled run time, deferred until the whole enabled-search batch fits
- * the rolling per-portal budget. Daily mode uses `zonedTime` across DST
- * transitions; interval mode adds elapsed UTC milliseconds so DST shifts never
- * stretch or skip an interval.
+ * the rolling per-portal budget. Null when the batch can never fit the daily
+ * cap: waiting will not free a slot, so callers must not show an imminent run.
+ * Daily mode uses `zonedTime` across DST transitions; interval mode adds
+ * elapsed UTC milliseconds so DST shifts never stretch or skip an interval.
  */
 export function nextAgentRun(
   now: Date,
@@ -77,29 +78,34 @@ export function nextAgentRun(
   timeZone: string,
   runs: readonly AgentRun[],
   slots: readonly string[] = [],
-): Date {
+): Date | null {
   const config = normalizeSchedule(schedule);
   const maxRequestsPerDay = config.maxRequestsPerPortalPerDay ?? AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY;
+  const eligibleAt = (at: Date) => nextSourceBudgetAt(runs, at, slots, maxRequestsPerDay);
 
   if (config.mode === "interval") {
     const last = lastRunMs(runs);
     const due = last === null ? now : new Date(last + config.intervalMinutes * 60_000);
     if (due <= now) {
-      const eligible = nextSourceBudgetAt(runs, now, slots, maxRequestsPerDay);
+      const eligible = eligibleAt(now);
+      if (eligible === null) return null;
       return eligible > now ? eligible : nextPollTick(now);
     }
-    const eligible = nextSourceBudgetAt(runs, due, slots, maxRequestsPerDay);
+    const eligible = eligibleAt(due);
+    if (eligible === null) return null;
     return new Date(Math.max(due.getTime(), eligible.getTime()));
   }
 
   const today = dayOf(now, timeZone);
   if (!ranToday(runs, now, timeZone)) {
     const due = dueOn(today, config.hour, timeZone);
-    const eligible = nextSourceBudgetAt(runs, now, slots, maxRequestsPerDay);
+    const eligible = eligibleAt(now);
+    if (eligible === null) return null;
     if (eligible > now) return new Date(Math.max(due.getTime(), eligible.getTime()));
     return due > now ? due : nextPollTick(now);
   }
   const due = dueOn(addDays(today, 1), config.hour, timeZone);
-  const eligible = nextSourceBudgetAt(runs, due, slots, maxRequestsPerDay);
+  const eligible = eligibleAt(due);
+  if (eligible === null) return null;
   return new Date(Math.max(due.getTime(), eligible.getTime()));
 }

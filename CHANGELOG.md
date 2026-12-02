@@ -25,6 +25,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 
 ### Fixed
 - **Profile document import and downloads**: Import preview counts uploaded profile documents and warns when an older export would replace existing document records. After import, and when a ZIP of uploaded documents or application PDFs leaves out files missing from the server's data directory, **Settings → Data and backups** keeps a warning on screen explaining how many files were omitted and to re-upload them on **Profile → Documents** or copy the `profile-documents` folder. The application Email tab no longer re-renders endlessly when supporting documents are omitted.
+- **Job agent daily cap**: when enabled searches need more requests to one portal than the daily cap allows, the Agent screen, **Settings → Job agent**, and the Settings overview say the run is blocked and tell you to raise the daily cap or disable a search.
 
 ## [Unreleased] - 2026-12-01
 

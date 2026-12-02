@@ -170,6 +170,19 @@ describe("AgentScreen (E16-6)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Starting the run…");
   });
 
+  it("says the run is blocked when the agent is on and the daily cap is too low", () => {
+    const limitProblem = "The agent needs 2 requests to JSearch per run, which exceeds your daily cap of 1 per portal. Raise the cap or disable a search in Settings → Job agent.";
+    open({ enabled: true, nextRun: null, limitReached: true, nextEligibility: "Cap too low", limitProblem });
+    const bar = within(screen.getByRole("region", { name: "Agent" }));
+    expect(bar.getByText("Blocked — cap too low")).toBeInTheDocument();
+    expect(screen.getByText("Next run").nextElementSibling).toHaveTextContent("Blocked (cap too low)");
+    expect(screen.queryByText("Due now")).not.toBeInTheDocument();
+    expect(screen.queryByText("Updating...")).not.toBeInTheDocument();
+    expect(bar.queryByText("Off")).not.toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("exceeds your daily cap of 1 per portal");
+    expect(screen.getByRole("link", { name: "Adjust in Settings → Job agent" })).toHaveAttribute("href", "/settings?section=agent");
+  });
+
   it("points to Settings while it's off, not set up, or out of runs for the day", () => {
     const { unmount } = open({ enabled: false, nextRun: null });
     expect(screen.getByRole("note")).toHaveTextContent("The job agent is off. Turn it on in Settings → Job agent. What it found before is still here, and in Positions.");

@@ -59,6 +59,8 @@ export type StatusInputs = {
     lastRun: { at: Date; failed: boolean; message: string | null } | null;
     /** What stops it running at all, such as a portal without its key. */
     setupProblem: string | null;
+    /** Set when one run needs more requests to a portal than the daily cap allows. */
+    capProblem?: string | null;
   };
   recruiter: { hunter: boolean; apollo: boolean; savedCount: number };
   google: { status: "not-configured" | "disconnected" | "connected"; email: string | null; canRead: boolean; canUseCalendar: boolean; lastSync: string | null; problem: string | null };
@@ -146,6 +148,12 @@ function agentStatus({ agent }: StatusInputs, now: Date): SectionStatus {
       ? `every ${formatAgentInterval(agent.intervalMinutes ?? AGENT_INTERVAL_DEFAULT_MINUTES)}`
       : `daily at ${hourOf(agent.hour)}`;
   const state = `${plural(agent.searches, "search", "searches")}, ${schedule} · up to ${plural(agent.maxDrafts, "draft")}`;
+  if (agent.capProblem) {
+    return look(state, agent.capProblem, "Cap too low", {
+      summary: "enabled searches exceed the per-portal daily cap",
+      fix: "Adjust in Settings → Job agent",
+    });
+  }
   const meta = agent.nextRun ? `Next run ${agent.nextRun}` : "Waiting for its first run";
   if (agent.setupProblem) return look(state, agent.setupProblem, "Can't run", { summary: "the job agent can't run", fix: "See the agent" });
   if (agent.lastRun?.failed) {

@@ -4,7 +4,7 @@ import { AiProvider } from "@/generated/prisma/enums";
 import { isAiConfigured, loadAiSettingsView } from "@/lib/ai/config";
 import { providerOption } from "@/lib/ai/provider-options";
 import { agentSetupProblem, agentSlots } from "@/lib/agent/run";
-import { interruptedRunMessage } from "@/lib/agent/runs";
+import { batchExceedsPortalCap, interruptedRunMessage, runLimitProblem } from "@/lib/agent/runs";
 import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
 import { listAgentSearches } from "@/lib/agent/searches";
 import { listBackups } from "@/lib/backups";
@@ -107,10 +107,13 @@ async function agentInputs(settings: SettingsData, now: Date): Promise<StatusInp
       nextRun: null,
       lastRun: null,
       setupProblem: null,
+      capProblem: null,
     };
   }
   const [searches, timeZone, setupProblem, slots] = await Promise.all([listAgentSearches(), lastKnownTimeZone(), agentSetupProblem(), agentSlots()]);
   const last = settings.agentRuns.findLast((run) => run.message !== null);
+  const capExceeded = batchExceedsPortalCap(slots, settings.agentMaxRequestsPerPortalPerDay);
+  const nextAt = nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns, slots);
   return {
     enabled: true,
     searches: searches.filter((search) => search.enabled).length,
@@ -118,9 +121,17 @@ async function agentInputs(settings: SettingsData, now: Date): Promise<StatusInp
     hour: settings.agentHour,
     intervalMinutes: settings.agentIntervalMinutes,
     maxDrafts: settings.agentMaxDrafts,
-    nextRun: formatDateTime(nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns, slots), timeZone, now),
+    nextRun: nextAt ? formatDateTime(nextAt, timeZone, now) : null,
     lastRun: last ? { at: new Date(last.at), failed: runFailed(last), message: last.message } : null,
     setupProblem,
+    capProblem: capExceeded
+      ? runLimitProblem(settings.agentRuns, now, {
+          manual: false,
+          slots,
+          timeZone,
+          maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+        })
+      : null,
   };
 }
 

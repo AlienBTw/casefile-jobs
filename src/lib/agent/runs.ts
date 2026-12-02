@@ -64,14 +64,18 @@ export function interruptedRunMessage(run: AgentRun): string {
   return `The agent scan was interrupted. All ${requests} reserved source ${requests === 1 ? "request still counts" : "requests still count"} toward the 24-hour limit, including any not sent.`;
 }
 
-/** When a portal has room for `requests` more. */
+/**
+ * When a portal has room for `requests` more.
+ * Null when this batch asks for more than the daily cap, which waiting cannot fix.
+ */
 function portalFreeAt(
   runs: readonly AgentRun[],
   now: Date,
   portal: string,
   requests: number,
   maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
-): Date {
+): Date | null {
+  if (requests > maxRequestsPerDay) return null;
   const recent = recentSlots(runs, now, portal);
   let used = recent.length;
   // Expire oldest slots one at a time until the ENTIRE requested batch fits.
@@ -85,16 +89,21 @@ function portalFreeAt(
   return now;
 }
 
-/** Whole-run admission: wait until every portal has room for all its slots, never run a subset. */
+/**
+ * Whole-run admission: wait until every portal has room for all its slots, never run a subset.
+ * Null when any portal's batch is larger than the daily cap, so callers do not treat that as "due now".
+ */
 export function nextSourceBudgetAt(
   runs: readonly AgentRun[],
   now: Date,
   slots: readonly string[],
   maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
-): Date {
+): Date | null {
+  if (batchExceedsPortalCap(slots, maxRequestsPerDay)) return null;
   let free = now;
   for (const [portal, requests] of perPortal(slots)) {
     const at = portalFreeAt(runs, now, portal, requests, maxRequestsPerDay);
+    if (at === null) return null;
     if (at > free) free = at;
   }
   return free;
@@ -127,14 +136,17 @@ export function runLimitProblem(
     maxRequestsPerDay = AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
   }: { manual: boolean; slots?: readonly string[]; timeZone?: string; maxRequestsPerDay?: number },
 ): string | null {
-  const impossible = [...perPortal(slots)].filter(([, requests]) => requests > maxRequestsPerDay);
-  if (impossible.length > 0) {
+  const free = nextSourceBudgetAt(runs, now, slots, maxRequestsPerDay);
+  if (free === null) {
+    const impossible = [...perPortal(slots)].filter(([, requests]) => requests > maxRequestsPerDay);
     const asks = impossible.map(([portal, requests]) => `${requests} ${requests === 1 ? "request" : "requests"} to ${sourceInfo(portal).name}`).join(" and ");
     return `The agent needs ${asks} per run, which exceeds your daily cap of ${maxRequestsPerDay} per portal. Raise the cap or disable a search in Settings → Job agent.`;
   }
-  const free = nextSourceBudgetAt(runs, now, slots, maxRequestsPerDay);
   if (free > now) {
-    const full = [...perPortal(slots)].filter(([portal, requests]) => portalFreeAt(runs, now, portal, requests, maxRequestsPerDay) > now);
+    const full = [...perPortal(slots)].filter(([portal, requests]) => {
+      const at = portalFreeAt(runs, now, portal, requests, maxRequestsPerDay);
+      return at !== null && at > now;
+    });
     const asks = full.map(([portal, requests]) => `${requests} ${requests === 1 ? "request" : "requests"} to ${sourceInfo(portal).name}`).join(" and ");
     return `The agent needs ${asks} this run, but may send each portal only ${maxRequestsPerDay} in 24 hours. Next eligible: ${formatDateTime(free, timeZone, now)} (${timeZone}).`;
   }

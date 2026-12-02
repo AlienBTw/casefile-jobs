@@ -106,6 +106,20 @@ describe("settingsStatus (E34-1)", () => {
     expect(keyless).toMatchObject({ tone: "look", note: "Adzuna needs its key", problem: { fix: "Fix Adzuna" } });
     const quota = settingsStatus({ ...healthy, jobs: { ...healthy.jobs, runs: [{ at: daysAgo(1), portals: [answer("JSEARCH", "skipped", "quota")] }] } }).jobs;
     expect(quota.problem?.summary).toBe("JSearch is out of searches");
+    const capProblem = "The agent needs 2 requests to JSearch per run, which exceeds your daily cap of 1 per portal. Raise the cap or disable a search in Settings → Job agent.";
+    const capped = settingsStatus({ ...healthy, agent: { ...healthy.agent, nextRun: null, capProblem } });
+    expect(capped.agent).toMatchObject({
+      tone: "look",
+      note: "Cap too low",
+      meta: capProblem,
+      problem: { summary: "enabled searches exceed the per-portal daily cap", fix: "Adjust in Settings → Job agent" },
+    });
+    expect(`${capped.agent.meta} ${capped.agent.note}`).not.toMatch(/Next run|Waiting for its first run/);
+    expect(problemsBanner(capped)).toEqual({
+      title: "One thing to look at.",
+      summary: "Enabled searches exceed the per-portal daily cap.",
+      fix: { label: "Adjust in Settings → Job agent", section: "agent" },
+    });
     expect(settingsStatus({ ...healthy, agent: { ...healthy.agent, setupProblem: "Switch on a portal first." } }).agent).toMatchObject({ tone: "look", meta: "Switch on a portal first." });
     expect(settingsStatus({ ...healthy, agent: { ...healthy.agent, scheduleMode: "interval", intervalMinutes: 60 } }).agent).toMatchObject({
       tone: "on",
