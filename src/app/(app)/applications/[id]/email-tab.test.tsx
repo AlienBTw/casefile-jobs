@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { setAttachmentsMock, sendWithGmailMock } = vi.hoisted(() => ({
@@ -115,5 +116,43 @@ describe("EmailTab supporting documents", () => {
     expect(fetchSpy).toHaveBeenCalledWith("/api/profile/documents/doc-1");
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/missing from the server's data directory/i));
     fetchSpy.mockRestore();
+  });
+
+  it("renders safely and handles state updates without an infinite loop when profileDocuments is omitted", async () => {
+    const user = userEvent.setup();
+    const { toast } = await import("@/components/toast");
+
+    function Probe() {
+      const [tick, setTick] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => setTick((n) => n + 1)}>
+            Refresh view
+          </button>
+          <span>tick {tick}</span>
+          <EmailTab
+            applicationId="app-1"
+            units={[
+              { id: "to", label: "To", text: "jobs@acme.example" },
+              { id: "subject", label: "Subject", text: "Application" },
+              { id: "body", label: "Body", text: "Hello!" },
+            ]}
+            renderUnit={plainUnit}
+            history={null}
+            writing={false}
+            onWrite={vi.fn()}
+            attachments={{ resume: null, letter: null }}
+          />
+        </>
+      );
+    }
+
+    render(<Probe />);
+    expect(screen.getByText(/No supporting documents uploaded yet/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh view" }));
+    expect(screen.getByText("tick 1")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy the recipient" }));
+    expect(toast).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Copy the recipient" })).toBeInTheDocument();
   });
 });
