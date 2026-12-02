@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { ANSWER_QUESTION_VERSION } from "@/lib/ai/tasks/answer-question";
+
 import { historyFeed, type MessageRow, type VersionRow } from "./application-history";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 10, 16, 10, 0, seconds));
@@ -52,7 +54,7 @@ describe("historyFeed (E30-11)", () => {
   it("keeps the questions answered in Ask, which made no version", () => {
     const feed = historyFeed({
       versions: [version("r1", "RESUME", "WRITTEN", 0)],
-      messages: [message("m1", "USER", "What matters most?", 20), message("m2", "AI", "Design systems.", 25, { writtenWith: "answer-question@1" })],
+      messages: [message("m1", "USER", "What matters most?", 20), message("m2", "AI", "Design systems.", 25, { writtenWith: ANSWER_QUESTION_VERSION })],
     });
     expect(feed[0]).toEqual({ kind: "answer", id: "m2", at: at(25).toISOString(), question: "What matters most?", text: "Design systems." });
     expect(feed).toHaveLength(2);
