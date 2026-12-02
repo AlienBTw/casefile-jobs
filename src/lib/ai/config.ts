@@ -125,6 +125,9 @@ export async function loadAiSettingsView(): Promise<AiSettingsView> {
     test: test && test.provider === config.provider && test.baseUrl === config.baseUrl && test.model === model ? { at: test.at, ok: test.ok, seconds: test.seconds, error: test.error } : null,
     timeoutSeconds: saved.aiTimeoutSeconds,
     envTimeoutSeconds: env.DOSSIER_AI_TIMEOUT_SECONDS ?? null,
+    batchMode: saved.aiBatchMode,
+    batchLocalConcurrency: saved.aiBatchLocalConcurrency,
+    batchHostedConcurrency: saved.aiBatchHostedConcurrency,
   };
 }
 

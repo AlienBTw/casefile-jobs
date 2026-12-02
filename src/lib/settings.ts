@@ -17,7 +17,7 @@ import {
   AGENT_PORTAL_DAILY_CAP_MIN,
   AGENT_SCHEDULE_MODES,
 } from "@/lib/agent/limits";
-import { AI_TIMEOUT_LIMITS } from "@/lib/ai/provider-options";
+import { AI_BATCH_CONCURRENCY_LIMITS, AI_BATCH_MODES, AI_TIMEOUT_LIMITS } from "@/lib/ai/provider-options";
 import { COVERS, coversFromScore, type Covers } from "@/lib/posting-coverage";
 
 /** Date styles for documents (SET-6), labelled with an example as in the prototype. */
@@ -164,6 +164,22 @@ const settingsSchema = z.object({
   apiKeyEnc: z.string().nullable().catch(null),
   /** How long one AI request may take, in seconds (public issue 118); null for DOSSIER_AI_TIMEOUT_SECONDS's, or the provider's own. */
   aiTimeoutSeconds: z.coerce.number().int().min(AI_TIMEOUT_LIMITS.min).max(AI_TIMEOUT_LIMITS.max).nullable().catch(null),
+  /** Batch processing mode for multi-item AI tasks (JH-5 F5). */
+  aiBatchMode: z.enum(AI_BATCH_MODES).catch("auto"),
+  /** Concurrent requests for local Ollama / LM Studio in batch queue mode (1–4, default 1). */
+  aiBatchLocalConcurrency: z.coerce
+    .number()
+    .int()
+    .min(AI_BATCH_CONCURRENCY_LIMITS.local.min)
+    .max(AI_BATCH_CONCURRENCY_LIMITS.local.max)
+    .catch(AI_BATCH_CONCURRENCY_LIMITS.local.default),
+  /** Concurrent requests for hosted cloud providers in batch queue mode (1–5, default 3). */
+  aiBatchHostedConcurrency: z.coerce
+    .number()
+    .int()
+    .min(AI_BATCH_CONCURRENCY_LIMITS.hosted.min)
+    .max(AI_BATCH_CONCURRENCY_LIMITS.hosted.max)
+    .catch(AI_BATCH_CONCURRENCY_LIMITS.hosted.default),
   creativity: z.enum(Creativity).catch(Creativity.BALANCED),
   /** "Never invent experience" (SET-4). */
   strict: flag(true),

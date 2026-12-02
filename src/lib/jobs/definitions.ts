@@ -19,6 +19,8 @@ import "./draft-reply";
 import "@/lib/agent/jobs";
 import "@/lib/agent/draft";
 import "./score-posting";
+import "./batch-score";
+import "./batch-tailor";
 import "./portal-search";
 import "@/lib/startups/refresh";
 import "@/lib/connector/draft";
