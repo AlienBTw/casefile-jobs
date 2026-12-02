@@ -657,6 +657,7 @@ model Application {
   /// What the user tells the AI for this application; "Anything I should know?" (NEW-6) becomes the first.
   facts               Fact[]
   /// Requirements the user said they don't have (E30-5).
+  attachments         ApplicationAttachment[]
   knownGaps           KnownGap[]
   /// Its interviews, a row per round (E30-6).
   interviews          Interview[]
@@ -1504,4 +1505,38 @@ model RecruiterContact {
 
   @@unique([company, email])
   @@index([company, foundAt])
+}
+
+/// Supporting document uploaded to the user's profile (referral letters,
+/// certificates, diplomas, transcripts, etc.), shared across profiles.
+/// The file itself is stored outside public/ in DOSSIER_DATA_DIR/profile-documents
+/// under an opaque UUID storageKey.
+model ProfileDocument {
+  id           String                  @id @default(cuid())
+  title        String                  @default("")
+  /// "referral" | "certificate" | "diploma" | "transcript" | "portfolio" | "other"
+  category     String                  @default("other")
+  originalName String                  @default("")
+  mimeType     String                  @default("")
+  sizeBytes    Int                     @default(0)
+  sha256       String                  @default("")
+  storageKey   String                  @unique
+  applications ApplicationAttachment[]
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  @@index([createdAt])
+}
+
+/// Links a ProfileDocument to an Application so it can be attached when sending
+/// or exported with the application's documents.
+model ApplicationAttachment {
+  applicationId String
+  documentId    String
+  application   Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  document      ProfileDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt     DateTime        @default(now())
+
+  @@id([applicationId, documentId])
+  @@index([documentId])
 }

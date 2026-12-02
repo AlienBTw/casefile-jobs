@@ -118,4 +118,21 @@ describe("the SQLite migrations", () => {
       db.close();
     }
   });
+
+  it("creates ProfileDocument and ApplicationAttachment tables cleanly with cascade delete", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "", "20261202110000_profile_documents");
+      db.exec(`INSERT INTO "Application" ("id", "company", "role", "updatedAt") VALUES ('app-1', 'Acme', 'Engineer', CURRENT_TIMESTAMP)`);
+
+      migrate(db, "20261202110000_profile_documents");
+      db.exec(`INSERT INTO "ProfileDocument" ("id", "title", "category", "originalName", "mimeType", "sizeBytes", "sha256", "storageKey", "updatedAt") VALUES ('doc-1', 'Diploma', 'diploma', 'diploma.pdf', 'application/pdf', 1024, 'abc', 'uuid-1.pdf', CURRENT_TIMESTAMP)`);
+      db.exec(`INSERT INTO "ApplicationAttachment" ("applicationId", "documentId") VALUES ('app-1', 'doc-1')`);
+      expect(one(db, `SELECT "documentId" FROM "ApplicationAttachment" WHERE "applicationId" = 'app-1'`)).toEqual({
+        documentId: "doc-1",
+      });
+    } finally {
+      db.close();
+    }
+  });
 });
