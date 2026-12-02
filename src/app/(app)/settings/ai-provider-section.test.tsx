@@ -5,24 +5,38 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "@/components/toast";
 import type { AiSettingsView } from "@/lib/ai/provider-options";
 
-import { listAiModels, saveAiProvider, saveAiTimeout, saveApiKey, testAiConnection } from "./actions";
+import { listAiModels, saveAiBatchSettings, saveAiProvider, saveAiTimeout, saveApiKey, testAiConnection } from "./actions";
 import { AiProviderSection } from "./ai-provider-section";
 
 vi.mock("./actions", () => ({
   saveAiProvider: vi.fn(),
   saveApiKey: vi.fn(),
   saveAiTimeout: vi.fn(),
+  saveAiBatchSettings: vi.fn(),
   listAiModels: vi.fn(),
   testAiConnection: vi.fn(),
 }));
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (result: unknown) => result }));
 
-const local: AiSettingsView = { provider: "LOCAL", baseUrl: "http://ollama:11434", model: "qwen2.5:3b", keyState: "none", keyEnding: null, test: null, timeoutSeconds: null, envTimeoutSeconds: null };
+const local: AiSettingsView = {
+  provider: "LOCAL",
+  baseUrl: "http://ollama:11434",
+  model: "qwen2.5:3b",
+  keyState: "none",
+  keyEnding: null,
+  test: null,
+  timeoutSeconds: null,
+  envTimeoutSeconds: null,
+  batchMode: "auto",
+  batchLocalConcurrency: 1,
+  batchHostedConcurrency: 3,
+};
 
 beforeEach(() => {
   vi.mocked(saveAiProvider).mockReset().mockResolvedValue({ ok: true, data: { keyState: "none", keyEnding: null } });
   vi.mocked(saveApiKey).mockReset().mockResolvedValue({ ok: true, data: { keyState: "set", keyEnding: "3f9a" } });
   vi.mocked(saveAiTimeout).mockReset().mockImplementation(async ({ seconds }) => ({ ok: true, data: { seconds } }));
+  vi.mocked(saveAiBatchSettings).mockReset().mockImplementation(async (args) => ({ ok: true, data: args }));
   vi.mocked(listAiModels).mockReset().mockResolvedValue({ ok: true, data: { models: ["llama3.1:8b", "qwen2.5:3b"], problem: null } });
   vi.mocked(testAiConnection).mockReset().mockResolvedValue({ ok: true, data: { connected: true, model: "qwen2.5:3b", seconds: 1.4, at: "2026-11-17T10:00:00.000Z" } });
 });
@@ -195,5 +209,18 @@ describe("AiProviderSection", () => {
     render(<AiProviderSection initial={{ ...local, model: "" }} />);
     expect(await screen.findByText(/^Couldn't list the models: Couldn't reach the server/)).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Choose a model" })).toBeInTheDocument();
+  });
+
+  it("saves batch mode and local concurrency and warns above 1", async () => {
+    render(<AiProviderSection initial={local} />);
+    await userEvent.selectOptions(screen.getByLabelText("Batch mode"), "queue");
+    await waitFor(() =>
+      expect(saveAiBatchSettings).toHaveBeenLastCalledWith({ batchMode: "queue", localConcurrency: 1, hostedConcurrency: 3 }),
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Local concurrency (Ollama / LM Studio)"), "2");
+    await waitFor(() =>
+      expect(saveAiBatchSettings).toHaveBeenLastCalledWith({ batchMode: "queue", localConcurrency: 2, hostedConcurrency: 3 }),
+    );
+    expect(screen.getByText(/OLLAMA_NUM_PARALLEL/)).toBeInTheDocument();
   });
 });
