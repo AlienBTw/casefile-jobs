@@ -48,6 +48,8 @@ test("says a newer release is out until Not now, and again for the next one", as
   await notice.getByRole("button", { name: "Not now" }).click();
   await expect(notice).toBeHidden();
   await expect(page.getByRole("button", { name: /^(Dark|Light) mode$/ })).toBeFocused();
+  // The card hides at once. The next page reads the saved dismissal, so wait for it.
+  await expect.poll(async () => (await sql<{ value: string }>(`SELECT value FROM "Setting" WHERE key = 'updateDismissed'`))[0]?.value ?? "").toContain("99.0.0");
   await page.goto("/applications");
   await expect(page.getByRole("region", { name: /is out$/ })).toBeHidden();
 

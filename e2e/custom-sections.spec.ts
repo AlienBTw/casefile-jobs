@@ -34,8 +34,11 @@ test("moves and removes sections on the Base resume, and it stays that way", asy
 
   await page.waitForLoadState("networkidle");
   await page.goto("/resume?panel=sections");
-  expect(await titles(page)).not.toContain("Projects");
-  expect((await titles(page)).indexOf("Skills")).toBeLessThan((await titles(page)).indexOf("Experience"));
+  // The resume's headings arrive after hydration. An empty list would pass a one-shot "not Projects" check.
+  await expect.poll(async () => {
+    const names = await titles(page);
+    return names.includes("Skills") && !names.includes("Projects") && names.indexOf("Skills") < names.indexOf("Experience");
+  }).toBe(true);
 
   // Dragging works too: Languages above Education.
   const row = (name: string) => page.locator("li", { has: page.getByRole("button", { name: `Move “${name}” up` }) });
@@ -89,6 +92,8 @@ test("makes a section on Profile and fills it in there, and switches its format"
   await expect(page.getByLabel(/^Link/)).toHaveValue("example.org/best-paper");
   await page.getByRole("radio", { name: "Lines" }).click();
   await page.getByRole("radio", { name: "Lines" }).blur();
+  // "Saved just now" can still be the previous save. The next spec reads the stored format.
+  await expect.poll(async () => (await sql<{ format: string }>(`SELECT format FROM "CustomSection" WHERE title = 'Awards'`))[0]?.format).toBe("LINES");
   await expect(page.getByText("Saved just now")).toBeVisible();
 });
 

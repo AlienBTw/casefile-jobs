@@ -103,6 +103,8 @@ test("shows the most severe first, and each next one after a dismiss, for good",
 
   await region(page, info).getByRole("button", { name: "Dismiss" }).click();
   await expect(region(page, info)).toBeHidden();
+  // The card hides at once; reload only after this dismiss is saved too (#381).
+  await expect.poll(async () => (await sql<{ value: string }>(`SELECT value FROM "Setting" WHERE key = 'announcementsDismissed'`))[0]?.value ?? "").toContain(info.id);
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByRole("region", { name: /^Notice / })).toHaveCount(0);

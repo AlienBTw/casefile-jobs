@@ -134,7 +134,7 @@ test("keeps the photo off resumes, and puts it on one application's", async ({ p
 test("removes the photo, and Undo puts it back", async ({ page }) => {
   await withPhoto({ onResumes: false });
   await page.goto("/profile");
-  await page.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("img", { name: "Your photo" })).toBeVisible();
@@ -143,7 +143,7 @@ test("removes the photo, and Undo puts it back", async ({ page }) => {
   // As it was: still off resumes.
   await expect(page.getByLabel("Show on resumes")).not.toBeChecked();
 
-  await page.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   await expect.poll(async () => (await sql(`SELECT key FROM "ProfileField" WHERE key LIKE 'photo%'`)).length).toBe(0);
 });
