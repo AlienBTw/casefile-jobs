@@ -15,6 +15,8 @@ import {
   leaveGroupResume,
   listGroupResumes,
   loadGroupResume,
+  loadGroupSuggestions,
+  loadSuggestionsForGroup,
   renameGroupResume,
   updateGroupResumeUnits,
 } from "@/lib/group-resumes";
@@ -393,5 +395,68 @@ describe("GroupResume lifecycle, freeze-on-Sent, AI cost, compatibility, and exp
     await importExport(prisma(), parsedLegacy.data);
     expect(await prisma().groupResume.count()).toBe(0);
     expect((await prisma().application.findUniqueOrThrow({ where: { id: liveApp.id } })).groupResumeId).toBeNull();
+  });
+
+  it("builds a group from an application's resume, its frozen snapshot, or the group it already shares", async () => {
+    const app = await prisma().application.create({
+      data: {
+        id: "src-app",
+        profileId: TEST_PROFILE_ID,
+        company: "Acme",
+        role: "Engineer",
+        language: "English",
+        followThemeLayout: true,
+        showPhoto: true,
+        sections: ["skills"],
+        documents: { create: { kind: DocumentKind.RESUME, units: [UNIT_SUMMARY], writtenWith: "tailor@1" } },
+      },
+    });
+    const fromDoc = await createGroupResume({ name: " From doc ", fromApplicationId: app.id });
+    const stored = await prisma().groupResume.findUniqueOrThrow({ where: { id: fromDoc.id } });
+    expect(stored.name).toBe("From doc");
+    expect(stored.language).toBe("English");
+    expect(stored.followThemeLayout).toBe(true);
+    expect(stored.showPhoto).toBe(true);
+    expect(unitsSchema.parse(stored.units)[0]?.id).toBe("summary");
+
+    await prisma().application.update({
+      where: { id: app.id },
+      data: {
+        frozenGroupResume: {
+          groupResumeId: fromDoc.id,
+          groupName: "Frozen",
+          units: [UNIT_SKILLS],
+          themeId: null,
+          fitToPage: false,
+          writtenWith: "frozen@1",
+          frozenAt: "2026-11-01T00:00:00.000Z",
+        },
+      },
+    });
+    const fromFrozen = await createGroupResume({ name: "From frozen", fromApplicationId: app.id });
+    expect(unitsSchema.parse((await prisma().groupResume.findUniqueOrThrow({ where: { id: fromFrozen.id } })).units)[0]?.id).toBe("skills");
+
+    await prisma().application.create({ data: { id: "member", profileId: TEST_PROFILE_ID, company: "Beta", role: "Engineer", groupResumeId: fromDoc.id } });
+    const fromGroup = await createGroupResume({ name: "From group", fromApplicationId: "member" });
+    expect(unitsSchema.parse((await prisma().groupResume.findUniqueOrThrow({ where: { id: fromGroup.id } })).units)[0]?.id).toBe("summary");
+
+    await expect(createGroupResume({ name: "   " })).rejects.toThrow(/name/);
+    await expect(createGroupResume({ name: "Missing", fromApplicationId: "nope" })).rejects.toThrow(/no longer exists/);
+    await expect(renameGroupResume(fromDoc.id, "  ")).rejects.toThrow(/name/);
+    await expect(renameGroupResume("missing-group", "Name")).rejects.toThrow(/no longer exists/);
+
+    const listed = await listGroupResumes(TEST_PROFILE_ID);
+    expect(listed.find((row) => row.id === fromDoc.id)).toMatchObject({ liveCount: 1, companies: expect.arrayContaining(["Beta"]) });
+    expect(await loadGroupResume("missing-group")).toBeNull();
+
+    await prisma().posting.create({ data: { source: "JSEARCH", externalId: "g1", title: "Junior AI Engineer", company: "North", place: "Berlin", description: "Python and PyTorch" } });
+    await prisma().posting.create({ data: { source: "JSEARCH", externalId: "g2", title: "Junior AI Engineer", company: "South", place: "Munich", description: "Python and FastAPI" } });
+    await prisma().postingScore.create({ data: { source: "JSEARCH", externalId: "g1", profileId: TEST_PROFILE_ID, score: 90, reasons: ["Python"], redFlags: [], scoredWith: "score-posting@1", breakdown: { requirements: [{ text: "Python", mustHave: true, covered: true, evidence: "Used it", skill: "Python" }] } } });
+    await prisma().postingScore.create({ data: { source: "JSEARCH", externalId: "g2", profileId: TEST_PROFILE_ID, score: 40, reasons: [], redFlags: [], scoredWith: "score-posting@1" } });
+
+    const suggestions = await loadGroupSuggestions();
+    expect(suggestions.length).toBeGreaterThan(0);
+    expect(await loadSuggestionsForGroup(fromDoc.id)).toEqual(expect.any(Array));
+    expect(await loadSuggestionsForGroup("missing-group")).toEqual([]);
   });
 });

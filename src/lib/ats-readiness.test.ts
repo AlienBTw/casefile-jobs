@@ -372,4 +372,177 @@ describe("evaluateAtsReadiness (deterministic, zero AI)", () => {
     expect(cleanLetter[0].text).toBe("Hello team.");
     expect(checkCoverLetterAts(cleanLetter)).toEqual([]);
   });
+
+  it("flags inverted volunteering and project dates, stuffed keywords, and a custom-section term", () => {
+    const base = demoProfile();
+    const profile = {
+      ...base,
+      experience: base.experience.map((entry, index) =>
+        index === 0
+          ? { ...entry, volunteering: true, startYear: 2024, startMonth: 6, endYear: 2024, endMonth: 1, current: false }
+          : entry,
+      ),
+      education: base.education.map((entry, index) =>
+        index === 0 ? { ...entry, startYear: null, startMonth: null, endYear: null, endMonth: null, current: false } : entry,
+      ),
+      projects: base.projects.map((entry, index) =>
+        index === 0 ? { ...entry, startYear: 2023, endYear: 2021, current: false } : entry,
+      ),
+      customSections: [
+        {
+          id: "awards",
+          title: "Awards",
+          format: "LINES" as const,
+          countsAs: "EXTRA_ACTIVITIES" as const,
+          items: [
+            {
+              id: "a1",
+              title: "Xylophone prize",
+              subtitle: "",
+              details: "",
+              link: "",
+              onResumes: true,
+              startYear: 2022,
+              startMonth: null,
+              endYear: 2022,
+              endMonth: null,
+              current: false,
+            },
+          ],
+        },
+      ],
+    };
+
+    const dated = evaluateAtsReadiness({
+      profile,
+      theme: editorial,
+      target: { label: "Awards", requirements: [{ text: "Xylophone", kind: "skill" as const, skill: "Xylophone", years: null, language: null }] },
+    });
+    expect(dated.findings.some((finding) => finding.id === "dates-inverted" && finding.sections?.includes("volunteering") && finding.sections?.includes("projects"))).toBe(true);
+    expect(dated.findings.some((finding) => finding.id === "dates-missing-core" && finding.unitIds?.some((id) => id.startsWith("education:")))).toBe(true);
+    expect(dated.findings.some((finding) => finding.id === "keywords-strong")).toBe(true);
+
+    const stuffed = evaluateAtsReadiness({
+      profile,
+      theme: editorial,
+      units: demoResumeUnits().map((unit) => {
+        if (unit.id === "summary") return { ...unit, text: "design design design design design design" };
+        if (unit.id === "skills") return { ...unit, text: "Figma · Figma" };
+        return unit;
+      }),
+    });
+    expect(stuffed.findings.some((finding) => finding.id === "content-keyword-stuffing")).toBe(true);
+
+    const names = Array.from({ length: 16 }, (_, index) => `Skill ${index + 1}`);
+    const crowded = {
+      ...demoProfile(),
+      skills: [...names.map((name) => ({ id: name, name, group: "" })), { id: "needed", name: "Needed Skill", group: "" }],
+    };
+    const sanitized = sanitizeResumeUnitsForAts({
+      profile: crowded,
+      units: [{ id: "skills", label: "Skills", text: names.join(" · ") }],
+      target: { label: "Role", requirements: [{ text: "Needed Skill", kind: "skill" as const, skill: "Needed Skill", years: null, language: null }] },
+    });
+    expect(sanitized[0].text).toContain("Needed Skill");
+    expect(sanitized[0].text.split(" · ")).toHaveLength(16);
+
+    expect(findingsForSection(null, "skills")).toEqual([]);
+    expect(findingsForUnit(undefined, "skills")).toEqual([]);
+    expect(tokenizeAtsTerms("")).toEqual([]);
+  });
+
+  it("covers hidden sections, empty generated units, duplicate group terms, and a full skill list", () => {
+    const base = demoProfile();
+    const profile = {
+      ...base,
+      customSections: [
+        {
+          id: "awards",
+          title: "Awards",
+          format: "LINES" as const,
+          countsAs: "EXTRA_ACTIVITIES" as const,
+          items: [
+            {
+              id: "a1",
+              title: "Prize",
+              subtitle: "",
+              details: "",
+              link: "",
+              onResumes: true,
+              startYear: null,
+              startMonth: null,
+              endYear: null,
+              endMonth: null,
+              current: false,
+            },
+          ],
+        },
+      ],
+    };
+    const hidden = evaluateAtsReadiness({
+      profile,
+      theme: editorial,
+      sections: { ...DEFAULT_SECTION_LAYOUT, off: ["summary", "languages", "custom:awards"] },
+      target: { label: "Role", requirements: [], terms: ["a"] },
+    });
+    expect(hidden.findings.some((finding) => finding.id === "keywords-missing-supported" || finding.id === "keywords-strong")).toBe(false);
+
+    const emptied = demoResumeUnits().map((unit) =>
+      unit.id === "summary" || unit.id === "skills" || unit.id.startsWith("experience:") ? { ...unit, text: "" } : unit,
+    );
+    const restored = sanitizeResumeUnitsForAts({ profile: base, units: emptied });
+    expect(restored.find((unit) => unit.id === "summary")?.text).toBe(base.basics.summary);
+    expect(restored.find((unit) => unit.id.startsWith("experience:"))?.text.length).toBeGreaterThan(0);
+    const noSkills = sanitizeResumeUnitsForAts({
+      profile: { ...base, experience: base.experience.map((entry) => ({ ...entry, bullets: "" })) },
+      units: [{ id: "experience:missing", label: "Role", text: "" }],
+    });
+    expect(noSkills).toEqual([{ id: "experience:missing", label: "Role", text: "" }]);
+
+    const requirement = { text: "Python", kind: "skill" as const, skill: "Python", years: null, language: null };
+    const blank = { text: "   ", kind: "skill" as const, skill: null, years: null, language: null };
+    const extracted = {
+      title: "Engineer",
+      company: "Acme",
+      role: "Engineer",
+      location: "Berlin",
+      mode: null,
+      salary: null,
+      deadline: null,
+      asksForReferences: false,
+      language: "English",
+    };
+    const matchItem = { requirement: "PyTorch", result: "gap" as const, skill: null, experienceIds: [], note: null, addable: "PyTorch" };
+    expect(atsTargetFromApplications("  ", [{ extracted: { nope: true }, match: { bad: true } }])).toBeNull();
+    const grouped = atsTargetFromApplications("Engineers", [
+      { extracted: { ...extracted, requirements: [requirement, blank] }, match: { items: [matchItem, { ...matchItem, requirement: "  " }] } },
+      { extracted: { ...extracted, requirements: [requirement] }, match: { items: [matchItem] } },
+    ]);
+    expect(grouped?.label).toBe("Engineers");
+    expect(grouped?.requirements).toHaveLength(1);
+    expect(extractSupportedTargetTerms(base, { label: "Role", requirements: [{ text: "a", kind: "skill", skill: "a", years: null, language: null }] })).toEqual({
+      supported: [],
+      unsupported: [],
+    });
+
+    const names = Array.from({ length: 16 }, (_, index) => `Kept ${index + 1}`);
+    const crowded = {
+      ...base,
+      skills: [...names.map((name) => ({ id: name, name, group: "" })), { id: "extra", name: "Extra Skill", group: "" }],
+    };
+    const kept = sanitizeResumeUnitsForAts({
+      profile: crowded,
+      units: [{ id: "skills", label: "Skills", text: names.join(" · ") }],
+      target: {
+        label: "Role",
+        requirements: [...names, "Extra Skill"].map((skill) => ({ text: skill, kind: "skill" as const, skill, years: null, language: null })),
+      },
+    });
+    expect(kept[0].text).not.toContain("Extra Skill");
+
+    expect(checkCoverLetterAts([{ id: "paragraph:1", label: "Body", text: "design and design and design and design and design and design" }]).map((f) => f.id)).toContain(
+      "content-keyword-stuffing",
+    );
+    expect(checkCoverLetterAts([{ id: "sign-off", label: "Sign-off", text: "Warm regards," }]).some((finding) => finding.id === "content-empty-unit")).toBe(true);
+  });
 });
