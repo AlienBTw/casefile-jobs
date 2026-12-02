@@ -8,7 +8,7 @@ import { seedBuiltIns } from "../../prisma/seed/built-ins";
 import { seedDemo } from "../../prisma/seed/demo";
 
 import { buildExport, EXPORT_SCHEMA_VERSION, exportSchema } from "./data-export";
-import { currentSummary, importExport, parseExport } from "./data-import";
+import { currentSummary, importExport, parseExport, summarizeExport } from "./data-import";
 
 vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "s".repeat(32) } }));
 
@@ -665,7 +665,28 @@ describe("importExport (E10-6)", () => {
   });
 
   it("counts what's there", async () => {
-    expect(await currentSummary(prisma())).toEqual({ applications: 9, roles: 3, skills: 7, themes: 1, notes: 1 });
+    expect(await currentSummary(prisma())).toEqual({ applications: 9, roles: 3, skills: 7, themes: 1, notes: 1, profileDocuments: 0 });
+  });
+
+  it("includes profileDocuments in currentSummary and summarizeExport for v21 vs v20", async () => {
+    await prisma().profileDocument.create({
+      data: {
+        id: "pd-1",
+        title: "Reference Letter",
+        category: "referral",
+        originalName: "ref.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 512,
+        sha256: "0".repeat(64),
+        storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+      },
+    });
+    expect(await currentSummary(prisma())).toMatchObject({ profileDocuments: 1 });
+    const v21 = await asFile();
+    expect(summarizeExport(v21).profileDocuments).toBe(1);
+    const v20 = parseExport(JSON.stringify({ ...v21, schemaVersion: 20, profileDocuments: undefined }));
+    if (!v20.ok) throw new Error(v20.error);
+    expect(summarizeExport(v20.data).profileDocuments).toBe(0);
   });
 
   it("imports v19 recruiterContacts without provenance fields, downgrades pattern guesses, and round-trips v20 provenance", async () => {

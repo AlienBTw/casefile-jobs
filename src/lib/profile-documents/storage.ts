@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { env } from "@/lib/env";
@@ -49,6 +49,19 @@ export async function readDocumentBytes(storageKey: string): Promise<Uint8Array 
   } catch {
     return null;
   }
+}
+
+/** Returns how many of the given storage keys are missing from disk. */
+export async function countMissingDocumentFiles(storageKeys: Iterable<string>): Promise<number> {
+  let missing = 0;
+  for (const storageKey of storageKeys) {
+    try {
+      await access(resolveContainedDocumentPath(storageKey));
+    } catch {
+      missing += 1;
+    }
+  }
+  return missing;
 }
 
 /** Removes one stored document from disk if present. */

@@ -8,6 +8,7 @@ import { freezeSentApplications } from "@/lib/frozen-copy";
 import { IMPORT_MAX_BYTES, IMPORT_TOO_BIG } from "@/lib/import-limits";
 import { cancelJob } from "@/lib/jobs/runner";
 import { prisma } from "@/lib/prisma";
+import { countMissingDocumentFiles } from "@/lib/profile-documents/storage";
 import { route } from "@/lib/route";
 
 /**
@@ -38,6 +39,9 @@ export const POST = route(async (request) => {
   await importExport(prisma, parsed.data);
   // A file from before 1.12 has no copies of what its sent applications were sent with (#299).
   await freezeSentApplications();
+  const missingProfileDocuments = await countMissingDocumentFiles(
+    (parsed.data.profileDocuments ?? []).map((doc) => doc.storageKey),
+  );
   revalidatePath("/", "layout");
-  return NextResponse.json({ incoming, backup });
+  return NextResponse.json({ incoming, backup, missingProfileDocuments });
 });
