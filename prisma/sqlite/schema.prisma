@@ -1037,10 +1037,25 @@ model AgentSearch {
   candidates  AgentCandidateSearch[]
   /// Its runs, as searches whose finds are in the library (E22-8).
   runs        PostingSearch[]
+  /// Last successful fetch per portal, for incremental agent scans (install-local).
+  watermarks  AgentSearchWatermark[]
   createdAt   DateTime               @default(now())
   updatedAt   DateTime               @updatedAt
 
   @@index([sort, createdAt])
+}
+
+/// Last successful fetch per saved search and portal, for incremental agent scans.
+model AgentSearchWatermark {
+  id            String      @id @default(cuid())
+  searchId      String
+  search        AgentSearch @relation(fields: [searchId], references: [id], onDelete: Cascade)
+  portal        String
+  lastSuccessAt DateTime
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([searchId, portal])
+  @@index([searchId])
 }
 
 /// Only scored candidates get attribution, never raw source results.
