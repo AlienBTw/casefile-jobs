@@ -204,4 +204,18 @@ describe("AgentScreen (E16-6)", () => {
     expect(screen.getByText("Estimated daily requests").nextElementSibling).toHaveTextContent("24 per portal");
     expect(screen.getByText("Requests left in 24 hours").nextElementSibling).toHaveTextContent("JSearch: 20 of 24");
   });
+
+  it("shows per-search last succeeded timestamps and skipped counts for seen and old postings", () => {
+    const search = { id: "one", name: "Design", query: { keywords: "Designer", place: "Berlin", country: "de", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const, excludeKeywords: [] }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
+    const result = { searchId: "one", searchName: "Design", found: 10, fresh: 2, skippedSeen: 5, skippedOld: 3, error: null };
+    open({
+      searches: [search],
+      searchWatermarks: { one: [{ portal: "JSEARCH", name: "JSearch", at: "Tue 20 Oct, 07:00" }] },
+      searchHistory: [{ ...result, at: "Tue 20 Oct, 07:00", batchMessage: "2 new postings are waiting for a look." }],
+      searchResults: [result],
+    });
+    expect(screen.getByText("Last succeeded: JSearch (Tue 20 Oct, 07:00)")).toBeInTheDocument();
+    expect(screen.getByText(/Last source request completed:/)).toHaveTextContent("10 found · 2 new to agent · 5 already seen · 3 too old");
+    expect(screen.getByText(/Design: 10 found · 2 new to agent · 5 already seen · 3 too old/)).toBeInTheDocument();
+  });
 });

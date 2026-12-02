@@ -20,6 +20,7 @@ import { nextAgentRun, scheduleConfigOf } from "./schedule";
 import { listAgentSearches } from "./searches";
 import type { SavedAgentSearch } from "./search";
 import { isAgentScanRunning } from "./scan-lock";
+import { listSearchWatermarks } from "./watermarks";
 
 // What the Agent screen shows (E16-6): since E22-8, the drafts to review, the
 // searches and runs. What it scored is in Positions, Found by the agent.
@@ -53,9 +54,13 @@ export type AgentCandidateView = {
   why?: string;
 };
 
+export type SearchWatermarkView = { portal: string; name: string; at: string };
+
 export type AgentView = {
   /** Recurring search collection, including disabled searches, in run order. */
   searches: SavedAgentSearch[];
+  /** Last successful fetch per search and portal, formatted in the user's zone. */
+  searchWatermarks?: Record<string, SearchWatermarkView[]>;
   /** Requests sent to each portal the agent asks in the past 24 hours (E22-8). */
   budget: { portal: string; name: string; used: number }[];
   nextEligibility: string;
@@ -137,6 +142,15 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   const draftJob = new Map(draftJobs.map((job) => [job.key?.replace(/^agent-candidate:/, ""), job.id]));
 
   const setupProblem = await agentSetupProblem();
+  const watermarkRows = await listSearchWatermarks(searches.map((search) => search.id));
+  const searchWatermarks: Record<string, SearchWatermarkView[]> = {};
+  for (const row of watermarkRows) {
+    (searchWatermarks[row.searchId] ??= []).push({
+      portal: row.portal,
+      name: sourceInfo(row.portal).name,
+      at: formatDateTime(row.lastSuccessAt, timeZone, now),
+    });
+  }
 
   const view = (candidate: (typeof candidates)[number]): AgentCandidateView => ({
     searches: candidate.searches,
@@ -195,6 +209,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
 
   return {
     searches,
+    searchWatermarks,
     budget: agentPortals(config).map((portal) => ({ portal, name: sourceInfo(portal).name, used: sourceRequestsInPastDay(settings.agentRuns, now, portal) })),
     nextEligibility: capExceeded ? "Cap too low" : eligible > now ? formatDateTime(eligible, timeZone, now) : "Now",
     timeZone,
