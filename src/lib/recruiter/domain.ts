@@ -38,7 +38,7 @@ const EXTRA_PLATFORM_HOSTS = new Set([
 const CAREERS_SUBDOMAIN_RE = /^(?:jobs|careers?|karriere|recruiting|recruitment|talent|apply|hr|people|work|hiring)\./i;
 
 const PARKED_DOMAIN_RE =
-  /\b(domain\s+(?:is\s+)?for\s+sale|buy\s+this\s+domain|domain\s+available|sedo|hugedomains|godaddy|dan\.com|afternic|parked\s+(?:domain|page)|this\s+domain\s+may\s+be\s+for\s+sale)\b/i;
+  /\b(?:(?:this\s+)?(?:domain|website|site|page|name)\s+(?:(?:is|may\s+be)\s+)?for\s+sale|buy\s+this\s+domain|domain\s+(?:available|parking)|parked\s+(?:domain|page)|(?:is|may\s+be)\s+for\s+sale|[a-z0-9-]+\.[a-z]{2,}\s*(?:[—–|:-]\s*|\s+(?:is|may\s+be)\s+)for\s+sale|sedo|hugedomains|godaddy|dan\.com|afternic)\b/i;
 
 /** Common consumer webmail domains that shouldn't be treated as a company domain. */
 const FREEMAIL_HOSTS = new Set([
