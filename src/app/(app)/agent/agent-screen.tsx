@@ -176,10 +176,16 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
               {view.searches.length === 0 ? <p className="text-meta text-muted">No saved searches yet.</p> : <ol className="flex flex-col gap-3">
                 {view.searches.map((search) => {
                   const last = view.searchHistory.find((result) => result.searchId === search.id);
+                  const watermarks = view.searchWatermarks?.[search.id] ?? [];
+                  const skipSummary =
+                    last && (last.skippedSeen !== undefined || last.skippedOld !== undefined)
+                      ? ` · ${last.skippedSeen ?? 0} already seen · ${last.skippedOld ?? 0} too old`
+                      : "";
                   return <li key={search.id} className="border-t border-line pt-3 text-sm">
                     <p className="break-words font-medium">{search.name} · {search.enabled ? "Enabled" : "Disabled"}</p>
                     <p className="text-meta text-muted break-words">{search.query.keywords}{search.query.place ? ` · ${search.query.place}` : ""} · {search.query.country.toUpperCase() || "No country selected"}</p>
-                    <p className="text-meta text-muted">{last ? `${last.error ? "Last source request failed" : "Last source request completed"}: ${last.at} · ${last.found} found · ${last.fresh} new to agent` : "Not run yet (no retained result)."}</p>
+                    <p className="text-meta text-muted">{watermarks.length > 0 ? `Last succeeded: ${watermarks.map((w) => `${w.name} (${w.at})`).join(" · ")}` : "No successful source check yet."}</p>
+                    <p className="text-meta text-muted">{last ? `${last.error ? "Last source request failed" : "Last source request completed"}: ${last.at} · ${last.found} found · ${last.fresh} new to agent${skipSummary}` : "Not run yet (no retained result)."}</p>
                     {last && <p className="text-xs text-muted">{last.batchMessage ? `Batch outcome: ${last.batchMessage}` : "Batch pending or still processing; discovery counts may be incomplete."}</p>}
                     {last?.searchName !== undefined && last.searchName !== search.name && <p className="text-xs text-muted">Run as “{last.searchName}”</p>}
                     {last?.error && <p className="text-meta text-error">{last.error}</p>}
@@ -189,7 +195,7 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
               {view.searchResults.length > 0 && <div className="border-t border-line pt-3">
                 <h3 className="text-field font-medium">Last batch discovery results</h3>
                 <ul className="mt-2 flex flex-col gap-2 text-meta text-muted">{view.searchResults.map((result) => <li key={result.searchId} className="break-words">
-                  {result.searchName}{!view.searches.some((search) => search.id === result.searchId) ? " (deleted search)" : ""}: {result.found} found · {result.fresh} new to agent{result.error ? ` · ${result.error}` : " · Every portal answered"}
+                  {result.searchName}{!view.searches.some((search) => search.id === result.searchId) ? " (deleted search)" : ""}: {result.found} found · {result.fresh} new to agent{result.skippedSeen !== undefined || result.skippedOld !== undefined ? ` · ${result.skippedSeen ?? 0} already seen · ${result.skippedOld ?? 0} too old` : ""}{result.error ? ` · ${result.error}` : " · Every portal answered"}
                 </li>)}</ul>
               </div>}
               <p className="text-meta text-muted">Found counts may overlap between searches; do not add them up as unique postings. New to agent is counted at each search, before the shared batch is deduplicated and scored. Candidates retain the search names used when found, even after renaming or deletion.</p>
