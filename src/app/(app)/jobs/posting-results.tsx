@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
-import { BatchProgressBar } from "@/components/batch-progress-bar";
 import { FitDetails } from "@/components/fit-details";
 import { ScoreMenu } from "@/components/score-menu";
 import { listingList, listingPreview, ListingRow, listingSplit, PreviewBody, PreviewCard, PreviewFacts, PreviewHeader, RowTag } from "@/components/listing";
@@ -25,9 +24,7 @@ import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type Pos
 import { portalNames, postingPage, sourceInfo } from "@/lib/job-search/sources";
 
 import {
-  cancelAiBatchAction,
   dismissFoundPosting,
-  getAiBatchStatus,
   loadFullText,
   loadLibraryPage,
   markPostingsSeen,
@@ -35,7 +32,6 @@ import {
   removeAllArchived,
   removeArchivedPostings,
   restorePosting,
-  retryAiBatchFailed,
   savePostingForLater,
   splitSameJob,
   startBatchScore,
@@ -64,6 +60,8 @@ export type PostingResultsProps = {
   empty: string;
   /** The profiles, for Score to ask which (E25-5); it asks nothing with one. */
   profiles?: { id: string; name: string }[];
+  /** Called when a batch job starts so the parent screen can track and render it across filter changes. */
+  onBatchStarted?: (batch: BatchView) => void;
 };
 
 /** What a score job gives: the posting's best score and all its scores (E25-5). */
@@ -123,9 +121,7 @@ export function PostingResults(props: PostingResultsProps) {
   const [confirmingRemoveAll, setConfirmingRemoveAll] = useState(false);
   // Postings being scored (#208), with the step under way, by postingKey.
   const [scoring, setScoring] = useState<Record<string, { jobId: string; step: string | null }>>({});
-  // Active batch job (JH-5 F5): batch score or batch prepare drafts.
-  const [activeBatch, setActiveBatch] = useState<BatchView | null>(null);
-  const [batchStep, setBatchStep] = useState<string | null>(null);
+  // Batch start pending state (JH-5 F5).
   const [startingBatch, setStartingBatch] = useState<"score" | "tailor" | null>(null);
 
   const updateState = (key: string, change: Partial<PostingState>) =>
@@ -260,55 +256,43 @@ export function PostingResults(props: PostingResultsProps) {
       return next;
     });
 
+  const toastBatchError = (message: string) => {
+    if (message.includes("Settings")) {
+      toast(message, { action: { label: "AI settings", onClick: () => router.push("/settings#ai") } });
+      return;
+    }
+    toast(message);
+  };
+
   const runBatchScore = async (profiles?: string) => {
     if (chosenPostings.length === 0 || startingBatch) return;
     setStartingBatch("score");
-    const result = toastResult(await startBatchScore({ postings: chosenPostings.map(withoutState), profiles }));
+    const result = await startBatchScore({ postings: chosenPostings.map(withoutState), profiles });
     setStartingBatch(null);
-    if (!result.ok) return;
+    if (!result.ok) {
+      toastBatchError(result.error);
+      return;
+    }
     if ("setLevels" in result.data) {
       const { message, href } = result.data.setLevels;
       toast(message, { action: { label: "Choose levels", onClick: () => window.location.assign(href) } });
       return;
     }
-    setActiveBatch(result.data.batch);
-    setBatchStep(null);
+    props.onBatchStarted?.(result.data.batch);
     setChosen(new Set());
   };
 
   const runBatchTailor = async () => {
     if (chosenPostings.length === 0 || startingBatch) return;
     setStartingBatch("tailor");
-    const result = toastResult(await startBatchTailor({ postings: chosenPostings.map(withoutState) }));
+    const result = await startBatchTailor({ postings: chosenPostings.map(withoutState) });
     setStartingBatch(null);
-    if (!result.ok) return;
-    setActiveBatch(result.data.batch);
-    setBatchStep(null);
-    setChosen(new Set());
-  };
-
-  const batchJobChanged = (job: JobView<unknown>) => {
-    setBatchStep(job.step);
-    if (!activeBatch) return;
-    void getAiBatchStatus({ batchId: activeBatch.id }).then((res) => {
-      if (res.ok) setActiveBatch(res.data.batch);
-      if (job.status === "DONE" || job.status === "FAILED") router.refresh();
-    });
-  };
-
-  const cancelActiveBatch = async () => {
-    if (!activeBatch) return;
-    const res = toastResult(await cancelAiBatchAction({ batchId: activeBatch.id }));
-    if (res.ok && res.data.batch) setActiveBatch(res.data.batch);
-  };
-
-  const retryActiveBatch = async () => {
-    if (!activeBatch) return;
-    const res = toastResult(await retryAiBatchFailed({ batchId: activeBatch.id }));
-    if (res.ok && res.data.batch) {
-      setActiveBatch(res.data.batch);
-      setBatchStep(null);
+    if (!result.ok) {
+      toastBatchError(result.error);
+      return;
     }
+    props.onBatchStarted?.(result.data.batch);
+    setChosen(new Set());
   };
 
   /** "Not the same job" (E22-6): the postings merged into this one show on their own again. */
@@ -343,24 +327,9 @@ export function PostingResults(props: PostingResultsProps) {
       {Object.entries(scoring).map(([key, { jobId }]) =>
         jobId ? <ScoreWatcher key={jobId} jobId={jobId} onChange={(job) => scoringChanged(key, job)} /> : null,
       )}
-      {activeBatch?.jobId && (activeBatch.status === "QUEUED" || activeBatch.status === "SUBMITTED" || activeBatch.status === "RUNNING") && (
-        <ScoreWatcher key={`batch-${activeBatch.jobId}`} jobId={activeBatch.jobId} onChange={(job) => batchJobChanged(job)} />
-      )}
       {/* The 600 px list (E32-1), beside the preview on wide windows. */}
       <div className={listingList}>
         <p className={cn("px-5 pt-3 pb-1 text-meta text-muted", visible.length === 0 && "hidden")}>{counted}</p>
-        {activeBatch && (
-          <BatchProgressBar
-            batch={activeBatch}
-            stepText={batchStep}
-            onCancel={() => void cancelActiveBatch()}
-            onRetryFailed={() => void retryActiveBatch()}
-            onDismiss={() => {
-              setActiveBatch(null);
-              setBatchStep(null);
-            }}
-          />
-        )}
         {visible.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-5 py-2">
             <Checkbox
@@ -396,7 +365,7 @@ export function PostingResults(props: PostingResultsProps) {
                   onConfirm={() => void removeAll()}
                 />
               </>
-            ) : (
+            ) : show !== "dismissed" ? (
               <>
                 <Button
                   variant="secondary"
@@ -417,7 +386,7 @@ export function PostingResults(props: PostingResultsProps) {
                   {startingBatch === "tailor" ? "Starting…" : "Batch prepare drafts"}
                 </Button>
               </>
-            )}
+            ) : null}
           </div>
         )}
 

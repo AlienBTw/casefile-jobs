@@ -407,7 +407,7 @@ export function AiProviderSection({ initial }: { initial: AiSettingsView }) {
           label="Batch mode"
           className="sm:col-span-2"
           value={batchMode}
-          hint="Cloud Batch APIs (Anthropic, OpenAI, Mistral) offer ~50% lower cost but can take up to 24 hours. Ollama and local models always use the concurrency queue."
+          hint="Cloud Batch APIs (Anthropic, OpenAI, Mistral) offer ~50% lower cost for batch scoring, but can take up to 24 hours. Batch prepare drafts and Ollama/local models always use the concurrency queue."
           onChange={(event) => {
             const next = event.target.value as AiBatchMode;
             setBatchMode(next);

@@ -22,6 +22,12 @@ export function BatchProgressBar({ batch, stepText, onCancel, onRetryFailed, onD
   const [cancellingBatchId, setCancellingBatchId] = useState<string | null>(null);
 
   const active = ACTIVE_STATUSES.has(batch.status);
+  const [wasActive, setWasActive] = useState(active);
+  if (active !== wasActive) {
+    setWasActive(active);
+    if (!active && cancellingBatchId !== null) setCancellingBatchId(null);
+  }
+
   const cancelling = active && cancellingBatchId === batch.id;
   const completed = batch.succeeded + batch.failed;
   const pct = batch.total > 0 ? Math.min(100, Math.round((completed / batch.total) * 100)) : 0;
@@ -127,6 +133,7 @@ export function BatchProgressBar({ batch, stepText, onCancel, onRetryFailed, onD
         <div className="flex flex-col gap-1.5 border-t border-line pt-2">
           <button
             type="button"
+            aria-expanded={showFailures}
             className="self-start text-label font-medium text-muted underline underline-offset-2 hover:text-ink"
             onClick={() => setShowFailures((open) => !open)}
           >
