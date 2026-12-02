@@ -10,13 +10,22 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import type { AiProvider } from "@/generated/prisma/enums";
-import { AI_TIMEOUT_LIMITS, API_KEY_UNREADABLE, defaultTimeoutSeconds, PROVIDER_OPTIONS, providerOption, type AiSettingsView } from "@/lib/ai/provider-options";
+import {
+  AI_BATCH_CONCURRENCY_LIMITS,
+  AI_TIMEOUT_LIMITS,
+  API_KEY_UNREADABLE,
+  defaultTimeoutSeconds,
+  PROVIDER_OPTIONS,
+  providerOption,
+  type AiBatchMode,
+  type AiSettingsView,
+} from "@/lib/ai/provider-options";
 import { cn } from "@/lib/cn";
 import { useAutosave } from "@/hooks/use-autosave";
 
 import { formatShortDate } from "@/lib/dates";
 
-import { listAiModels, saveAiProvider, saveAiTimeout, saveApiKey, testAiConnection } from "./actions";
+import { listAiModels, saveAiBatchSettings, saveAiProvider, saveAiTimeout, saveApiKey, testAiConnection } from "./actions";
 import { publishAiChoice, whereItRuns } from "./ai-data-flows";
 import { SettingsSectionIntro } from "./settings-screen";
 
@@ -74,6 +83,9 @@ export function AiProviderSection({ initial }: { initial: AiSettingsView }) {
   const [timeoutInput, setTimeoutInput] = useState(initial.timeoutSeconds === null ? "" : String(initial.timeoutSeconds));
   const [timeoutProblem, setTimeoutProblem] = useState(false);
   const savedTimeout = useRef(initial.timeoutSeconds);
+  const [batchMode, setBatchMode] = useState<AiBatchMode>(initial.batchMode ?? "auto");
+  const [localConcurrency, setLocalConcurrency] = useState(initial.batchLocalConcurrency ?? AI_BATCH_CONCURRENCY_LIMITS.local.default);
+  const [hostedConcurrency, setHostedConcurrency] = useState(initial.batchHostedConcurrency ?? AI_BATCH_CONCURRENCY_LIMITS.hosted.default);
   const option = providerOption(provider);
   // What an empty Timeout means: the environment's, or the card's own.
   const fallbackTimeout = initial.envTimeoutSeconds ?? defaultTimeoutSeconds(provider);
@@ -381,6 +393,69 @@ export function AiProviderSection({ initial }: { initial: AiSettingsView }) {
         <div className="sm:col-span-2">
           <ConnectionStatus connection={connection} onTest={() => void test()} />
         </div>
+      </Card>
+
+      <Card className="grid grid-cols-1 gap-x-[18px] gap-y-5 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <h3 className="text-[15px] font-medium">Batch processing</h3>
+          <p className="text-label text-muted">
+            Controls how scoring or preparing drafts for many selected postings runs in the background.
+          </p>
+        </div>
+
+        <Select
+          label="Batch mode"
+          className="sm:col-span-2"
+          value={batchMode}
+          hint="Cloud Batch APIs (Anthropic, OpenAI, Mistral) offer ~50% lower cost but can take up to 24 hours. Ollama and local models always use the concurrency queue."
+          onChange={(event) => {
+            const next = event.target.value as AiBatchMode;
+            setBatchMode(next);
+            void track(saveAiBatchSettings({ batchMode: next, localConcurrency, hostedConcurrency })).then(toastResult);
+          }}
+        >
+          <option value="auto">Automatic — Cloud Batch API for 5+ items on supported providers, queue otherwise</option>
+          <option value="cloud_batch">Cloud Batch API when supported (50% off, async)</option>
+          <option value="queue">Immediate concurrency queue (runs right away)</option>
+        </Select>
+
+        <Select
+          label="Local concurrency (Ollama / LM Studio)"
+          value={String(localConcurrency)}
+          hint={
+            localConcurrency > 1
+              ? "Higher concurrency increases RAM/VRAM usage and requires OLLAMA_NUM_PARALLEL on Ollama."
+              : "Default 1 runs one request at a time on your hardware."
+          }
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            setLocalConcurrency(next);
+            void track(saveAiBatchSettings({ batchMode, localConcurrency: next, hostedConcurrency })).then(toastResult);
+          }}
+        >
+          {[1, 2, 3, 4].map((n) => (
+            <option key={n} value={String(n)}>
+              {n} {n === 1 ? "request at a time (recommended)" : "requests at a time"}
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          label="Hosted queue concurrency"
+          value={String(hostedConcurrency)}
+          hint="Parallel requests when running in immediate queue mode against a hosted API."
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            setHostedConcurrency(next);
+            void track(saveAiBatchSettings({ batchMode, localConcurrency, hostedConcurrency: next })).then(toastResult);
+          }}
+        >
+          {[1, 2, 3, 4, 5].map((n) => (
+            <option key={n} value={String(n)}>
+              {n} {n === 1 ? "request at a time" : "requests at a time"}
+            </option>
+          ))}
+        </Select>
       </Card>
     </>
   );
