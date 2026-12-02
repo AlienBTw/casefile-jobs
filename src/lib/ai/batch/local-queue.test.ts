@@ -211,81 +211,182 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
+type PoolSnapshot = { active: number; waking: number; waiters: unknown[] };
+
+function poolSnapshot(poolKey: string): PoolSnapshot | undefined {
+  const pools = (globalThis as unknown as { aiBatchQueuePools?: Map<string, PoolSnapshot> }).aiBatchQueuePools;
+  return pools?.get(poolKey);
+}
+
+function openSignal(): AbortSignal {
+  return new AbortController().signal;
+}
+
+/**
+ * Thenable adopted by `await`. `finish` resolves it and can queue work that
+ * runs after the gate's `finally` (slot released, waiter woken) and before
+ * the woken waiter's continuation.
+ */
+function releaseThenable(setup: (finish: () => void) => void): Promise<void> {
+  return {
+    then(onFulfilled?: (value: void) => void) {
+      setup(() => {
+        onFulfilled?.();
+      });
+    },
+  } as Promise<void>;
+}
+
+async function untilAdopted(ready: () => boolean): Promise<void> {
+  for (let tick = 0; tick < 8 && !ready(); tick++) await Promise.resolve();
+  if (!ready()) throw new Error("release thenable was not adopted");
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timeout: ${label}`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 describe("withConcurrencyGate", () => {
-  it("never exceeds limit under deterministic microtask-gap races (limit 1 and 2)", async () => {
+  it("never exceeds limit when a newcomer arrives after release and before the woken waiter resumes", async () => {
     for (const limit of [1, 2]) {
       const poolKey = `race-pool-${limit}-${Date.now()}-${Math.random()}`;
-      const controller = new AbortController();
-      let active = 0;
+      const order: string[] = [];
+      let current = 0;
       let peak = 0;
+      const extras: Promise<unknown>[] = [];
+      let started = 0;
+      const waiterCount = 8;
+      const bargerCount = limit === 1 ? 1 : 3;
+      const allStarted = deferred<void>();
+      const expectedStarts = waiterCount + bargerCount;
 
-      const holders = Array.from({ length: limit }, () => deferred());
-      const holderPromises = holders.map((h) =>
-        withConcurrencyGate(poolKey, limit, controller.signal, async () => {
-          active++;
-          peak = Math.max(peak, active);
-          await h.promise;
-          active--;
+      const track = async (id: string) => {
+        current++;
+        peak = Math.max(peak, current);
+        order.push(id);
+        started++;
+        if (started === expectedStarts) allStarted.resolve();
+        await Promise.resolve();
+        current--;
+      };
+
+      let spawned = 0;
+      let finish!: () => void;
+      const holder = withConcurrencyGate(poolKey, limit, openSignal(), () =>
+        releaseThenable((done) => {
+          order.push("holder");
+          finish = () => {
+            done();
+            queueMicrotask(() => {
+              while (spawned < bargerCount) {
+                const id = `b${spawned}`;
+                spawned++;
+                extras.push(withConcurrencyGate(poolKey, limit, openSignal(), () => track(id)));
+              }
+            });
+          };
         }),
       );
+      await untilAdopted(() => typeof finish === "function");
 
-      // Enqueue 10 waiters while the pool is saturated.
-      const waiterPromises = Array.from({ length: 10 }, () =>
-        withConcurrencyGate(poolKey, limit, controller.signal, async () => {
-          active++;
-          peak = Math.max(peak, active);
-          await Promise.resolve();
-          active--;
-        }),
-      );
-
-      // Release the first holder and synchronously race newcomers into the gate
-      // before the woken waiter's microtask resumes.
-      holders[0].resolve();
-      const racerPromises = Array.from({ length: 3 }, () =>
-        withConcurrencyGate(poolKey, limit, controller.signal, async () => {
-          active++;
-          peak = Math.max(peak, active);
-          await Promise.resolve();
-          active--;
-        }),
-      );
-
-      for (let i = 1; i < holders.length; i++) {
-        holders[i].resolve();
+      const blockers: Promise<unknown>[] = [];
+      if (limit > 1) {
+        const releaseBlocker = deferred<void>();
+        blockers.push(
+          withConcurrencyGate(poolKey, limit, openSignal(), async () => {
+            current++;
+            peak = Math.max(peak, current);
+            order.push("blocker");
+            await releaseBlocker.promise;
+            current--;
+          }),
+        );
+        // Hold the other slot until every waiter and barger has entered, so a
+        // barger that steals the woken waiter's reservation shows up as peak > limit.
+        void allStarted.promise.then(() => releaseBlocker.resolve());
       }
 
-      await Promise.all([...holderPromises, ...waiterPromises, ...racerPromises]);
+      const waiters = Array.from({ length: waiterCount }, (_, index) =>
+        withConcurrencyGate(poolKey, limit, openSignal(), () => track(`w${index}`)),
+      );
+
+      finish();
+      await withTimeout(
+        Promise.all([holder, ...blockers, ...waiters, allStarted.promise.then(async () => Promise.all(extras))]),
+        3000,
+        `post-release race limit ${limit}`,
+      );
+
+      expect(peak).toBeLessThanOrEqual(limit);
       expect(peak).toBe(limit);
-      expect(active).toBe(0);
+      expect(current).toBe(0);
+      const waiterOrder = order.filter((id) => /^w\d+$/.test(id));
+      const bargerOrder = order.filter((id) => /^b\d+$/.test(id));
+      expect(waiterOrder).toEqual(Array.from({ length: waiterCount }, (_, index) => `w${index}`));
+      expect(bargerOrder).toHaveLength(bargerCount);
+      expect(order.indexOf("w0")).toBeLessThan(order.indexOf("b0"));
+      expect(order.indexOf(`w${waiterCount - 1}`)).toBeLessThan(order.indexOf("b0"));
+      const pool = poolSnapshot(poolKey);
+      expect(pool?.active).toBe(0);
+      expect(pool?.waking).toBe(0);
+      expect(pool?.waiters).toHaveLength(0);
     }
   });
 
-  it("preserves FIFO fairness and completes without starvation under contention", async () => {
+  it("keeps FIFO when a newcomer arrives in the post-release gap", async () => {
     const poolKey = `fifo-pool-${Date.now()}-${Math.random()}`;
-    const controller = new AbortController();
     const order: string[] = [];
-    const holder = deferred();
+    const extras: Promise<unknown>[] = [];
+    let finish!: () => void;
 
-    const p0 = withConcurrencyGate(poolKey, 1, controller.signal, async () => {
-      order.push("holder");
-      await holder.promise;
-    });
+    const holder = withConcurrencyGate(poolKey, 1, openSignal(), () =>
+      releaseThenable((done) => {
+        order.push("holder");
+        finish = () => {
+          done();
+          queueMicrotask(() => {
+            extras.push(
+              withConcurrencyGate(poolKey, 1, openSignal(), async () => {
+                order.push("newcomer");
+              }),
+            );
+          });
+        };
+      }),
+    );
+    await untilAdopted(() => typeof finish === "function");
 
-    const waiters = Array.from({ length: 12 }, (_, idx) =>
-      withConcurrencyGate(poolKey, 1, controller.signal, async () => {
-        order.push(`w-${idx}`);
+    const waiters = Array.from({ length: 12 }, (_, index) =>
+      withConcurrencyGate(poolKey, 1, openSignal(), async () => {
+        order.push(`w-${index}`);
       }),
     );
 
-    // Release holder, then immediately enqueue a newcomer that must wait behind queued waiters.
-    holder.resolve();
-    const newcomer = withConcurrencyGate(poolKey, 1, controller.signal, async () => {
-      order.push("newcomer");
-    });
+    finish();
+    await withTimeout(
+      Promise.all([holder, ...waiters, Promise.all(waiters).then(() => Promise.all(extras))]),
+      3000,
+      "post-release fifo",
+    );
 
-    await Promise.all([p0, ...waiters, newcomer]);
-    expect(order).toEqual(["holder", ...Array.from({ length: 12 }, (_, i) => `w-${i}`), "newcomer"]);
+    expect(extras).toHaveLength(1);
+    expect(order).toEqual(["holder", ...Array.from({ length: 12 }, (_, index) => `w-${index}`), "newcomer"]);
+    const pool = poolSnapshot(poolKey);
+    expect(pool?.active).toBe(0);
+    expect(pool?.waking).toBe(0);
+    expect(pool?.waiters).toHaveLength(0);
   });
 
   it("rejects pre-aborted signals immediately without acquiring a slot or running fn", async () => {
@@ -339,40 +440,136 @@ describe("withConcurrencyGate", () => {
     expect(pool?.waiters).toHaveLength(0);
   });
 
-  it("wakes the next waiter when a woken waiter aborts in the same tick as holder release", async () => {
-    const poolKey = `same-tick-abort-${Date.now()}-${Math.random()}`;
-    const holderSignal = new AbortController().signal;
-    const wokenAbortedController = new AbortController();
-    const tailController = new AbortController();
-    const holder = deferred();
+  it("forwards the slot when a waiter aborts after wake and before it resumes", async () => {
+    const poolKey = `post-wake-abort-${Date.now()}-${Math.random()}`;
+    const aborted = new AbortController();
     const ran: string[] = [];
+    let finish!: () => void;
 
-    const pHolder = withConcurrencyGate(poolKey, 1, holderSignal, async () => {
-      ran.push("holder");
-      await holder.promise;
-      // Queue abort right before fn() returns so it runs after finally's wake()
-      // and before the woken waiter's microtask resumes.
-      queueMicrotask(() => wokenAbortedController.abort());
+    const holder = withConcurrencyGate(poolKey, 1, openSignal(), () =>
+      releaseThenable((done) => {
+        finish = () => {
+          done();
+          // After finally has removed the abort listener and resolved the waiter,
+          // and before that waiter's continuation runs.
+          queueMicrotask(() => aborted.abort());
+        };
+      }),
+    );
+    await untilAdopted(() => typeof finish === "function");
+
+    const abortedTask = withConcurrencyGate(poolKey, 1, aborted.signal, async () => {
+      ran.push("aborted");
     });
-    const pWokenAborted = withConcurrencyGate(poolKey, 1, wokenAbortedController.signal, async () => {
-      ran.push("woken-aborted");
-    });
-    const pTail = withConcurrencyGate(poolKey, 1, tailController.signal, async () => {
+    const tailTask = withConcurrencyGate(poolKey, 1, openSignal(), async () => {
       ran.push("tail");
     });
 
-    holder.resolve();
-    await pHolder;
+    finish();
+    await withTimeout(holder, 2000, "post-wake abort holder");
+    await expect(abortedTask).rejects.toMatchObject({ name: "AbortError" });
+    await withTimeout(tailTask, 2000, "post-wake abort tail");
+    expect(ran).toEqual(["tail"]);
 
-    await expect(pWokenAborted).rejects.toMatchObject({ name: "AbortError" });
-    await pTail;
-    expect(ran).toEqual(["holder", "tail"]);
-
-    const pool = (globalThis as unknown as { aiBatchQueuePools?: Map<string, { active: number; waking: number; waiters: unknown[] }> })
-      .aiBatchQueuePools?.get(poolKey);
+    const pool = poolSnapshot(poolKey);
     expect(pool?.active).toBe(0);
     expect(pool?.waking).toBe(0);
     expect(pool?.waiters).toHaveLength(0);
+  });
+
+  it("re-queues a tighter-limit waiter at the front when the pool is still saturated", async () => {
+    const poolKey = `requeue-front-${Date.now()}-${Math.random()}`;
+    const order: string[] = [];
+    const extras: Promise<unknown>[] = [];
+    const releaseWide2 = deferred<void>();
+    let finish!: () => void;
+
+    const wide1 = withConcurrencyGate(poolKey, 2, openSignal(), () =>
+      releaseThenable((done) => {
+        order.push("wide1-enter");
+        finish = () => {
+          order.push("wide1-release");
+          done();
+          queueMicrotask(() => {
+            extras.push(
+              withConcurrencyGate(poolKey, 1, openSignal(), async () => {
+                order.push("late");
+              }),
+            );
+          });
+        };
+      }),
+    );
+    await untilAdopted(() => typeof finish === "function");
+
+    const wide2 = withConcurrencyGate(poolKey, 2, openSignal(), async () => {
+      order.push("wide2-enter");
+      await releaseWide2.promise;
+      order.push("wide2-exit");
+    });
+    const tight = withConcurrencyGate(poolKey, 1, openSignal(), async () => {
+      order.push("tight");
+    });
+
+    finish();
+    for (let tick = 0; tick < 6; tick++) await Promise.resolve();
+
+    // wide2 still holds the only slot a limit-1 caller can use. The woken
+    // tight waiter must wait again, ahead of the newcomer that arrived in the gap.
+    expect(order).toEqual(["wide1-enter", "wide2-enter", "wide1-release"]);
+    expect(extras).toHaveLength(1);
+    const mid = poolSnapshot(poolKey);
+    expect(mid?.active).toBe(1);
+    expect(mid?.waking).toBe(0);
+    expect(mid?.waiters).toHaveLength(2);
+
+    releaseWide2.resolve();
+    await withTimeout(Promise.all([wide1, wide2, tight, ...extras]), 2000, "requeue front");
+    expect(order).toEqual(["wide1-enter", "wide2-enter", "wide1-release", "wide2-exit", "tight", "late"]);
+
+    const pool = poolSnapshot(poolKey);
+    expect(pool?.active).toBe(0);
+    expect(pool?.waking).toBe(0);
+    expect(pool?.waiters).toHaveLength(0);
+  });
+
+  it("treats a non-finite limit as one slot", async () => {
+    for (const limit of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const poolKey = `nonfinite-${limit}-${Date.now()}-${Math.random()}`;
+      const release = deferred<void>();
+      let current = 0;
+      let peak = 0;
+      let secondEntered = false;
+
+      const first = withConcurrencyGate(poolKey, limit, openSignal(), async () => {
+        current++;
+        peak = Math.max(peak, current);
+        await release.promise;
+        current--;
+      });
+      const second = withConcurrencyGate(poolKey, limit, openSignal(), async () => {
+        secondEntered = true;
+        current++;
+        peak = Math.max(peak, current);
+        current--;
+      });
+
+      await Promise.resolve();
+      expect(secondEntered).toBe(false);
+      const waiting = poolSnapshot(poolKey);
+      expect(waiting?.active).toBe(1);
+      expect(waiting?.waiters).toHaveLength(1);
+
+      release.resolve();
+      await Promise.all([first, second]);
+      expect(secondEntered).toBe(true);
+      expect(peak).toBe(1);
+      expect(current).toBe(0);
+      const pool = poolSnapshot(poolKey);
+      expect(pool?.active).toBe(0);
+      expect(pool?.waking).toBe(0);
+      expect(pool?.waiters).toHaveLength(0);
+    }
   });
 });
 
