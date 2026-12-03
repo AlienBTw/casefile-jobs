@@ -9,6 +9,14 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased] - 2026-12-03
+
+### Added
+- **MCP connector profile grants**:
+  - A connected app's current refresh token can name the profiles it may use (`ConnectorRefreshToken.profileIds`). SQL NULL means every profile, including ones created later. A JSON array means only those profiles. The column is nullable and has no default, so tokens that already exist stay NULL and keep meaning every profile. **Upgrade note:** export a backup in **Settings → Data and backups** (or keep the copy `desktop/server-tools/migrate.mjs` writes) before applying `20261203120000_connector_profile_grants`. Roll back with that migration's `down.sql`. The desktop migrator does not run `down.sql`; restore the database copy it made before the migration.
+  - Every connector tool checks that grant on the server. An application, score, draft, or group resume outside the grant is treated as missing, with the same sentence as one that isn't there. A draft keeps the profile it started with: if that profile is deleted, or the app is disconnected, or the grant no longer includes it, the draft fails with a fixed sentence and is not written for another profile.
+  - The screen that would let someone choose those profiles is not in this version. Connecting an app still stores SQL NULL, so every current connection can use every profile, including ones created later. Shared name, city, country, facts, languages, and the job library stay visible to a connected app either way. Grants are not part of a data export (`EXPORT_SCHEMA_VERSION` stays 21).
+
 ## [Unreleased] - 2026-12-02
 
 ### Added
