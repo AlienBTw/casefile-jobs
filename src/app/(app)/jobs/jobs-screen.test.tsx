@@ -554,7 +554,9 @@ describe("the positions library (E22-5)", () => {
   it("marks all as seen", async () => {
     vi.mocked(markAllPostingsSeen).mockResolvedValue({ ok: true, data: { count: 3 } });
     renderScreen({ counts: { open: 3, new: 3, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
-    await userEvent.click(screen.getByRole("button", { name: "Mark all as seen" }));
+    const button = screen.getByRole("button", { name: "Mark all as seen" });
+    expect(button.className).toContain("min-h-[30px]");
+    await userEvent.click(button);
     expect(markAllPostingsSeen).toHaveBeenCalledWith({ filters: DEFAULT_FILTERS });
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
   });
@@ -707,7 +709,9 @@ describe("the same job on several portals (E22-6)", () => {
     const counts = { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 };
     vi.mocked(rescanDuplicatePostings).mockResolvedValueOnce({ ok: true, data: { count: 2 } });
     renderScreen({ counts });
-    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    const rescanButton = screen.getByRole("button", { name: "Rescan duplicates" });
+    expect(rescanButton.className).toContain("min-h-[30px]");
+    await userEvent.click(rescanButton);
     expect(rescanDuplicatePostings).toHaveBeenCalledWith({});
     await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
 
