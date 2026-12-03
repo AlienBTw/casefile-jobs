@@ -35,6 +35,15 @@ const titles = (page: Page, name: string) =>
   column(page, name)
     .getByRole("listitem")
     .evaluateAll((cards) => cards.map((card) => card.querySelector("a")?.textContent ?? ""));
+/**
+ * The Sent column as stored (public issue 60): no place yet comes first, newest
+ * first, then each card's place. The board paints a reorder at once and writes
+ * it afterwards, with no success toast, so a reload has to wait for this.
+ */
+const savedSent = () =>
+  sql<{ role: string }>(
+    `SELECT role FROM "Application" WHERE status = 'SENT' ORDER BY "boardSort" ASC NULLS FIRST, "updatedAt" DESC`,
+  ).then((rows) => rows.map((row) => row.role));
 const card = (page: Page, name: string, title: string) => column(page, name).getByRole("listitem").filter({ hasText: title });
 
 /** Drags a locator's middle to a point, pausing there like a person so the drop lands where it looks. */
@@ -70,6 +79,7 @@ test("drags a card within its column and keeps the order, without changing when 
 
   await drag(page, card(page, "Sent", MOBILE), await middle(card(page, "Sent", ONBOARDING)));
   await expect.poll(() => titles(page, "Sent")).toEqual([MOBILE, ONBOARDING]);
+  await expect.poll(savedSent).toEqual([MOBILE, ONBOARDING]);
 
   await page.reload();
   await expect.poll(() => titles(page, "Sent")).toEqual([MOBILE, ONBOARDING]);
@@ -87,6 +97,7 @@ test("reorders a card from the keyboard, with focus back on its menu button", as
 
   await expect.poll(() => titles(page, "Sent")).toEqual([MOBILE, ONBOARDING]);
   await expect(button).toBeFocused();
+  await expect.poll(savedSent).toEqual([MOBILE, ONBOARDING]);
   await page.reload();
   await expect.poll(() => titles(page, "Sent")).toEqual([MOBILE, ONBOARDING]);
 });
@@ -96,6 +107,10 @@ test("puts a card dropped on another column's card on top of it", async ({ page 
   await drag(page, card(page, "Sent", ONBOARDING), await middle(column(page, "Interview").getByRole("listitem").first()));
   await expect.poll(async () => (await titles(page, "Interview"))[0]).toBe(ONBOARDING);
   await expect(column(page, "Interview").getByRole("listitem")).toHaveCount(2);
+  // A move shows at once. Reload only once the new status is stored, so the card is still on top.
+  await expect
+    .poll(async () => (await sql<{ status: string }>(`SELECT status FROM "Application" WHERE role = '${ONBOARDING}'`))[0].status)
+    .toBe("INTERVIEW");
 
   await page.reload();
   await expect.poll(async () => (await titles(page, "Interview"))[0]).toBe(ONBOARDING);
