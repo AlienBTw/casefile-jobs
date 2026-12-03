@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { BrandMark } from "@/components/brand-mark";
 import { verifySession } from "@/lib/auth/session";
 import { connectionSummary } from "@/lib/connector/oauth";
+import { listProfiles } from "@/lib/profiles";
 
 import { Consent } from "./consent";
 import { checkAuthorizeRequest } from "./request";
@@ -19,6 +20,7 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
   const checked = await checkAuthorizeRequest(params);
   const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
   const summary = "error" in checked ? null : connectionSummary(checked.scope);
+  const profiles = "error" in checked ? [] : await listProfiles();
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface px-8 py-12">
@@ -50,6 +52,11 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
                 {checked.clientName} yourself: it sends you back to <strong className="text-ink">{new URL(checked.redirectUri).host}</strong>.
                 Disconnect every app in Settings → MCP connector at any time.
               </p>
+              <p className="text-muted">
+                Either choice still lets this app see the shared name, city, country, facts, languages, and the posting library. It does not see
+                another profile&apos;s experience, applications, or scores. Job search uses the shared city and country, not a profile&apos;s
+                workplace radius or relocate settings.
+              </p>
             </div>
             <Consent
               request={{
@@ -61,6 +68,7 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
                 resource: checked.resource,
                 scope: checked.scope,
               }}
+              profiles={profiles}
             />
           </>
         )}
