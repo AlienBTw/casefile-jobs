@@ -7,8 +7,11 @@ import { portalUpdates } from "@/lib/portals/updates";
 import { COUNTRIES } from "@/lib/job-search/countries";
 import { isDesktopApp } from "@/lib/desktop";
 import { loadSearch } from "@/lib/posting-searches";
-import { agentPortals } from "@/lib/agent/run";
+import { agentPortals, agentSlots } from "@/lib/agent/run";
+import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
+import { batchExceedsPortalCap, runLimitProblem } from "@/lib/agent/runs";
 import { listAgentSearches } from "@/lib/agent/searches";
+import { formatDateTime } from "@/lib/dates";
 import { providerOption } from "@/lib/ai/provider-options";
 import { lastNightlyBackup } from "@/lib/backup-schedule";
 import { backupsDir } from "@/lib/backups";
@@ -40,6 +43,7 @@ import { DocumentsSection } from "./documents-section";
 import { GoogleSection } from "./google-section";
 import { GoogleNotice } from "./google-notice";
 import { JobSearchSection } from "./job-search-section";
+import { RecruiterSection } from "./recruiter-section";
 import { ScoringSection } from "./scoring-section";
 import { AboutSection, type AboutFacts, type UsagePingView } from "./about-section";
 import { ConnectorSection } from "./connector-section";
@@ -48,9 +52,31 @@ import { settingsSectionFromParam } from "./sections";
 import { SettingsOverview } from "./settings-overview";
 import { SettingsScreen } from "./settings-screen";
 import { listProfiles, profileSearchDefaults } from "@/lib/profiles";
+import { countRecruiterContacts } from "@/lib/recruiter/contacts-data";
+import { recruiterKeysView } from "@/lib/recruiter/keys-view";
 import { listChannels, listDeliveries } from "@/lib/notifications/store";
 
 export const metadata: Metadata = { title: "Settings" };
+
+/** Next run for Settings → Job agent, or the cap block when the batch can never fit. */
+async function agentScheduleView(settings: Awaited<ReturnType<typeof loadSettings>>) {
+  const now = new Date();
+  const [timeZone, slots] = await Promise.all([lastKnownTimeZone(), agentSlots()]);
+  const capExceeded = batchExceedsPortalCap(slots, settings.agentMaxRequestsPerPortalPerDay);
+  const nextAt = settings.agentEnabled ? nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns, slots) : null;
+  return {
+    timeZone,
+    nextRun: nextAt ? formatDateTime(nextAt, timeZone, now) : null,
+    capProblem: capExceeded
+      ? runLimitProblem(settings.agentRuns, now, {
+          manual: false,
+          slots,
+          timeZone,
+          maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+        })
+      : null,
+  };
+}
 
 /** Settings (PRD §6.8); the section is in `?section=` (E10-1), and without one the overview (E34-2). */
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
@@ -79,12 +105,16 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         <AgentSection
           initial={{
             enabled: settings.agentEnabled,
+            scheduleMode: settings.agentScheduleMode,
             hour: settings.agentHour,
+            intervalMinutes: settings.agentIntervalMinutes,
+            maxRequestsPerPortalPerDay: settings.agentMaxRequestsPerPortalPerDay,
             covers: agentCoversOf(settings),
             maxScores: settings.agentMaxScores,
             maxDrafts: settings.agentMaxDrafts,
             autoDraft: settings.agentAutoDraft,
           }}
+          {...await agentScheduleView(settings)}
           searches={await listAgentSearches()}
           suggestedQuery={(await loadSearch())?.query}
           profiles={await Promise.all((await listProfiles()).map(async (profile) => ({ ...profile, defaults: await profileSearchDefaults(profile.id) })))}
@@ -92,11 +122,12 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
           sources={agentPortals(await loadJobSearchConfig())}
           scoring={await scoringReadiness()}
           countries={COUNTRIES}
-          timeZone={await lastKnownTimeZone()}
           onlyWhileOpen={isDesktopApp()}
         />
       ) : section === "notifications" ? (
         <NotificationsSection initial={{ channels: await listChannels(), log: await listDeliveries() }} />
+      ) : section === "recruiter" ? (
+        <RecruiterSection initial={recruiterKeysView(settings)} savedCount={await countRecruiterContacts()} />
       ) : section === "google" ? (
         <>
           <GoogleNotice outcome={typeof params.google === "string" ? params.google : null} />
@@ -153,6 +184,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             customLanguages: settings.customLanguages,
             fileNamePattern: settings.fileNamePattern,
             includeRefs: settings.includeRefs,
+            atsMode: settings.atsMode,
             documentsToWrite: settings.documentsToWrite,
           }}
           preview={await filePreview()}

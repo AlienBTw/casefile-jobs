@@ -53,7 +53,7 @@ describe("writeDocumentJob (#367)", () => {
   it("writes the cover letter an application was created without, with its frame and a first version", async () => {
     await writeDocumentJob.run({ applicationId: "app-1", kind: "COVER_LETTER" }, context);
     const letter = await prisma().document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId: "app-1", kind: "COVER_LETTER" } }, include: { versions: true } });
-    expect(letter.writtenWith).toBe("write-cover-letter@7");
+    expect(letter.writtenWith).toBe("write-cover-letter@10");
     expect((letter.units as { id: string }[]).map((unit) => unit.id)).toEqual(["sender", "date", "recipient", "greeting", "paragraph:1", "sign-off", "signature"]);
     expect(letter.versions.map((version) => version.cause)).toEqual(["WRITTEN"]);
   });
@@ -76,5 +76,8 @@ describe("writeDocumentJob (#367)", () => {
     const letter = await prisma().document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId: "app-1", kind: "COVER_LETTER" } }, include: { versions: true } });
     expect(JSON.stringify(letter.units)).toContain("Graag kom ik bij Ledgerly werken.");
     expect(letter.versions.map((version) => [version.cause, version.detail])).toEqual([["REGENERATED", "the letter, in Dutch and a formal tone"]]);
+    // Saved resume created earlier remains unchanged until explicitly regenerated.
+    const savedResume = await prisma().document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId: "app-1", kind: "RESUME" } } });
+    expect(savedResume.units).toEqual([{ id: "summary", label: "Summary", text: "Designer." }]);
   });
 });

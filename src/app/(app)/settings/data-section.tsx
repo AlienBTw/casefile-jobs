@@ -21,7 +21,7 @@ import { JOB_RETENTION_OPTIONS } from "@/lib/settings";
 import { deleteEverything, startZippingPdfs, updateSettings } from "./actions";
 import { SettingsSectionIntro } from "./settings-screen";
 
-type ZipResult = { file: string; fileName: string; documents: number };
+type ZipResult = { file: string; fileName: string; documents: number; missingAttachments?: number };
 /** Nightly backups (E10-7) as the server sees them. */
 export type BackupStatus = {
   on: boolean;
@@ -36,14 +36,15 @@ export type BackupStatus = {
   onlyWhileOpen?: boolean;
 };
 
-type Summary = { applications: number; roles: number; skills: number; themes: number; notes: number };
+type Summary = { applications: number; roles: number; skills: number; themes: number; notes: number; profileDocuments?: number };
 type Preview = { file: File; incoming: Summary; current: Summary; exportedAt: string };
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** "8 applications, 3 roles, 12 skills and 1 custom theme" */
-function describe({ applications, roles, skills, themes }: Summary): string {
+function describe({ applications, roles, skills, themes, profileDocuments = 0 }: Summary): string {
   const parts = [count(applications, "application", "applications"), count(roles, "role", "roles"), count(skills, "skill", "skills")];
   if (themes > 0) parts.push(count(themes, "custom theme", "custom themes"));
+  if (profileDocuments > 0) parts.push(count(profileDocuments, "uploaded document", "uploaded documents"));
   return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
@@ -88,16 +89,32 @@ export function DataSection({
   const fileInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importWarning, setImportWarning] = useState<string | null>(null);
+  const [missingDocsZipWarning, setMissingDocsZipWarning] = useState<string | null>(null);
   const [zipJob, setZipJob] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
   // E10-5: follow the zip; when it's ready, offer it.
   const zip = useJob<ZipResult>(zipJob, 0, (job: JobView<ZipResult>) => {
-    if (job.status === "FAILED") toast(job.error ?? "The zip couldn't be made. Try again.");
+    if (job.status === "FAILED") {
+      const error = job.error ?? "The zip couldn't be made. Try again.";
+      toast(error, job.error ? { persist: true } : undefined);
+    }
     if (job.status === "DONE" && job.result) {
-      toast(`${job.result.fileName} is ready.`, {
-        action: { label: "Download", onClick: () => downloadFrom(`/api/downloads/${job.id}`) },
-      });
+      const missing = job.result.missingAttachments ?? 0;
+      if (missing > 0) {
+        toast(
+          `${job.result.fileName} is ready, but ${count(missing, "attached supporting document was", "attached supporting documents were")} missing on disk and omitted. Re-upload ${missing === 1 ? "it" : "them"} on Profile → Documents.`,
+          {
+            persist: true,
+            action: { label: "Download", onClick: () => downloadFrom(`/api/downloads/${job.id}`) },
+          },
+        );
+      } else {
+        toast(`${job.result.fileName} is ready.`, {
+          action: { label: "Download", onClick: () => downloadFrom(`/api/downloads/${job.id}`) },
+        });
+      }
     }
   });
   const zipping = starting || (zip !== null && zip.status !== "DONE" && zip.status !== "FAILED");
@@ -120,7 +137,27 @@ export function DataSection({
     const result = await send(file, false);
     setImporting(false);
     if (!result.ok) return toast(result.error);
-    toast(`Imported. Your previous data is backed up as ${String(result.data.backup)}.`);
+    const missingDocs = typeof result.data.missingProfileDocuments === "number" ? result.data.missingProfileDocuments : 0;
+    const importedDocs =
+      typeof (result.data.incoming as Summary | undefined)?.profileDocuments === "number"
+        ? ((result.data.incoming as Summary).profileDocuments ?? 0)
+        : 0;
+    if (missingDocs > 0) {
+      const importedBit =
+        importedDocs > 0
+          ? `Imported ${count(importedDocs, "uploaded document", "uploaded documents")}, but `
+          : "Imported, but ";
+      const warning = `${importedBit}${count(missingDocs, "uploaded document file is", "uploaded document files are")} missing from the server's data directory. Re-upload ${missingDocs === 1 ? "it" : "them"} on Profile → Documents or copy the profile-documents folder there. Your previous data is backed up as ${String(result.data.backup)}.`;
+      setImportWarning(warning);
+      toast(warning, { persist: true });
+    } else {
+      setImportWarning(null);
+      toast(
+        importedDocs > 0
+          ? `Imported (including ${count(importedDocs, "uploaded document", "uploaded documents")}). Your previous data is backed up as ${String(result.data.backup)}.`
+          : `Imported. Your previous data is backed up as ${String(result.data.backup)}.`,
+      );
+    }
     router.refresh();
   };
 
@@ -163,7 +200,7 @@ export function DataSection({
       <Card padding="none" className="flex flex-col px-7 pt-1.5 pb-2.5">
         <DataRow
           title="Export everything"
-          description="Profile, applications, documents and themes in one JSON file. Handy for backups or moving servers."
+          description="Profile, applications, documents and themes in one JSON file. Uploaded profile document metadata is included; download the files themselves below."
           action={
             <DownloadPdfButton
               variant="secondary"
@@ -205,10 +242,54 @@ export function DataSection({
             </p>
           )}
           {zip?.status === "DONE" && zip.result && (
-            <p>
-              <a href={`/api/downloads/${zip.id}`} download className={buttonClassName("text", "sm", "underline underline-offset-2")}>
-                Download {zip.result.fileName}
-              </a>
+            <>
+              <p>
+                <a href={`/api/downloads/${zip.id}`} download className={buttonClassName("text", "sm", "underline underline-offset-2")}>
+                  Download {zip.result.fileName}
+                </a>
+              </p>
+              {(zip.result.missingAttachments ?? 0) > 0 && (
+                <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+                  {count(zip.result.missingAttachments ?? 0, "attached supporting document was", "attached supporting documents were")} missing from the server&apos;s data directory and omitted from the ZIP. Re-upload {(zip.result.missingAttachments ?? 0) === 1 ? "it" : "them"} on Profile → Documents.
+                </p>
+              )}
+            </>
+          )}
+          {zip?.status === "FAILED" && (
+            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+              {zip.error ?? "The zip couldn't be made. Try again."}
+            </p>
+          )}
+        </DataRow>
+        <DataRow
+          title="Download all uploaded documents"
+          description="Every referral letter, certificate, diploma, or transcript uploaded to your profile, in one ZIP file."
+          action={
+            <DownloadPdfButton
+              variant="secondary"
+              size="sm"
+              href="/api/profile/documents/zip"
+              held={false}
+              progress="Preparing your uploaded documents…"
+              onDownloaded={(response) => {
+                const raw = response.headers.get("x-missing-documents");
+                const missing = raw ? Number.parseInt(raw, 10) : 0;
+                if (Number.isFinite(missing) && missing > 0) {
+                  const message = `${count(missing, "uploaded document file was", "uploaded document files were")} missing from the server's data directory and omitted from the ZIP. Re-upload ${missing === 1 ? "it" : "them"} on Profile → Documents.`;
+                  setMissingDocsZipWarning(message);
+                  toast(message, { persist: true });
+                } else {
+                  setMissingDocsZipWarning(null);
+                }
+              }}
+            >
+              Download ZIP
+            </DownloadPdfButton>
+          }
+        >
+          {missingDocsZipWarning && (
+            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+              {missingDocsZipWarning}
             </p>
           )}
         </DataRow>
@@ -231,7 +312,13 @@ export function DataSection({
               </Button>
             </>
           }
-        />
+        >
+          {importWarning && (
+            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+              {importWarning}
+            </p>
+          )}
+        </DataRow>
         <DataRow
           title="Keep task data for"
           description="What the AI was given and wrote for a task: a posting, your resume's text, drafts you didn't turn into an application. It's kept for reloads and Undo, then deleted. Applications keep their own documents until you delete them."
@@ -280,6 +367,13 @@ export function DataSection({
               The file, exported {new Date(preview.exportedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}, has{" "}
               {describe(preview.incoming)}. It replaces your profile, settings and {describe(preview.current)}. Your current data is
               backed up first.
+              {(preview.incoming.profileDocuments ?? 0) === 0 && (preview.current.profileDocuments ?? 0) > 0 && (
+                <>
+                  {" "}
+                  This export has no uploaded profile documents, so your current{" "}
+                  {count(preview.current.profileDocuments ?? 0, "uploaded document record", "uploaded document records")} will be replaced (a backup is saved first).
+                </>
+              )}
             </>
           }
           confirmLabel="Import and replace"

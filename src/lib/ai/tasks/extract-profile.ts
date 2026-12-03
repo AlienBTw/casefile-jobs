@@ -6,10 +6,16 @@ import { isCountryName } from "@/lib/country-names";
 import { BASICS_FIELDS, sameName, type BasicsField } from "@/lib/profile";
 import { BASICS_LABELS, importedProfileSchema, type ImportedProfile } from "@/lib/profile-import";
 
-import { system, type Task } from "./prompt-parts";
+import { stripHiddenCharacters, system, type Task } from "./prompt-parts";
 import { levelRange } from "@/lib/profile-levels";
+import {
+  displayLink,
+  MAX_PROFILE_LINKS,
+  PROFILE_LINK_LABEL_MAX,
+  validateProfileLinkUrl,
+} from "@/lib/web-link";
 
-const EXTRACT_PROFILE_VERSION = "extract-profile@7";
+const EXTRACT_PROFILE_VERSION = "extract-profile@8";
 
 // What the model returns; code checks every part of it (E4-10).
 const text = z.string().nullable();
@@ -27,14 +33,12 @@ const answerSchema = z.object({
     email: text,
     phone: text,
     dob: text,
-    website: text,
     address: text,
     city: text,
     country: text,
-    linkedin: text,
-    github: text,
     summary: text,
   }),
+  links: z.array(z.object({ label: z.string(), url: z.string() })),
   skills: z.array(z.string()),
   languages: z.array(z.object({ name: z.string(), level: z.enum(LanguageLevel).nullable() })),
   experience: z.array(
@@ -63,7 +67,8 @@ const answerSchema = z.object({
 const INSTRUCTIONS = `You turn the text of a candidate's resume into their profile, as JSON.
 
 Take everything only from the resume: never add, guess or improve facts. Use null, an empty string or an empty list for anything it doesn't say.
-- basics: name; headline (their current title or one-line description); email; phone; dob (date of birth as YYYY-MM-DD, only if the resume gives the full date); website; address (street and number); city; country; linkedin (the URL or handle); github (the URL or handle); summary (their profile or summary paragraph, in their words).
+- basics: name; headline (their current title or one-line description); email; phone; dob (date of birth as YYYY-MM-DD, only if the resume gives the full date); address (street and number); city; country; summary (their profile or summary paragraph, in their words).
+- links: personal links listed on the resume (personal website, portfolio, LinkedIn, GitHub, etc.), in order, each with a short readable label ("Website", "LinkedIn", "GitHub", "Portfolio", …) and its web address (url). Omit email addresses.
 - skills: skills, tools and methods the resume lists or clearly names, each short ("Figma", "Design systems", "User research"), once each.
 - languages: spoken languages with a level: NATIVE, or the CEFR level C2, C1, B2, B1, A2 or A1 ("fluent" is C1, "business" B2, "basic" A2). Use null when no level is given.
 - experience: every role, most recent first. startYear and endYear as four-digit years, startMonth and endMonth as 1–12 (null when only a year is given); current is true when the role hasn't ended ("present", "today"). descriptor: a line under the role's title that describes the company or the role rather than what they did ("Series B fintech, 40 people"), word for word, if there is one. volunteering: true for unpaid volunteer work, such as an entry under a volunteering heading, false for a job. bullets: what they did, one item per point, in the resume's words. skills: the skills from your skills list this role mentions.
@@ -102,7 +107,18 @@ export const extractProfile: Task<{ resume: string; today?: Date }, ImportedProf
 };
 
 /** Basics that must be in the file as they're given (#371); a headline, summary or date of birth may be worded or formatted anew. */
-const LITERAL_BASICS: ReadonlySet<BasicsField> = new Set(["name", "email", "phone", "website", "address", "city", "country", "linkedin"]);
+const LITERAL_BASICS: ReadonlySet<BasicsField> = new Set(["name", "email", "phone", "address", "city", "country"]);
+
+function inferLinkLabel(href: string): string {
+  try {
+    const host = new URL(href).hostname.toLowerCase();
+    if (host === "github.com" || host.endsWith(".github.com")) return "GitHub";
+    if (host === "linkedin.com" || host.endsWith(".linkedin.com")) return "LinkedIn";
+  } catch {
+    // Fallback below
+  }
+  return "Website";
+}
 
 /**
  * The answer as a profile, trusting nothing: dates in range and in the file,
@@ -113,7 +129,7 @@ function checkedProfile(answer: z.infer<typeof answerSchema>, resume: string, to
   const haystack = normalized(resume);
   const inResume = (value: string) => !value.trim() || haystack.includes(normalized(value));
   const missing = (...values: string[]) => values.filter((value) => !inResume(value));
-  const clean = (value: string | null | undefined) => (value ?? "").trim();
+  const clean = (value: string | null | undefined) => stripHiddenCharacters(value ?? "").trim();
   const leftOut: string[] = [];
 
   // A year must be in the file: "2021", or "'21" (#371). A model adds a start year to "…, 2021" otherwise.
@@ -162,6 +178,28 @@ function checkedProfile(answer: z.infer<typeof answerSchema>, resume: string, to
     basics[field] = value;
   }
 
+  const seenLinks = new Set<string>();
+  const links = (answer.links ?? [])
+    .flatMap((entry) => {
+      const rawUrl = clean(entry.url);
+      if (!rawUrl) return [];
+      const checkedUrl = validateProfileLinkUrl(rawUrl);
+      if (!checkedUrl.ok) {
+        leftOut.push(`Link “${rawUrl}”: invalid web address`);
+        return [];
+      }
+      if (!inResume(rawUrl) && !inResume(displayLink(checkedUrl.href))) {
+        leftOut.push(`Link “${rawUrl}”: not in the file`);
+        return [];
+      }
+      const label = (clean(entry.label) || inferLinkLabel(checkedUrl.href)).slice(0, PROFILE_LINK_LABEL_MAX);
+      const dedupeKey = checkedUrl.href.toLowerCase();
+      if (seenLinks.has(dedupeKey)) return [];
+      seenLinks.add(dedupeKey);
+      return [{ label, url: checkedUrl.value }];
+    })
+    .slice(0, MAX_PROFILE_LINKS);
+
   // Skills once each; a role's skill that the list lacks joins the list.
   const skillNames: string[] = [];
   const addSkill = (name: string) => {
@@ -198,6 +236,7 @@ function checkedProfile(answer: z.infer<typeof answerSchema>, resume: string, to
 
   return importedProfileSchema.parse({
     basics,
+    links,
     skills: skillNames.map((name) => ({ name, found: inResume(name) })),
     languages: answer.languages
       .filter((language) => clean(language.name))

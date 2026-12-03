@@ -17,12 +17,15 @@ import {
   dismissFoundPosting,
   loadFullText,
   removeJobSearch,
+  rescanDuplicatePostings,
   restorePosting,
   runJobSearch,
   savePostingForLater,
   showMorePostings,
   splitSameJob,
   startApplicationFrom,
+  startBatchScore,
+  cancelAiBatchAction,
   unsavePosting,
 } from "./actions";
 import { prepareAgentDraft } from "../agent/actions";
@@ -44,6 +47,7 @@ vi.mock("./actions", () => ({
   startApplicationFrom: vi.fn(),
   runJobSearch: vi.fn(),
   removeJobSearch: vi.fn(),
+  rescanDuplicatePostings: vi.fn(),
   showMorePostings: vi.fn(),
   loadFullText: vi.fn(),
   savePostingForLater: vi.fn(),
@@ -54,6 +58,11 @@ vi.mock("./actions", () => ({
   moveBackPostings: vi.fn(),
   removeArchivedPostings: vi.fn(),
   removeAllArchived: vi.fn(),
+  startBatchScore: vi.fn(),
+  startBatchTailor: vi.fn(),
+  cancelAiBatchAction: vi.fn(),
+  retryAiBatchFailed: vi.fn(),
+  getAiBatchStatus: vi.fn(),
 }));
 
 const countries = [
@@ -80,14 +89,14 @@ const posting = (id: string, extra: Partial<ShownPosting> = {}): ShownPosting =>
   ...extra,
 });
 
-const stored = (postings: ShownPosting[], next: string | null = null): StoredSearch => ({
+const stored = (postings: ShownPosting[], next: string | null = null, filtered = 0): StoredSearch => ({
   id: "run-1",
   source: "JSEARCH",
   query,
   ranAt: "today at 14:32",
   postings,
   next,
-  portals: [{ id: "JSEARCH", status: "done", found: postings.length, next, message: null }],
+  portals: [{ id: "JSEARCH", status: "done", found: postings.length, filtered, next, message: null }],
   jobId: null,
 });
 
@@ -240,6 +249,40 @@ describe("the search form", () => {
     const { rerender } = renderScreen();
     rerender(<JobsScreen {...screenProps} query={{ ...query, keywords: "nurse" }} />);
     expect(screen.getByLabelText("What")).toHaveValue("nurse");
+  });
+
+  it("lets users add comma/Enter exclude phrases, remove chips, validate invalid input, and submit excludes", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+    const excludeInput = screen.getByLabelText("Exclude");
+    // Spaces stay part of the phrase; comma commits the phrase.
+    await user.type(excludeInput, "senior manager,");
+    expect(excludeInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Remove exclude keyword senior manager" })).toBeInTheDocument();
+
+    // Enter commits the typed term without submitting the outer form.
+    await user.type(excludeInput, "C++{Enter}");
+    expect(runJobSearch).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Remove exclude keyword C++" })).toBeInTheDocument();
+
+    // Empty / whitespace-only Enter shows an actionable error.
+    await user.type(excludeInput, "   {Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Exclude keywords cannot be empty.");
+
+    // Remove one chip and submit.
+    await user.click(screen.getByRole("button", { name: "Remove exclude keyword senior manager" }));
+    await user.type(excludeInput, "unpaid internship");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(runJobSearch).toHaveBeenCalledWith({
+      query: { ...query, excludeKeywords: ["C++", "unpaid internship"] },
+    });
+  });
+
+  it("clears all exclude chips via Clear all", async () => {
+    const user = userEvent.setup();
+    renderScreen({ query: { ...query, excludeKeywords: ["java", ".NET"] } });
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(screen.queryByRole("button", { name: /Remove exclude keyword/ })).not.toBeInTheDocument();
   });
 });
 
@@ -568,7 +611,9 @@ describe("the same job on several portals (E22-6)", () => {
 
   it("shows a posting once, saying which other portals found it, each with its link", () => {
     renderScreen({ library: { postings: [twice], total: 1, more: false } });
-    expect(screen.getByRole("button", { name: /^Designer a/ })).toHaveTextContent(/Adzuna and FreeHire/);
+    const row = screen.getByRole("button", { name: /^Designer a/ });
+    expect(row).toHaveTextContent(/Adzuna and FreeHire/);
+    expect(row).toHaveTextContent("3 sites");
     const line = screen.getByText(/Found on/);
     expect(line).toHaveTextContent(/^Found on JSearch.*, Adzuna.* and FreeHire.*, as the same job\. Not the same job$/);
     expect(within(line).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(foundOn.map((entry) => entry.url));
@@ -590,6 +635,95 @@ describe("the same job on several portals (E22-6)", () => {
   it("has no Not the same job for a posting found on one portal", () => {
     renderScreen({ library: { postings: [posting("b")], total: 1, more: false } });
     expect(screen.queryByRole("button", { name: "Not the same job" })).not.toBeInTheDocument();
+  });
+
+  it("toggles Show duplicates via URL params and renders duplicate badges/banners", async () => {
+    const user = userEvent.setup();
+    renderScreen({ filters: { ...DEFAULT_FILTERS, portal: "JSEARCH" } });
+    const toggle = screen.getByRole("button", { name: "Show duplicates" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await user.click(toggle);
+    expect(router.push).toHaveBeenLastCalledWith("/jobs?portal=JSEARCH&duplicates=1", { scroll: false });
+
+    const duplicate = posting("dup", {
+      source: "ADZUNA",
+      state: { ...state, postingId: "p-dup", duplicateOf: { postingId: "p-a", portal: "JSEARCH", title: "Designer a" } },
+    });
+    vi.mocked(splitSameJob).mockResolvedValue({ ok: true, data: { count: 1 } });
+    const active = renderScreen({
+      filters: { ...DEFAULT_FILTERS, showDuplicates: true },
+      library: { postings: [duplicate], total: 1, more: false },
+    });
+    const activeToggle = active.getAllByRole("button", { name: "Show duplicates" }).at(-1)!;
+    expect(activeToggle).toHaveAttribute("aria-pressed", "true");
+    await user.click(activeToggle);
+    expect(router.push).toHaveBeenLastCalledWith("/jobs", { scroll: false });
+
+    expect(active.getByRole("button", { name: /^Designer dup/ })).toHaveTextContent("Duplicate");
+    expect(active.getByText(/Duplicate of “Designer a” on JSearch\./)).toBeInTheDocument();
+    await user.click(active.getByRole("button", { name: "Not the same job" }));
+    expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-dup" });
+  });
+
+  it("shows same-portal reposts with distinct link labels, listing count, and Not the same job", async () => {
+    const reposts = [
+      { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/1" },
+      { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/2" },
+    ];
+    const grouped = posting("repost", { url: reposts[0].url, state: { ...state, postingId: "p-repost", foundOn: reposts } });
+    vi.mocked(splitSameJob).mockResolvedValue({ ok: true, data: { count: 1 } });
+    renderScreen({ library: { postings: [grouped], total: 1, more: false } });
+
+    const row = screen.getByRole("button", { name: /^Designer repost/ });
+    expect(row).toHaveTextContent("2 listings");
+    expect(row).toHaveTextContent("JSearch (2 listings)");
+    const line = screen.getByText(/Found on/);
+    expect(within(line).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(reposts.map((entry) => entry.url));
+    expect(screen.getByRole("link", { name: /^JSearch \(1\)/ })).toHaveAttribute("href", reposts[0].url);
+    expect(screen.getByRole("link", { name: /^JSearch \(2\)/ })).toHaveAttribute("href", reposts[1].url);
+
+    await userEvent.click(screen.getByRole("button", { name: "Not the same job" }));
+    expect(splitSameJob).toHaveBeenCalledWith({ postingId: "p-repost" });
+  });
+
+  it("handles split errors without refreshing", async () => {
+    const grouped = posting("err", {
+      state: {
+        ...state,
+        postingId: "p-err",
+        foundOn: [
+          { portal: "JSEARCH", url: "https://www.linkedin.com/jobs/view/1" },
+          { portal: "ADZUNA", url: "https://www.adzuna.de/details/2" },
+        ],
+      },
+    });
+    vi.mocked(splitSameJob).mockResolvedValue({ ok: false, error: "Split failed" });
+    renderScreen({ library: { postings: [grouped], total: 1, more: false } });
+    await userEvent.click(screen.getByRole("button", { name: "Not the same job" }));
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("rescans duplicates from Positions: refreshes on merge, skips refresh on zero, and recovers on failure", async () => {
+    const counts = { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 };
+    vi.mocked(rescanDuplicatePostings).mockResolvedValueOnce({ ok: true, data: { count: 2 } });
+    renderScreen({ counts });
+    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    expect(rescanDuplicatePostings).toHaveBeenCalledWith({});
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+
+    vi.mocked(rescanDuplicatePostings).mockResolvedValueOnce({ ok: true, data: { count: 0 } });
+    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    await waitFor(() => expect(rescanDuplicatePostings).toHaveBeenCalledTimes(2));
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+
+    let rejectRescan!: (err: Error) => void;
+    vi.mocked(rescanDuplicatePostings).mockReturnValueOnce(new Promise((_, reject) => { rejectRescan = reject; }));
+    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    const busy = screen.getByRole("button", { name: "Rescanning…" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    rejectRescan(new Error("network"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rescan duplicates" })).not.toHaveAttribute("aria-disabled"));
+    expect(toast).toHaveBeenCalledWith("Couldn't rescan duplicates. Try again.");
   });
 });
 
@@ -691,5 +825,147 @@ describe("what the job agent found (E22-8)", () => {
   it("says when it found nothing yet", () => {
     renderScreen({ filters: { ...DEFAULT_FILTERS, found: "agent" }, counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
     expect(screen.getByText("Nothing from the job agent here yet. What its runs find lands here, best first.")).toBeInTheDocument();
+  });
+});
+
+describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
+  it("shows minus chips and filtered-out count in SourceBar", () => {
+    const withExcludes = stored([posting("a")], null, 2);
+    withExcludes.query = { ...query, excludeKeywords: ["senior manager", "C++"] };
+    renderScreen({
+      library: { postings: [posting("a")], total: 1, more: false },
+      foundSearch: withExcludes,
+      filters: { ...DEFAULT_FILTERS, found: "run-1" },
+      counts: { open: 1, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 },
+    });
+    const bar = within(screen.getByRole("region", { name: "Search" }));
+    expect(bar.getAllByRole("listitem").map((chip) => chip.textContent)).toContain("minus senior manager, C++");
+    expect(bar.getByText("Searched today at 14:32 · 1 found · 2 filtered out by your excludes")).toBeInTheDocument();
+  });
+
+  it("filters Positions library via Exclude chip, removable pills, Clear excludes, and shows empty state", async () => {
+    const user = userEvent.setup();
+    renderScreen({ counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
+    await user.click(screen.getByRole("button", { name: /^Exclude: / }));
+    const input = screen.getByLabelText("Exclude from list");
+    await user.type(input, "senior manager,");
+    expect(router.push).toHaveBeenLastCalledWith("/jobs?exclude=senior+manager", { scroll: false });
+
+    const second = renderScreen({
+      filters: { ...DEFAULT_FILTERS, exclude: ["senior manager", "C++"] },
+      counts: { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 },
+    });
+    expect(second.getByText(/No postings match with your current excludes \(senior manager, C\+\+\)\. Try removing an excluded term\./)).toBeInTheDocument();
+    await user.click(second.getByRole("button", { name: "Remove exclude filter senior manager" }));
+    expect(router.push).toHaveBeenLastCalledWith("/jobs?exclude=C%2B%2B", { scroll: false });
+    await user.click(second.getByRole("button", { name: "Clear excludes" }));
+    expect(router.push).toHaveBeenLastCalledWith("/jobs", { scroll: false });
+  });
+
+  it("supports multi-select batch toolbar, hides it on Dismissed/Archive, and preserves active batch across filter changes", async () => {
+    const user = userEvent.setup();
+    const first = posting("1");
+    const second = posting("2");
+    vi.mocked(startBatchScore).mockResolvedValue({
+      ok: true,
+      data: {
+        batch: {
+          id: "batch-ui-1",
+          kind: "score",
+          provider: "ANTHROPIC",
+          mode: "cloud_batch",
+          concurrency: 1,
+          status: "SUBMITTED",
+          total: 2,
+          succeeded: 0,
+          failed: 0,
+          jobId: "job-ui-1",
+          error: null,
+          createdAt: "2026-12-02T10:00:00.000Z",
+          finishedAt: null,
+          items: [],
+        },
+      },
+    });
+    vi.mocked(cancelAiBatchAction).mockResolvedValue({
+      ok: true,
+      data: {
+        batch: {
+          id: "batch-ui-1",
+          kind: "score",
+          provider: "ANTHROPIC",
+          mode: "cloud_batch",
+          concurrency: 1,
+          status: "CANCELLED",
+          total: 2,
+          succeeded: 0,
+          failed: 0,
+          jobId: "job-ui-1",
+          error: "Cancelled.",
+          createdAt: "2026-12-02T10:00:00.000Z",
+          finishedAt: "2026-12-02T10:01:00.000Z",
+          items: [
+            { id: "i1", itemKey: "k1", label: "Designer 1", status: "CANCELLED", attempts: 0, error: "Cancelled.", result: null },
+          ],
+        },
+      },
+    });
+
+    const view = renderScreen(showing("open", [first, second], { open: 2 }));
+    const scoreBtn = screen.getByRole("button", { name: "Batch score" });
+    const tailorBtn = screen.getByRole("button", { name: "Batch prepare drafts" });
+    expect(scoreBtn).toBeDisabled();
+    expect(tailorBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+    expect(scoreBtn).toBeEnabled();
+    expect(tailorBtn).toBeEnabled();
+
+    await user.click(scoreBtn);
+    expect(startBatchScore).toHaveBeenCalledWith({
+      postings: [expect.objectContaining({ externalId: "1" }), expect.objectContaining({ externalId: "2" })],
+      profiles: undefined,
+    });
+    expect(await screen.findByText("Batch scoring")).toBeInTheDocument();
+
+    // Changing filters/tab keeps BatchProgressBar visible (lifted above PostingResults).
+    view.rerender(
+      <JobsScreen
+        {...screenProps}
+        filters={{ ...DEFAULT_FILTERS, show: "dismissed" }}
+        library={{ postings: [posting("3", { state: { ...state, dismissed: true } })], total: 1, more: false }}
+        counts={{ open: 2, new: 0, saved: 0, applied: 0, dismissed: 1, archived: 0 }}
+      />,
+    );
+    expect(screen.getByText("Batch scoring")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Batch score" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancelAiBatchAction).toHaveBeenCalledWith({ batchId: "batch-ui-1" });
+    expect(await screen.findByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
+  });
+
+  it("renders initialBatch loaded from server on reload or restart", () => {
+    renderScreen({
+      ...showing("open", [posting("1")], { open: 1 }),
+      initialBatch: {
+        id: "batch-reloaded",
+        kind: "tailor",
+        provider: "LOCAL",
+        mode: "queue",
+        concurrency: 1,
+        status: "PARTIAL",
+        total: 2,
+        succeeded: 1,
+        failed: 1,
+        jobId: "job-reloaded",
+        error: "Casefile Jobs restarted before this batch finished.",
+        createdAt: "2026-12-02T10:00:00.000Z",
+        finishedAt: "2026-12-02T10:05:00.000Z",
+        items: [{ id: "i1", itemKey: "k1", label: "Designer 1", status: "FAILED", attempts: 1, error: "Restarted", result: null }],
+      },
+    });
+    expect(screen.getByText("Batch draft preparation")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
   });
 });

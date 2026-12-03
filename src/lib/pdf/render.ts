@@ -1,10 +1,13 @@
 import "server-only";
 
+import { existsSync } from "node:fs";
+
 import { chromium, type Browser } from "playwright-core";
 
 import { env } from "@/lib/env";
 
 import { printWithDesktopApp } from "./desktop-print";
+import { PdfBrowserError, toPdfBrowserError } from "./errors";
 import { PRINT_TOKEN_HEADER, signPrintToken } from "./print-token";
 
 // PDFs are printed by headless Chromium from the app's own print pages, so
@@ -39,20 +42,57 @@ function appOrigin(): string {
   return `http://localhost:${process.env.PORT ?? 3000}`;
 }
 
-function browser(): Promise<Browser> {
-  if (!pool.browser) {
-    const launching = chromium
-      .launch({
+async function launchBrowser(): Promise<Browser> {
+  const customExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim();
+  if (customExecutable) {
+    if (!existsSync(customExecutable)) {
+      throw PdfBrowserError.missingExecutable("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH does not exist.");
+    }
+    try {
+      return await chromium.launch({
+        executablePath: customExecutable,
         // Docker gives /dev/shm only 64 MB.
         args: ["--disable-dev-shm-usage"],
-      })
-      .then((launched) => {
-        // A crashed or closed browser is replaced on the next render.
-        launched.on("disconnected", () => {
-          if (pool.browser === launching) pool.browser = null;
-        });
-        return launched;
       });
+    } catch (error) {
+      throw toPdfBrowserError(error, true) ?? error;
+    }
+  }
+
+  try {
+    return await chromium.launch({
+      // Docker gives /dev/shm only 64 MB.
+      args: ["--disable-dev-shm-usage"],
+    });
+  } catch (error) {
+    const browserError = toPdfBrowserError(error);
+    if (browserError?.kind === "missing-browser") {
+      // Fall back to Playwright's full Chromium binary if installed with --no-shell.
+      const fullPath = typeof chromium.executablePath === "function" ? chromium.executablePath() : "";
+      if (fullPath && existsSync(fullPath)) {
+        try {
+          return await chromium.launch({
+            executablePath: fullPath,
+            args: ["--disable-dev-shm-usage"],
+          });
+        } catch (fallbackError) {
+          throw toPdfBrowserError(fallbackError) ?? fallbackError;
+        }
+      }
+    }
+    throw browserError ?? error;
+  }
+}
+
+function browser(): Promise<Browser> {
+  if (!pool.browser) {
+    const launching = launchBrowser().then((launched) => {
+      // A crashed or closed browser is replaced on the next render.
+      launched.on("disconnected", () => {
+        if (pool.browser === launching) pool.browser = null;
+      });
+      return launched;
+    });
     launching.catch(() => {
       if (pool.browser === launching) pool.browser = null;
     });

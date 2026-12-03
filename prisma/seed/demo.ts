@@ -29,6 +29,7 @@ type Db = Pick<
   | "$transaction"
   | "profile"
   | "profileField"
+  | "profileLink"
   | "skill"
   | "language"
   | "experience"
@@ -69,6 +70,7 @@ async function hasUserData(db: Db): Promise<boolean> {
     // A headline or summary, or more than one profile (E24-1).
     db.profile.count({ where: { OR: [{ headline: { not: "" } }, { summary: { not: "" } }] } }),
     db.profile.count().then((profiles) => Math.max(0, profiles - 1)),
+    db.profileLink.count(),
     db.skill.count(),
     db.language.count(),
     db.experience.count(),
@@ -106,6 +108,7 @@ export async function seedDemo(
     async (tx) => {
       if (reset) {
         await tx.application.deleteMany();
+        await tx.profileLink.deleteMany();
         await tx.skill.deleteMany();
         await tx.language.deleteMany();
         await tx.experience.deleteMany();
@@ -119,7 +122,7 @@ export async function seedDemo(
       }
 
       // ── Profile ──
-      const { experience, projects, education, publications, skills, languages, references, facts } = sample.profile;
+      const { experience, projects, education, publications, skills, languages, references, facts, links } = sample.profile;
       // One profile (E24-1): the first, named after its headline, and no other; the shared basics in ProfileField.
       const { headline, summary } = demoProfile().basics;
       const first = await tx.profile.findFirst({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }], select: { id: true } });
@@ -134,6 +137,10 @@ export async function seedDemo(
         data: Object.entries(fieldsFromBasics(demoProfile().basics)).flatMap(([key, value]) =>
           value === null ? [] : [{ key, value }],
         ),
+      });
+      await tx.profileLink.deleteMany();
+      await tx.profileLink.createMany({
+        data: links.map(({ label, url }, sort) => ({ label, url, sort })),
       });
 
       const skillIds = new Map<string, string>();

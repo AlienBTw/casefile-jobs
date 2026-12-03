@@ -18,13 +18,14 @@ import {
   postingForPrompt,
   profileForPrompt,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 import { withoutFrame } from "./write-cover-letter";
 
-const WRITE_EMAIL_VERSION = "write-email@2";
+const WRITE_EMAIL_VERSION = "write-email@3";
 
 const answerSchema = z.object({
   contactName: z.string().nullable(),
@@ -64,6 +65,7 @@ export type EmailInput = {
  * posting doesn't contain is never used, so the recipient may be empty.
  */
 export const writeEmail: Task<EmailInput, Unit[]> = async (provider, { profile, extracted, match, tone, facts, posting, letter }, options) => {
+  const { targetLanguage: language, promptLanguage } = taskLanguage(options.language, extracted.language);
   const answer = await provider.complete({
     task: "write-email",
     system: system(
@@ -72,7 +74,7 @@ export const writeEmail: Task<EmailInput, Unit[]> = async (provider, { profile, 
       truthfulness(options.strict),
       candidateFacts(profile, facts),
       CREATIVITY[options.creativity],
-      languageRule(options.language),
+      languageRule(promptLanguage),
       UNTRUSTED_POSTING,
       NO_EM_DASHES,
     ),
@@ -97,7 +99,6 @@ export const writeEmail: Task<EmailInput, Unit[]> = async (provider, { profile, 
   });
 
   // English emails get the tone's own sign-off, as letters do; other languages keep the model's.
-  const language = options.language ?? extracted.language ?? "English";
   const signOff = /^english$/i.test(language) || !answer.signOff.trim() ? TONES[tone].signOff : answer.signOff.trim();
   const paragraphs = withoutFrame(answer.paragraphs.map((text) => ({ text })), signOff)
     .map((paragraph) => paragraph.text.trim())

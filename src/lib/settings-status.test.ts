@@ -6,7 +6,7 @@ import { portalTrouble, problemsBanner, settingsStatus, type StatusInputs } from
 
 const now = new Date("2026-11-17T10:00:00Z");
 const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
-const answer = (id: string, status: SearchPortal["status"], problem?: string, message: string | null = null): SearchPortal => ({ id: id as SearchPortal["id"], status, found: 0, next: null, message, problem });
+const answer = (id: string, status: SearchPortal["status"], problem?: string, message: string | null = null): SearchPortal => ({ id: id as SearchPortal["id"], status, found: 0, filtered: 0, next: null, message, problem });
 
 const healthy: StatusInputs = {
   now,
@@ -15,6 +15,7 @@ const healthy: StatusInputs = {
   scoring: { name: "Your AI model", problem: null, scoredThisMonth: 412 },
   jobs: { portals: [{ id: "JSEARCH", name: "JSearch", on: true, setupProblem: null }, { id: "ADZUNA", name: "Adzuna", on: true, setupProblem: null }, { id: "FREEHIRE", name: "FreeHire", on: false, setupProblem: null }], runs: [] },
   agent: { enabled: true, searches: 3, hour: 7, maxDrafts: 2, nextRun: "tomorrow, 07:00", lastRun: { at: daysAgo(1), failed: false, message: "Found 4." }, setupProblem: null },
+  recruiter: { hunter: false, apollo: false, savedCount: 0 },
   google: { status: "connected", email: "jane@example.com", canRead: true, canUseCalendar: true, lastSync: "today at 09:56", problem: null },
   notifications: { channels: [{ name: "Email", summary: "jane@example.com", paused: false }], lastSent: "Draft ready, 17 Nov, 07:06" },
   connector: { on: false },
@@ -46,7 +47,7 @@ describe("settingsStatus (E34-1)", () => {
   it("is all on when everything works, with a state, a meta and a note for each", () => {
     const status = settingsStatus(healthy);
     expect(Object.fromEntries(Object.entries(status).map(([id, section]) => [id, section.tone]))).toEqual({
-      ai: "on", documents: "on", scoring: "on", jobs: "on", agent: "on", google: "on", notifications: "on", connector: "off", data: "on", about: "on",
+      ai: "on", documents: "on", scoring: "on", jobs: "on", agent: "on", recruiter: "off", google: "on", notifications: "on", connector: "off", data: "on", about: "on",
     });
     expect(status.ai).toMatchObject({ state: "Anthropic · claude-sonnet-5-5 · tested 1.4 s", meta: "Your profile leaves the server when it writes", note: "Anthropic · claude-sonnet-5-5" });
     expect(status.documents.state).toBe("A4 · English · warm tone");
@@ -105,7 +106,26 @@ describe("settingsStatus (E34-1)", () => {
     expect(keyless).toMatchObject({ tone: "look", note: "Adzuna needs its key", problem: { fix: "Fix Adzuna" } });
     const quota = settingsStatus({ ...healthy, jobs: { ...healthy.jobs, runs: [{ at: daysAgo(1), portals: [answer("JSEARCH", "skipped", "quota")] }] } }).jobs;
     expect(quota.problem?.summary).toBe("JSearch is out of searches");
+    const capProblem = "The agent needs 2 requests to JSearch per run, which exceeds your daily cap of 1 per portal. Raise the cap or disable a search in Settings → Job agent.";
+    const capped = settingsStatus({ ...healthy, agent: { ...healthy.agent, nextRun: null, capProblem } });
+    expect(capped.agent).toMatchObject({
+      tone: "look",
+      note: "Cap too low",
+      meta: capProblem,
+      problem: { summary: "enabled searches exceed the per-portal daily cap", fix: "Adjust in Settings → Job agent" },
+    });
+    expect(`${capped.agent.meta} ${capped.agent.note}`).not.toMatch(/Next run|Waiting for its first run/);
+    expect(problemsBanner(capped)).toEqual({
+      title: "One thing to look at.",
+      summary: "Enabled searches exceed the per-portal daily cap.",
+      fix: { label: "Adjust in Settings → Job agent", section: "agent" },
+    });
     expect(settingsStatus({ ...healthy, agent: { ...healthy.agent, setupProblem: "Switch on a portal first." } }).agent).toMatchObject({ tone: "look", meta: "Switch on a portal first." });
+    expect(settingsStatus({ ...healthy, agent: { ...healthy.agent, scheduleMode: "interval", intervalMinutes: 60 } }).agent).toMatchObject({
+      tone: "on",
+      state: "3 searches, every 1 hour · up to 2 drafts",
+      note: "On · every 1 hour",
+    });
     expect(settingsStatus({ ...healthy, data: { ...healthy.data, problem: "The disk is full." } }).data).toMatchObject({ tone: "look", note: "Backup failed" });
     expect(problemsBanner(settingsStatus({ ...healthy, about: { ...healthy.about, update: "1.16.0" } }))).toEqual({ title: "One thing to look at.", summary: "Casefile Jobs 1.16.0 is out.", fix: { label: "See what's new", section: "about" } });
   });

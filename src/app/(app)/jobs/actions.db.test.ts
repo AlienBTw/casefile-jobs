@@ -13,10 +13,13 @@ import {
   loadFullText,
   removeJobSearch,
   restorePosting,
+  retryAiBatchFailed,
   runJobSearch,
   savePostingForLater,
   showMorePostings,
   startApplicationFrom,
+  startBatchScore,
+  startBatchTailor,
   startScoringPosting,
   unsavePosting,
 } from "./actions";
@@ -33,7 +36,18 @@ vi.mock("@/lib/auth/session", () => ({
 }));
 vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32) } }));
 const ai = vi.hoisted(() => ({ ready: true }));
-vi.mock("@/lib/ai/config", () => ({ isAiConfigured: async () => ai.ready, isAiUsable: async () => ai.ready }));
+vi.mock("@/lib/ai/config", () => ({
+  isAiConfigured: async () => ai.ready,
+  isAiUsable: async () => ai.ready,
+  loadAiConfig: async () => ({
+    provider: "LOCAL",
+    baseUrl: "http://localhost:11434",
+    model: "llama3",
+    apiKey: null,
+    apiKeyProblem: null,
+    timeoutMs: 30_000,
+  }),
+}));
 vi.mock("@/lib/jobs/runner", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/jobs/runner")>()),
   startJob: vi.fn(async () => "score-job"),
@@ -163,5 +177,74 @@ describe("Score (#208)", () => {
     await saveSettings({ typesafeKeyEnc: encryptSecret(TYPESAFE_KEY, "ts_secret") });
     expect(await startScoringPosting({ posting })).toEqual({ ok: true, data: { jobId: "score-job" } });
     expect(startJob).toHaveBeenLastCalledWith(expect.objectContaining({ type: "posting-score" }), { posting }, { key: "posting-score:JSEARCH:job-1" });
+  });
+
+  it("resolves merged duplicates to the canonical posting for scoring and starting applications", async () => {
+    const { startJob } = await import("@/lib/jobs/runner");
+    const canonical = await prisma().posting.create({
+      data: { source: "FREEHIRE", externalId: "fh-1", title: "UX Researcher", company: "Northwind Studio", place: "Berlin", description: "Canonical text.", complete: true },
+    });
+    await prisma().posting.create({
+      data: { source: "JSEARCH", externalId: "job-1", title: "UX Researcher", company: "Northwind Studio", place: "Berlin", description: "Duplicate text.", complete: true, mergedIntoId: canonical.id },
+    });
+
+    const running = await prisma().job.create({ data: { type: "posting-score", key: "posting-score:FREEHIRE:fh-1", status: "RUNNING", input: { posting } } });
+    expect(await startScoringPosting({ posting })).toEqual({ ok: true, data: { jobId: running.id } });
+
+    await prisma().job.delete({ where: { id: running.id } });
+    expect(await startScoringPosting({ posting })).toEqual({ ok: true, data: { jobId: "score-job" } });
+    expect(startJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "posting-score" }),
+      { posting: expect.objectContaining({ source: "FREEHIRE", externalId: "fh-1" }) },
+      { key: "posting-score:FREEHIRE:fh-1" },
+    );
+
+    expect(await startApplicationFrom({ posting })).toEqual({ ok: true, data: { postingId: canonical.id } });
+  });
+});
+
+describe("AI batch server actions", () => {
+  it("startBatchScore filters out profiles without target levels and enforces the 100-item cap", async () => {
+    await prisma().profile.update({
+      where: { id: TEST_PROFILE_ID },
+      data: { levelFrom: "senior", levelTo: "senior" },
+    });
+    const unconfigured = await prisma().profile.create({ data: { name: "Empty Profile" } });
+
+    const res = await startBatchScore({ postings: [posting], profiles: "all" });
+    expect(res.ok).toBe(true);
+    if (res.ok && "batch" in res.data) {
+      expect(res.data.batch.total).toBe(1);
+      expect(res.data.batch.items[0].itemKey).toContain(TEST_PROFILE_ID);
+      expect(res.data.batch.items[0].itemKey).not.toContain(unconfigured.id);
+    }
+
+    // With 2 configured profiles and 51 postings, total items = 102 > 100 cap.
+    await prisma().profile.update({
+      where: { id: unconfigured.id },
+      data: { levelFrom: "mid", levelTo: "mid" },
+    });
+    const many = Array.from({ length: 51 }, (_, i) => ({ ...posting, externalId: `job-${i}` }));
+    const capped = await startBatchScore({ postings: many, profiles: "all" });
+    expect(capped).toEqual({ ok: false, error: expect.stringContaining("at most 100 posting-profile items") });
+  });
+
+  it("startBatchTailor uses settings.documentsToWrite when write is omitted", async () => {
+    await saveSettings({ documentsToWrite: "resume" });
+    const res = await startBatchTailor({ postings: [posting] });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const row = await prisma().aiBatchItem.findFirst({ where: { batchId: res.data.batch.id } });
+      expect((row?.input as { write?: string }).write).toBe("resume");
+    }
+  });
+
+  it("retryAiBatchFailed refuses to retry an already-active batch", async () => {
+    const res = await startBatchTailor({ postings: [posting] });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const retry = await retryAiBatchFailed({ batchId: res.data.batch.id });
+      expect(retry).toEqual({ ok: false, error: "This batch is already running." });
+    }
   });
 });

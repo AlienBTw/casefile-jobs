@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Casefile Jobs · Your job search, on your own server</title>
-  <meta name="description" content="Casefile Jobs is a free, self-hosted job search app built on Dossier. One profile, a tailored resume and cover letter for every job, written only from facts in your profile, and every application tracked from draft to offer.">
+  <meta name="description" content="Casefile Jobs is a free, self-hosted job search app. One profile, a tailored resume and cover letter for every job, written only from facts in your profile, and every application tracked from draft to offer.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#eeebe4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
@@ -40,7 +40,7 @@
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
-      <symbol id="i-mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="14.08" style="fill:var(--mark-bg)"/><path style="fill:var(--mark-fg)" fill-rule="evenodd" clip-rule="evenodd" d="M18 18h11l4 5h13a3 3 0 0 1 3 3v18a3 3 0 0 1-3 3H18a3 3 0 0 1-3-3V21a3 3 0 0 1 3-3Zm4 13v2.5h20V31H22Zm0 6v2.5h13V37H22Z"/></symbol>
+      <symbol id="i-mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="14.08" style="fill:var(--mark-bg)"/><path style="fill:var(--mark-fg)" transform="matrix(0.02844 0 0 -0.02844 12.163 51.624)" d="M873 80Q947 80 1014.0 92.0Q1081 104 1154 132L1101 91L1253 370H1307L1271 55Q1197 21 1084.5 -0.5Q972 -22 845 -22Q673 -22 533.5 23.5Q394 69 294.5 157.0Q195 245 141.5 371.0Q88 497 88 658Q88 870 183.0 1028.5Q278 1187 456.0 1274.5Q634 1362 882 1362Q945 1362 1007.0 1354.5Q1069 1347 1154 1327L1093 1314L1220 1402H1245L1306 931L1255 920L1078 1231L1132 1175Q1049 1223 981.0 1241.0Q913 1259 835 1259Q705 1259 605.5 1223.5Q506 1188 439.5 1120.5Q373 1053 339.0 955.5Q305 858 305 734Q305 575 347.5 453.0Q390 331 466.5 248.0Q543 165 647.0 122.5Q751 80 873 80Z"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
       <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></symbol>
       <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
@@ -130,18 +130,26 @@
 
       <div class="wrap hero__stage">
         <div class="theatre" data-theatre>
-          <div class="player" data-player data-parallax-root>
-            <a class="player__poster" href="https://youtu.be/kygD5cApjqA" data-video-play>
+          <div class="player" id="tour-video" data-player data-parallax-root>
+            <video
+              data-tour-video
+              src="tour.mp4"
+              poster="tour-poster.jpg"
+              controls
+              preload="metadata"
+              playsinline
+              aria-label="Casefile Jobs product tour: from first run and profile to tailored resumes, recruiter contacts, inbox, and calendar"
+            ></video>
+            <button type="button" class="player__poster" data-video-play aria-label="Play the tour video">
               <img class="player__shot" src="images/application.png" width="2880" height="1800" alt="" fetchpriority="high">
               <span class="player__copy">
-                <span class="player__eyebrow">The tour <i aria-hidden="true"></i> 3:25</span>
+                <span class="player__eyebrow">The tour <i aria-hidden="true"></i> 1:03</span>
                 <span class="player__title">From install to your first <em>tailored resume.</em></span>
               </span>
-              <span class="player__play">
+              <span class="player__play" aria-hidden="true">
                 <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
-                <span class="sr-only">Play the video</span>
               </span>
-            </a>
+            </button>
           </div>
 
           <div class="float float--funnel" data-parallax="-0.06" aria-hidden="true">
@@ -170,16 +178,17 @@
         </div>
 
         <ol class="chapters" aria-label="Chapters in the video">
-          <li><a href="https://youtu.be/kygD5cApjqA" data-video-play data-start="0"><span>0:00</span>Install</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=53" data-video-play data-start="53"><span>0:53</span>Choose a model</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=77" data-video-play data-start="77"><span>1:17</span>Import a resume</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=108" data-video-play data-start="108"><span>1:48</span>Paste a posting</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=135" data-video-play data-start="135"><span>2:15</span>Tailored resume</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=150" data-video-play data-start="150"><span>2:30</span>Letter and email</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=162" data-video-play data-start="162"><span>2:42</span>Themes</a></li>
-          <li><a href="https://youtu.be/kygD5cApjqA?t=174" data-video-play data-start="174"><span>2:54</span>Board and calendar</a></li>
+          <li><a href="#tour-video" data-video-play data-start="0"><span>0:00</span>Sign in &amp; settings</a></li>
+          <li><a href="#tour-video" data-video-play data-start="8"><span>0:08</span>Profile</a></li>
+          <li><a href="#tour-video" data-video-play data-start="15"><span>0:15</span>Resume &amp; ATS</a></li>
+          <li><a href="#tour-video" data-video-play data-start="22"><span>0:22</span>Find jobs</a></li>
+          <li><a href="#tour-video" data-video-play data-start="27"><span>0:27</span>New application</a></li>
+          <li><a href="#tour-video" data-video-play data-start="36"><span>0:36</span>Tailored docs</a></li>
+          <li><a href="#tour-video" data-video-play data-start="47"><span>0:47</span>Recruiter contacts</a></li>
+          <li><a href="#tour-video" data-video-play data-start="52"><span>0:52</span>Board &amp; inbox</a></li>
         </ol>
-        <p class="player__note">The video plays from YouTube, and nothing loads from there until you press play. <a href="https://youtu.be/kygD5cApjqA">Watch it on YouTube</a></p>
+        <p class="player__error" data-video-error role="status"></p>
+        <p class="player__note">Self-hosted tour recorded with demo data. <a href="tour.mp4" download="casefile-jobs-tour.mp4">Download MP4</a></p>
       </div>
 
       <div class="wrap models">
@@ -234,7 +243,7 @@
             <div class="window">
               <div class="window__bar">
                 <span class="window__dots"><i></i><i></i><i></i></span>
-                <span class="window__url">dossier.example.com</span>
+                <span class="window__url">casefile.example.com</span>
               </div>
               <div class="window__frames">
                 <img class="is-active" data-frame="0" src="images/profile.png" width="2880" height="1800" loading="lazy" alt="">
@@ -409,11 +418,11 @@
           <div class="window window--gallery">
             <div class="window__bar" aria-hidden="true">
               <span class="window__dots"><i></i><i></i><i></i></span>
-              <span class="window__url">dossier.example.com</span>
+              <span class="window__url">casefile.example.com</span>
             </div>
             <figure role="tabpanel" id="panel-tour" aria-labelledby="tab-tour">
-              <img src="images/demo.gif" width="1280" height="800" loading="lazy" alt="Casefile Jobs in use: the dashboard, dragging a card on the board, a new application from a pasted posting, refining the tailored resume in the chat, the cover letter, and switching resume themes">
-              <figcaption>The dashboard, the board, a new application from a pasted posting, refining it in the chat, and switching themes. Played at 1.2× speed with a stand-in AI that answers at once.</figcaption>
+              <img src="images/application-recruiter.png" width="1440" height="900" loading="lazy" alt="Application detail page in Casefile Jobs showing the Recruiter and hiring contacts card">
+              <figcaption>Application detail in Casefile Jobs, showing application facts and the recruiter &amp; hiring contacts finder.</figcaption>
             </figure>
             <figure role="tabpanel" id="panel-board" aria-labelledby="tab-board" hidden>
               <img src="images/applications.png" width="3360" height="1800" loading="lazy" alt="The applications board, with columns from draft to offer">
@@ -553,7 +562,7 @@
       <div class="wrap finale__inner reveal">
         <svg class="mark mark--large" width="64" height="64" aria-hidden="true"><use href="#i-mark"/></svg>
         <h2 class="display" id="finale-title">Your next application starts here.</h2>
-        <p>Free, open source under AGPL-3.0, built on top of <a href="https://github.com/AienTech/dossier">Dossier by AienTech</a>.</p>
+        <p>Free software under the <a href="https://github.com/AlienBTw/casefile-jobs/blob/main/LICENSE">GNU AGPL-3.0</a>.</p>
         <div class="actions">
           <a class="button button--primary" href="#install">
             Install Casefile Jobs
@@ -583,7 +592,6 @@
           <li><a href="https://github.com/AlienBTw/casefile-jobs">Source code</a></li>
           <li><a href="https://github.com/AlienBTw/casefile-jobs/releases">Releases</a></li>
           <li><a href="https://github.com/AlienBTw/casefile-jobs/issues/new/choose">Report a bug</a></li>
-          <li><a href="https://github.com/AienTech/dossier">Upstream Dossier</a></li>
         </ul>
       </nav>
       <nav aria-label="Documentation">
@@ -606,7 +614,7 @@
       </nav>
     </div>
     <div class="wrap footer__base">
-      <p>This page sets no cookies and loads no fonts or scripts from other sites. The video comes from YouTube, only once you press play.</p>
+      <p>This page sets no cookies and loads no fonts, scripts, or video from other sites.</p>
     </div>
   </footer>
 </body>

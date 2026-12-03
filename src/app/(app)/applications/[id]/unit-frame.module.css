@@ -118,17 +118,20 @@
 }
 
 /* In the margin before the unit, so it doesn't move the text. */
-.check {
+.indicators {
   position: absolute;
   inset-inline-end: calc(100% + var(--u) * 12);
   top: 0.1em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 /* App UI, in pixels: a paged preview shrinks the page from the paper's size
    (--preview-scale, document.module.css), so zoom undoes that here. */
 .toolbar,
 .status,
-.check {
+.indicators {
   zoom: calc(1 / var(--preview-scale, 1));
 }
 

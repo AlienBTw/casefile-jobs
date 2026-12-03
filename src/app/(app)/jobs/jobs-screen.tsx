@@ -7,12 +7,18 @@ import { useEffect, useId, useRef, useState, useTransition, type FormEvent } fro
 import { Search, SlidersHorizontal } from "lucide-react";
 
 import { ArbeitsagenturNote } from "@/components/arbeitsagentur-note";
-import { FilterChip, FilterChips, listingScreen, type ListingTab, ListingTabs, SourceBar } from "@/components/listing";
+import { BatchProgressBar } from "@/components/batch-progress-bar";
+import { FilterChip, FilterChips, FilterToggle, listingScreen, type ListingTab, ListingTabs, SourceBar } from "@/components/listing";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
+import { RemovableChip } from "@/components/ui/chip";
+import { Input } from "@/components/ui/input";
+import type { BatchView } from "@/lib/ai/batch/runner";
+import type { JobView } from "@/lib/jobs/runner";
 import { cn } from "@/lib/cn";
 import type { Country } from "@/lib/job-search/countries";
+import { parseExcludeInput, validateExcludeKeywords } from "@/lib/job-search/excludes";
 import {
   describeSearch,
   FOUND_BY_AGENT,
@@ -36,7 +42,18 @@ import { knownPortals, sourceInfo } from "@/lib/job-search/sources";
 import { useJob } from "@/hooks/use-job";
 import { COVERS, COVERS_LABELS } from "@/lib/posting-coverage";
 
-import { acceptArbeitsagenturNote, markAllPostingsSeen, removeJobSearch, retryPortalSearch, runJobSearch, showMorePostings } from "./actions";
+import {
+  acceptArbeitsagenturNote,
+  cancelAiBatchAction,
+  getAiBatchStatus,
+  markAllPostingsSeen,
+  removeJobSearch,
+  rescanDuplicatePostings,
+  retryAiBatchFailed,
+  retryPortalSearch,
+  runJobSearch,
+  showMorePostings,
+} from "./actions";
 import { PostingResults } from "./posting-results";
 import { countryCoverage, RemoteOnlyField, SearchFields } from "./search-fields";
 
@@ -72,7 +89,17 @@ export type JobsScreenProps = {
   profiles?: { id: string; name: string }[];
   /** The URL asks for a search: the form opens with it (E32-3). */
   editing?: boolean;
+  /** Active or recent AI batch loaded on the server so it survives reloads, filter changes, and restarts. */
+  initialBatch?: BatchView | null;
 };
+
+const DISMISSED_BATCH_KEY = "casefile:dismissedBatchId";
+const ACTIVE_BATCH_STATUSES = new Set(["QUEUED", "SUBMITTED", "RUNNING"]);
+
+function BatchJobWatcher({ jobId, onChange }: { jobId: string; onChange: (job: JobView<unknown>) => void }) {
+  useJob<unknown>(jobId, 0, onChange);
+  return null;
+}
 
 const SETTINGS_HREF = "/settings?section=jobs";
 
@@ -97,6 +124,7 @@ export function JobsScreen({
   today,
   profiles = [],
   editing: editingAsked = false,
+  initialBatch = null,
 }: JobsScreenProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -104,6 +132,72 @@ export function JobsScreen({
   const [editing, setEditing] = useState(editingAsked || (searches.length === 0 && !foundSearch));
   // A search that didn't work, with what was asked, for Try again.
   const [failed, setFailed] = useState<{ problem: Problem; query: SearchQuery } | null>(null);
+  const [activeBatch, setActiveBatch] = useState<BatchView | null>(initialBatch);
+  const [seenInitial, setSeenInitial] = useState(initialBatch);
+  if (initialBatch !== seenInitial) {
+    setSeenInitial(initialBatch);
+    if (initialBatch) {
+      setActiveBatch((current) => {
+        if (!current || current.id === initialBatch.id) return initialBatch;
+        return ACTIVE_BATCH_STATUSES.has(current.status) ? current : initialBatch;
+      });
+    }
+  }
+  const [dismissedBatchId, setDismissedBatchId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.sessionStorage.getItem(DISMISSED_BATCH_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [batchStep, setBatchStep] = useState<string | null>(null);
+
+  const visibleBatch =
+    activeBatch && (ACTIVE_BATCH_STATUSES.has(activeBatch.status) || activeBatch.id !== dismissedBatchId) ? activeBatch : null;
+
+  const batchJobChanged = (job: JobView<unknown>) => {
+    setBatchStep(job.step);
+    if (!activeBatch) return;
+    void getAiBatchStatus({ batchId: activeBatch.id }).then((res) => {
+      if (res.ok) setActiveBatch(res.data.batch);
+      if (job.status === "DONE" || job.status === "FAILED") router.refresh();
+    });
+  };
+
+  const cancelActiveBatch = async () => {
+    if (!activeBatch) return;
+    const res = toastResult(await cancelAiBatchAction({ batchId: activeBatch.id }));
+    if (res.ok && res.data.batch) setActiveBatch(res.data.batch);
+  };
+
+  const retryActiveBatch = async () => {
+    if (!visibleBatch) return;
+    const res = toastResult(await retryAiBatchFailed({ batchId: visibleBatch.id }));
+    if (res.ok && res.data.batch) {
+      try {
+        window.sessionStorage.removeItem(DISMISSED_BATCH_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+      setDismissedBatchId(null);
+      setActiveBatch(res.data.batch);
+      setBatchStep(null);
+    }
+  };
+
+  const dismissActiveBatch = () => {
+    if (visibleBatch && !ACTIVE_BATCH_STATUSES.has(visibleBatch.status)) {
+      try {
+        window.sessionStorage.setItem(DISMISSED_BATCH_KEY, visibleBatch.id);
+      } catch {
+        // Ignore storage errors.
+      }
+      setDismissedBatchId(visibleBatch.id);
+    }
+    setActiveBatch(null);
+    setBatchStep(null);
+  };
 
   // Each search is kept and gets its own history entry, so Back returns to it without asking the portal again.
   const run = (next: SearchQuery) =>
@@ -126,28 +220,37 @@ export function JobsScreen({
   };
 
   const searched = foundSearch?.query;
+  const totalFiltered = foundSearch?.portals.reduce((sum, portal) => sum + portal.filtered, 0) ?? 0;
   const radius = foundSearch ? sourceInfo(foundSearch.source).radius && foundSearch.query.radiusKm !== null : false;
   const empty = missingSearch
     ? "That search is no longer kept. Search again, or choose another under Found by."
-    : filters.tab === "archive"
-      ? counts.archived === 0
-        ? `Nothing in the Archive. A posting you don't save, apply for or dismiss moves here ${archiveDays} days after a search last found it.`
-        : "No postings in the Archive fit these filters."
-    : searched && foundSearch.postings.length === 0
-      ? radius
-        ? `No postings for “${searched.keywords}”${searched.place ? ` within ${searched.radiusKm} km of ${searched.place}` : ""}. Try a bigger radius or fewer words.`
-        : `No postings for “${searched.keywords}”${searched.place ? ` in ${searched.place}` : ""}. Try fewer words.`
-    : filters.found === FOUND_BY_AGENT && filters.show === "open"
-      ? "Nothing from the job agent here yet. What its runs find lands here, best first."
-    : filters.show === "saved"
-      ? "Nothing saved yet. Save a posting to keep it here."
-      : filters.show === "dismissed"
-        ? "Nothing dismissed. Postings you dismiss never come back, from any search, and wait here."
-        : filters.show === "new"
-          ? "Nothing new. Every posting here has been opened."
-          : counts.open === 0
-            ? "Search for a role, a skill or a company. Every posting a search finds lands here, once, so you can come back to it without spending another search."
-            : "No postings fit these filters.";
+    : filters.tab === "archive" && counts.archived === 0
+      ? `Nothing in the Archive. A posting you don't save, apply for or dismiss moves here ${archiveDays} days after a search last found it.`
+      : filters.exclude.length > 0
+        ? searched
+          ? `No postings for “${searched.keywords}” with your current excludes (${filters.exclude.join(", ")}). Try removing an excluded term.`
+          : `No postings match with your current excludes (${filters.exclude.join(", ")}). Try removing an excluded term.`
+        : filters.tab === "archive"
+          ? "No postings in the Archive fit these filters."
+          : searched && foundSearch.postings.length === 0
+            ? totalFiltered > 0
+              ? `No postings left for “${searched.keywords}” — ${totalFiltered === 1 ? "1 posting was" : `${totalFiltered} postings were`} filtered out by your excludes (${searched.excludeKeywords.join(", ")}). Try removing an excluded term and searching again.`
+              : searched.excludeKeywords.length > 0
+                ? `No postings for “${searched.keywords}”${searched.place ? ` in ${searched.place}` : ""}. Try fewer words or removing an excluded term.`
+                : radius
+                  ? `No postings for “${searched.keywords}”${searched.place ? ` within ${searched.radiusKm} km of ${searched.place}` : ""}. Try a bigger radius or fewer words.`
+                  : `No postings for “${searched.keywords}”${searched.place ? ` in ${searched.place}` : ""}. Try fewer words.`
+            : filters.found === FOUND_BY_AGENT && filters.show === "open"
+              ? "Nothing from the job agent here yet. What its runs find lands here, best first."
+              : filters.show === "saved"
+                ? "Nothing saved yet. Save a posting to keep it here."
+                : filters.show === "dismissed"
+                  ? "Nothing dismissed. Postings you dismiss never come back, from any search, and wait here."
+                  : filters.show === "new"
+                    ? "Nothing new. Every posting here has been opened."
+                    : counts.open === 0
+                      ? "Search for a role, a skill or a company. Every posting a search finds lands here, once, so you can come back to it without spending another search."
+                      : "No postings fit these filters.";
 
   const asked = foundSearch?.query ?? query;
   const countryName = countries.find((country) => country.code === asked.country)?.name ?? asked.country.toUpperCase();
@@ -172,7 +275,13 @@ export function JobsScreen({
             label="Search"
             icon={<Search size={16} />}
             chips={searchChips(asked, countryName, foundSearch?.source ?? sources[0])}
-            note={foundSearch ? `Searched ${foundSearch.ranAt}${portals > 1 ? ` · ${portals} portals` : ""} · ${foundSearch.postings.length} found` : searches.length > 0 ? null : "Not searched yet"}
+            note={
+              foundSearch
+                ? `Searched ${foundSearch.ranAt}${portals > 1 ? ` · ${portals} portals` : ""} · ${foundSearch.postings.length} found${totalFiltered > 0 ? ` · ${totalFiltered} filtered out by your excludes` : ""}`
+                : searches.length > 0
+                  ? null
+                  : "Not searched yet"
+            }
             actions={
               <>
                 <Button variant="secondary" size="sm" aria-expanded={editing} onClick={() => setEditing(!editing)}>
@@ -198,6 +307,20 @@ export function JobsScreen({
         {foundSearch && <FoundSearch search={foundSearch} />}
       </div>
       <LibraryBar filters={filters} searches={searches} counts={counts} countries={countries} archiveDays={archiveDays} profiles={profiles} />
+      {visibleBatch?.jobId && ACTIVE_BATCH_STATUSES.has(visibleBatch.status) && (
+        <BatchJobWatcher key={`batch-${visibleBatch.jobId}`} jobId={visibleBatch.jobId} onChange={batchJobChanged} />
+      )}
+      {visibleBatch && (
+        <div className="px-5">
+          <BatchProgressBar
+            batch={visibleBatch}
+            stepText={batchStep}
+            onCancel={() => void cancelActiveBatch()}
+            onRetryFailed={() => void retryActiveBatch()}
+            onDismiss={dismissActiveBatch}
+          />
+        </div>
+      )}
       <div className={cn("flex flex-1 flex-col motion-safe:transition-opacity lg:min-h-[360px]", pending && "opacity-60")} aria-busy={pending || undefined}>
         <PostingResults
           // New filters start the list over; a refresh (a portal answering, More, Mark all as seen) only updates it.
@@ -210,6 +333,16 @@ export function JobsScreen({
           today={today}
           scoreInClaude={scoreInClaude}
           profiles={profiles}
+          onBatchStarted={(batch) => {
+            try {
+              window.sessionStorage.removeItem(DISMISSED_BATCH_KEY);
+            } catch {
+              // Ignore storage errors.
+            }
+            setDismissedBatchId(null);
+            setActiveBatch(batch);
+            setBatchStep(null);
+          }}
         />
       </div>
     </div>
@@ -230,7 +363,7 @@ function SearchForm({
   onSearch: (query: SearchQuery) => void;
 }) {
   const [form, setForm] = useState(query);
-  const [errors, setErrors] = useState<{ keywords?: string; country?: string }>({});
+  const [errors, setErrors] = useState<{ keywords?: string; country?: string; excludeKeywords?: string }>({});
   // Back and forward change the URL's search; the form follows.
   const [shown, setShown] = useState(query);
   if (searchHref(query) !== searchHref(shown)) {
@@ -245,13 +378,15 @@ function SearchForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
+    const excludes = validateExcludeKeywords(form.excludeKeywords);
     const problems = {
       keywords: form.keywords.trim() ? undefined : "Type what you're looking for.",
       country: form.country ? uncovered : "Choose a country.",
+      excludeKeywords: excludes.ok ? undefined : excludes.error,
     };
     setErrors(problems);
-    if (problems.keywords || problems.country) return;
-    onSearch({ ...form, keywords: form.keywords.trim(), place: form.place.trim() });
+    if (problems.keywords || problems.country || problems.excludeKeywords || !excludes.ok) return;
+    onSearch({ ...form, keywords: form.keywords.trim(), place: form.place.trim(), excludeKeywords: excludes.terms });
   };
 
   return (
@@ -295,10 +430,37 @@ function LibraryBar({
   profiles: { id: string; name: string }[];
 }) {
   const router = useRouter();
+  const [excludeOpen, setExcludeOpen] = useState(false);
+  const [excludeDraft, setExcludeDraft] = useState("");
+  const [excludeError, setExcludeError] = useState<string | null>(null);
+  const [rescanning, setRescanning] = useState(false);
+  const excludePanelId = useId();
   const go = (change: Partial<LibraryFilters>) => router.push(libraryHref({ ...filters, ...change }), { scroll: false });
+  const addExclude = (raw: string) => {
+    const parsed = parseExcludeInput(raw, filters.exclude);
+    if (!parsed.ok) {
+      setExcludeError(parsed.error);
+      return;
+    }
+    setExcludeError(null);
+    setExcludeDraft("");
+    go({ exclude: parsed.terms });
+  };
   const countOf: Record<LibraryShow, number> = { open: counts.open, new: counts.new, saved: counts.saved, applied: counts.applied, dismissed: counts.dismissed };
   const markAll = async () => {
     if (toastResult(await markAllPostingsSeen({ filters })).ok) router.refresh();
+  };
+  const rescan = async () => {
+    if (rescanning) return;
+    setRescanning(true);
+    try {
+      const result = toastResult(await rescanDuplicatePostings({}));
+      if (result.ok && result.data.count > 0) router.refresh();
+    } catch {
+      toast("Couldn't rescan duplicates. Try again.");
+    } finally {
+      setRescanning(false);
+    }
   };
   const countryName = (code: string) => countries.find((country) => country.code === code)?.name ?? code.toUpperCase();
   const tabs: ListingTab[] = [
@@ -326,12 +488,102 @@ function LibraryBar({
               <FilterChip label="Fits" value={filters.fits ?? ""} options={[{ value: "", label: "any profile" }, ...profiles.map((profile) => ({ value: profile.id, label: profile.name }))]} onChange={(value) => go({ fits: value || null })} />
             )}
             <FilterChip label="Covers" value={filters.covers} options={COVERS.map((value) => ({ value, label: value === "any" ? "any" : COVERS_LABELS[value].toLowerCase() }))} onChange={(value) => go({ covers: value })} />
+            <button
+              type="button"
+              aria-expanded={excludeOpen}
+              aria-controls={excludePanelId}
+              onClick={() => setExcludeOpen(!excludeOpen)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[13px]",
+                filters.exclude.length > 0 ? "border-line-strong bg-selected text-ink" : "border-line-control text-muted hover:text-ink",
+              )}
+            >
+              <span>
+                Exclude:{" "}
+                <span className={cn(filters.exclude.length > 0 && "font-medium")}>
+                  {filters.exclude.length === 0 ? "any" : `${filters.exclude.length} ${filters.exclude.length === 1 ? "term" : "terms"}`}
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[10px]">
+                ▾
+              </span>
+            </button>
+            <FilterToggle label="Show duplicates" pressed={filters.showDuplicates} onChange={(showDuplicates) => go({ showDuplicates })} />
           </FilterChips>
           <FilterChip label="Sort" value={filters.sort} options={[{ value: "fit", label: "Best fit" }, { value: "new", label: "Newest" }]} onChange={(value) => go({ sort: value })} />
         </div>
       </div>
-      {(filters.tab === "archive" || (counts.new > 0 && filters.show !== "dismissed")) && (
-        <p className="pb-2.5 text-meta text-muted">
+      {(excludeOpen || filters.exclude.length > 0) && (
+        <div id={excludePanelId} className="flex flex-wrap items-start gap-2.5 pb-2">
+          {excludeOpen && (
+            <div className="flex items-start gap-2">
+              <Input
+                aria-label="Exclude from list"
+                value={excludeDraft}
+                placeholder="Exclude words or phrases (comma or Enter)"
+                inputClassName="h-8 w-[290px] text-[13px]"
+                error={excludeError ?? undefined}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (/[,\r\n]/.test(next)) {
+                    if (next.replace(/[,\r\n]/g, "").trim() === "") {
+                      setExcludeDraft("");
+                      setExcludeError("Exclude keywords cannot be empty. Enter a word or phrase.");
+                      return;
+                    }
+                    addExclude(next);
+                    return;
+                  }
+                  setExcludeDraft(next);
+                  if (excludeError) setExcludeError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    addExclude(excludeDraft);
+                  } else if (event.key === "Escape") {
+                    setExcludeOpen(false);
+                    setExcludeError(null);
+                  }
+                }}
+              />
+              <Button type="button" variant="secondary" size="sm" onClick={() => addExclude(excludeDraft)}>
+                Add
+              </Button>
+            </div>
+          )}
+          {filters.exclude.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <ul aria-label="Active exclude filters" className="flex flex-wrap items-center gap-1.5">
+                {filters.exclude.map((term) => (
+                  <li key={term}>
+                    <RemovableChip
+                      removeLabel={`Remove exclude filter ${term}`}
+                      className="py-1 text-[12.5px]"
+                      onRemove={() => go({ exclude: filters.exclude.filter((entry) => entry !== term) })}
+                    >
+                      {term}
+                    </RemovableChip>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={() => {
+                  setExcludeDraft("");
+                  setExcludeError(null);
+                  go({ exclude: [] });
+                }}
+                className="text-meta text-muted underline underline-offset-3 hover:text-ink"
+              >
+                Clear excludes
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {(filters.tab === "archive" || (counts.new > 0 && filters.show !== "dismissed") || counts.open > 1) && (
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2.5 text-meta text-muted">
           {filters.tab === "archive" ? (
             <>
               Postings you didn&apos;t save, apply for or dismiss move here {archiveDays} days after a search last found them. Nothing here is removed unless you remove it.{" "}
@@ -340,9 +592,23 @@ function LibraryBar({
               </Link>
             </>
           ) : (
-            <button type="button" onClick={() => void markAll()} className="underline underline-offset-3 hover:text-ink">
-              Mark all as seen
-            </button>
+            <>
+              {counts.new > 0 && filters.show !== "dismissed" && (
+                <button type="button" onClick={() => void markAll()} className="underline underline-offset-3 hover:text-ink">
+                  Mark all as seen
+                </button>
+              )}
+              {counts.open > 1 && (
+                <button
+                  type="button"
+                  aria-disabled={rescanning || undefined}
+                  onClick={() => void rescan()}
+                  className="underline underline-offset-3 hover:text-ink aria-disabled:text-faint"
+                >
+                  {rescanning ? "Rescanning…" : "Rescan duplicates"}
+                </button>
+              )}
+            </>
           )}
         </p>
       )}
@@ -412,7 +678,12 @@ function FoundSearch({ search }: { search: StoredSearch }) {
 function portalStatus(portal: SearchPortal): string {
   if (portal.status === "waiting") return "Waiting";
   if (portal.status === "searching") return "Searching…";
-  if (portal.status === "done") return `${portal.found === 1 ? "1 posting" : `${portal.found} postings`}${portal.message ? ` · ${portal.message}` : ""}`;
+  if (portal.status === "done") {
+    const base = portal.found === 1 ? "1 posting" : `${portal.found} postings`;
+    const filtered = portal.filtered > 0 ? ` · ${portal.filtered} filtered out` : "";
+    const message = portal.message ? ` · ${portal.message}` : "";
+    return `${base}${filtered}${message}`;
+  }
   return portal.message ?? (portal.status === "failed" ? "Didn't answer." : "Skipped.");
 }
 

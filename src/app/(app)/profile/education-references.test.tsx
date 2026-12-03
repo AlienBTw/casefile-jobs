@@ -23,6 +23,7 @@ vi.mock("@/components/toast", () => ({ toast: vi.fn() }));
 
 const profile: ProfileData = {
   basics: {} as ProfileData["basics"],
+  links: [],
   skills: [],
   languages: [],
   experience: [],

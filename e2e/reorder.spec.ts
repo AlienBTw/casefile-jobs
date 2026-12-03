@@ -39,7 +39,8 @@ test("moves roles by keyboard and by dragging, and the resume follows", async ({
   // The new order shows at once; reload only once it's saved.
   await page.waitForLoadState("networkidle");
   await page.reload();
-  expect(await roles(page)).toEqual(["Product Designer", "UX Designer", "Senior Product Designer"]);
+  // The cards are empty until the page hydrates, so a one-shot read can see no roles.
+  await expect.poll(() => roles(page)).toEqual(["Product Designer", "UX Designer", "Senior Product Designer"]);
 
   await page.goto("/resume");
   const resume = await page.getByRole("article", { name: "Resume" }).textContent();

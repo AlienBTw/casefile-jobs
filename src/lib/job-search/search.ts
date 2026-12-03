@@ -5,6 +5,7 @@ import type { PostingFit } from "@/lib/fit";
 import { byBestFit, COVERS, coverageOf, type Covers } from "@/lib/posting-coverage";
 
 import { countryCodeFor } from "./countries";
+import { excludeKeywordsSchema, parseExcludeParam } from "./excludes";
 import { sourceInfo } from "./sources";
 
 export { isJobSource } from "./sources";
@@ -77,6 +78,8 @@ export const searchQuerySchema = z.object({
   experience: z.enum(LEVEL_VALUES).optional(),
   /** The highest level, when the search asks for a range from `experience` (E24-6), such as a profile's "Senior to Lead or director". */
   experienceTo: z.enum(LEVEL_VALUES).optional(),
+  /** Words or phrases to exclude from title, company, place, or description; empty in legacy searches. */
+  excludeKeywords: excludeKeywordsSchema.default([]),
 });
 export type SearchQuery = z.output<typeof searchQuerySchema>;
 
@@ -101,6 +104,7 @@ export const EMPTY_QUERY: SearchQuery = {
   radiusKm: DEFAULT_RADIUS_KM,
   remoteOnly: false,
   postedWithin: "any",
+  excludeKeywords: [],
 };
 
 /** A posting as a source found it, in one shape for every source. */
@@ -165,6 +169,8 @@ export type PostingState = {
   scores: ProfileFit[];
   /** The portals it was found on, with the link each gave (E22-6): its own first, then those of postings found to be the same job. */
   foundOn: { portal: string; url: string }[];
+  /** When showing merged duplicates, the canonical posting this row duplicates. */
+  duplicateOf?: { postingId: string; portal: string; title: string };
   /** In the Archive (E22-7). */
   archived: boolean;
   /** When a search found it again while in the Archive: "Still listed". */
@@ -218,6 +224,7 @@ export function searchChips(query: SearchQuery, countryName: string, source?: st
     query.remoteOnly ? "Remote only" : "",
     levels.length > 1 ? `${levels[0]} to ${levels.at(-1)}` : (levels[0] ?? ""),
     posted && posted.value !== "any" ? posted.label : "Any time",
+    query.excludeKeywords.length > 0 ? `minus ${query.excludeKeywords.join(", ")}` : "",
   ].filter(Boolean);
 }
 
@@ -227,7 +234,16 @@ export function describeSearch(query: SearchQuery, countryName: string, source?:
   const posted = POSTED_WITHIN.find((option) => option.value === query.postedWithin);
   const levels = (experienceRangeAskedFor(query) ?? []).map((value) => EXPERIENCE_LEVELS.find((option) => option.value === value)!.label);
   const level = levels.length > 1 ? `${levels[0]} to ${levels.at(-1)}` : (levels[0] ?? "");
-  return [query.keywords, where, query.remoteOnly ? "Remote only" : "", posted && posted.value !== "any" ? posted.label : "", level].filter(Boolean).join(" · ");
+  return [
+    query.keywords,
+    where,
+    query.remoteOnly ? "Remote only" : "",
+    posted && posted.value !== "any" ? posted.label : "",
+    level,
+    query.excludeKeywords.length > 0 ? `minus ${query.excludeKeywords.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Identifies a posting across searches. */
@@ -244,18 +260,24 @@ export function safeLink(value: string | null | undefined): string {
   }
 }
 
-// Query parameters that only say where a click came from.
-const TRACKING = /^(utm_.*|trackingid|refid|ref|src|source|from|gh_src|lever-source|trk|trkinfo|sid|campaign|cmp|mc_cid|mc_eid|fbclid|gclid|msclkid|originalsubdomain)$/i;
+// Query parameters that only say where a click came from or wrap a referral.
+const TRACKING =
+  /^(utm_.*|trackingid|refid|ref|referrer|referer|referral|ref_src|ref_url|src|source|from|gh_src|lever-source|lever-via|lever-origin|ashby_src|trk|trkinfo|sid|campaign|campaign_id|cmp|mc_cid|mc_eid|fbclid|gclid|msclkid|yclid|ttclid|li_fat_id|originalsubdomain)$/i;
 
 /**
  * A link reduced to what identifies the page, so a posting found in Find
- * jobs matches an application made from the same link: host without "www.",
- * path, and the query without tracking parameters. "" when it isn't a link.
+ * jobs matches an application made from the same link: http(s) only, host
+ * without "www.", path without trailing slashes, fragment dropped, and the
+ * query sorted without tracking parameters (preserving job-ID params like
+ * ?jk=, ?gh_jid=, ?jobId=). "" when it isn't a link.
  */
 export function linkKey(link: string): string {
   try {
     const url = new URL(link.trim());
-    const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name)).sort(([a], [b]) => a.localeCompare(b));
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    const params = [...url.searchParams]
+      .filter(([name]) => !TRACKING.test(name))
+      .sort(([aName, aVal], [bName, bVal]) => aName.localeCompare(bName) || aVal.localeCompare(bVal));
     const query = new URLSearchParams(params).toString();
     return `${url.hostname.toLowerCase().replace(/^www\./, "")}${url.pathname.replace(/\/+$/, "")}${query ? `?${query}` : ""}`;
   } catch {
@@ -287,6 +309,7 @@ export function queryFromParams(params: Record<string, string | string[] | undef
     postedWithin: posted ?? "any",
     ...(level && level !== "any" ? { experience: level } : {}),
     ...(level && level !== "any" && levelTo && levelTo !== "any" && levelTo !== level ? { experienceTo: levelTo } : {}),
+    excludeKeywords: parseExcludeParam(params.not),
   };
 }
 
@@ -298,6 +321,8 @@ export const searchPortalSchema = z.object({
   id: sourceIdSchema,
   status: z.enum(SEARCH_PORTAL_STATUSES),
   found: z.number().int().min(0).catch(0),
+  /** How many postings from this portal were filtered out by exclude keywords. */
+  filtered: z.number().int().min(0).catch(0),
   /** What to ask it for next; null when it has no more. */
   next: z.string().nullable().catch(null),
   /** Why it failed or was skipped, or a note with what it found, in words for the screen. */
@@ -354,6 +379,10 @@ export type LibraryFilters = {
   fits: string | null;
   /** "Best fit" (E32-2), or the newest found first. */
   sort: LibrarySort;
+  /** Words or phrases to exclude from the Positions list. */
+  exclude: string[];
+  /** Include postings merged as cross-portal duplicates in the list. */
+  showDuplicates: boolean;
 };
 
 export const LIBRARY_SORTS = ["fit", "new"] as const;
@@ -366,7 +395,7 @@ export const FOUND_BY_AGENT = "agent";
 export const foundSearchIds = (found: string | null): string[] | null =>
   found && found !== FOUND_BY_AGENT ? found.split(",").map((id) => id.trim()).filter(Boolean) : null;
 
-export const DEFAULT_FILTERS: LibraryFilters = { tab: "positions", show: "open", found: null, portal: null, age: "any", covers: "any", fits: null, sort: "fit" };
+export const DEFAULT_FILTERS: LibraryFilters = { tab: "positions", show: "open", found: null, portal: null, age: "any", covers: "any", fits: null, sort: "fit", exclude: [], showDuplicates: false };
 
 /**
  * The library's filters in the URL. Links from before E22-5 still work:
@@ -388,6 +417,8 @@ export function libraryFromParams(params: Record<string, string | string[] | und
     covers,
     fits: one(params.fits).trim().slice(0, 100) || null,
     sort: one(params.sort) === "new" ? "new" : "fit",
+    exclude: parseExcludeParam(params.exclude),
+    showDuplicates: one(params.duplicates) === "1",
   };
 }
 
@@ -402,6 +433,8 @@ export function libraryHref(filters: Partial<LibraryFilters>): string {
   if (filters.covers && filters.covers !== "any") params.set("covers", filters.covers);
   if (filters.fits) params.set("fits", filters.fits);
   if (filters.sort === "new") params.set("sort", "new");
+  if (filters.exclude && filters.exclude.length > 0) params.set("exclude", filters.exclude.join(","));
+  if (filters.showDuplicates) params.set("duplicates", "1");
   const query = params.toString();
   return query ? `/jobs?${query}` : "/jobs";
 }
@@ -429,6 +462,7 @@ export function searchHref(query: SearchQuery): string {
     params.set("level", levels[0]);
     if (levels.length > 1) params.set("levelTo", levels.at(-1)!);
   }
+  if (query.excludeKeywords.length > 0) params.set("not", query.excludeKeywords.join(","));
   return `/jobs?${params.toString()}`;
 }
 

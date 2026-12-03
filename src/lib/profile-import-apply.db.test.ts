@@ -23,6 +23,10 @@ const imported: ImportedProfile = {
   leftOut: [],
   levels: null,
   basics: { name: "John Doe", city: "Utrecht" },
+  links: [
+    { label: "Portfolio", url: "https://example.com" },
+    { label: "GitHub", url: "https://github.com/johndoe" },
+  ],
   skills: [
     { name: "figma", found: true },
     { name: "User research", found: true },
@@ -51,9 +55,15 @@ const imported: ImportedProfile = {
   references: [{ name: "Jane Doe", relation: "Manager", company: "", email: "jane.doe@example.com", phone: "", unverified: [] }],
 };
 
-/** A profile with a name, email, two skills, Dutch at C1, the Fieldnote role and a reference. */
+/** A profile with a name, email, links, two skills, Dutch at C1, the Fieldnote role and a reference. */
 async function existingProfile() {
   await prisma().profileField.createMany({ data: [{ key: "name", value: "John D." }, { key: "email", value: "john@example.com" }] });
+  await prisma().profileLink.createMany({
+    data: [
+      { label: "Website", url: "https://example.com/", sort: 0 },
+      { label: "LinkedIn", url: "https://linkedin.com/in/johndoe", sort: 1 },
+    ],
+  });
   const figma = await prisma().skill.create({ data: { profileId: TEST_PROFILE_ID, name: "Figma", sort: 0 } });
   await prisma().skill.create({ data: { profileId: TEST_PROFILE_ID, name: "Prototyping", sort: 1 } });
   await prisma().language.create({ data: { name: "Dutch", level: LanguageLevel.C1, sort: 0 } });
@@ -75,6 +85,11 @@ describe("applyImportedProfile (E4-10)", () => {
 
     const fields = Object.fromEntries((await prisma().profileField.findMany()).map((field) => [field.key, field.value]));
     expect(fields).toEqual({ name: "John Doe", email: "john@example.com", city: "Utrecht" });
+    expect(await prisma().profileLink.findMany({ orderBy: { sort: "asc" }, select: { label: true, url: true } })).toEqual([
+      { label: "Portfolio", url: "https://example.com" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/johndoe" },
+      { label: "GitHub", url: "https://github.com/johndoe" },
+    ]);
     expect((await prisma().skill.findMany({ orderBy: { sort: "asc" } })).map((skill) => skill.name)).toEqual(["Figma", "Prototyping", "User research"]);
     expect(await prisma().language.findMany({ orderBy: { sort: "asc" }, select: { name: true, level: true } })).toEqual([
       { name: "Dutch", level: LanguageLevel.NATIVE },

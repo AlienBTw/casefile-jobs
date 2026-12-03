@@ -13,7 +13,7 @@ import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useJob } from "@/hooks/use-job";
-import { AGENT_MAX_SOURCE_REQUESTS_PER_DAY } from "@/lib/agent/limits";
+import { AGENT_MANUAL_COOLDOWN_MINUTES, formatAgentInterval } from "@/lib/agent/limits";
 import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 import { coversLine, fitWords, withoutPoints } from "@/lib/posting-coverage";
 
@@ -111,13 +111,15 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
   const shown = lists[tab].filter((candidate) => !hidden.has(candidate.id) && (!search || candidate.searches.some((entry) => entry.searchName === search)));
   const selected = shown.find((candidate) => candidate.id === selectedId) ?? shown[0] ?? null;
   const enabled = view.searches.filter((entry) => entry.enabled);
-  const left = view.budget.map((portal) => Math.max(0, AGENT_MAX_SOURCE_REQUESTS_PER_DAY - portal.used));
+  const left = view.budget.map((portal) => Math.max(0, view.maxRequestsPerPortalPerDay - portal.used));
+  const nextRunChip = view.nextRun ? `Next run ${view.nextRun}` : view.enabled ? "Blocked — cap too low" : "Off";
+  const nextRunFact = view.nextRun ?? (view.enabled ? "Blocked (cap too low)" : "Off");
 
   return (
     <div className={listingScreen}>
       <PageHeader
         title="Job agent"
-        description="Once a day it searches with your saved searches, scores what's new against your profile and keeps the best. Drafts wait here for your review. Nothing is ever sent."
+        description="Searches on your schedule with your saved searches, scores what's new against your profile and keeps the best. Drafts wait here for your review. Nothing is ever sent."
         actions={
           <Link href="/settings?section=agent" className="text-[13px] text-muted hover:text-ink">
             Agent settings
@@ -129,12 +131,12 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
         <SourceBar
           label="Agent"
           icon={<Bot size={16} />}
-          chips={[...enabled.map((entry) => entry.name), view.nextRun ? `Next run ${view.nextRun}` : "Off"]}
+          chips={[...enabled.map((entry) => entry.name), nextRunChip]}
           note={
             running ? (
               <span role="status">{run?.step ?? "Starting the run…"}</span>
             ) : (
-              [view.lastRun ? `Ran ${view.lastRun.at}` : "Not run yet", left.length > 0 ? `${Math.min(...left)} of ${AGENT_MAX_SOURCE_REQUESTS_PER_DAY} requests left today` : ""].filter(Boolean).join(" · ")
+              [view.lastRun ? `Ran ${view.lastRun.at}` : "Not run yet", left.length > 0 ? `${Math.min(...left)} of ${view.maxRequestsPerPortalPerDay} requests left today` : ""].filter(Boolean).join(" · ")
             )
           }
           actions={
@@ -154,14 +156,18 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
           <div className="mt-3 flex max-w-[860px] flex-col gap-4">
             <dl className="rounded-card border border-line-card bg-card px-5 py-1">
               <Fact label="Agent">{view.enabled ? "Enabled" : "Off"}</Fact>
+              <Fact label="Schedule">{view.scheduleMode === "interval" ? `Every ${formatAgentInterval(view.intervalMinutes)}` : "Daily"}</Fact>
               <Fact label="Enabled searches">
                 {enabled.length} of {view.searches.length}
               </Fact>
               <Fact label="Last run">{view.lastRun ? view.lastRun.at : "Not yet"}</Fact>
-              <Fact label="Next run">{view.nextRun ?? "Off"}</Fact>
+              <Fact label="Next run">{nextRunFact}</Fact>
+              <Fact label="Estimated daily requests">
+                {view.estimatedDailyRequests} per portal ({enabled.length} enabled {enabled.length === 1 ? "search" : "searches"})
+              </Fact>
               <Fact label="Requests left in 24 hours">
                 {view.budget.length > 0
-                  ? view.budget.map((portal) => `${portal.name}: ${Math.max(0, AGENT_MAX_SOURCE_REQUESTS_PER_DAY - portal.used)} of ${AGENT_MAX_SOURCE_REQUESTS_PER_DAY}`).join(" · ")
+                  ? view.budget.map((portal) => `${portal.name}: ${Math.max(0, view.maxRequestsPerPortalPerDay - portal.used)} of ${view.maxRequestsPerPortalPerDay}`).join(" · ")
                   : "No portal the agent can ask"}
               </Fact>
               <Fact label="Whole-batch quota eligibility">
@@ -172,10 +178,16 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
               {view.searches.length === 0 ? <p className="text-meta text-muted">No saved searches yet.</p> : <ol className="flex flex-col gap-3">
                 {view.searches.map((search) => {
                   const last = view.searchHistory.find((result) => result.searchId === search.id);
+                  const watermarks = view.searchWatermarks?.[search.id] ?? [];
+                  const skipSummary =
+                    last && (last.skippedSeen !== undefined || last.skippedOld !== undefined)
+                      ? ` · ${last.skippedSeen ?? 0} already seen · ${last.skippedOld ?? 0} too old`
+                      : "";
                   return <li key={search.id} className="border-t border-line pt-3 text-sm">
                     <p className="break-words font-medium">{search.name} · {search.enabled ? "Enabled" : "Disabled"}</p>
                     <p className="text-meta text-muted break-words">{search.query.keywords}{search.query.place ? ` · ${search.query.place}` : ""} · {search.query.country.toUpperCase() || "No country selected"}</p>
-                    <p className="text-meta text-muted">{last ? `${last.error ? "Last source request failed" : "Last source request completed"}: ${last.at} · ${last.found} found · ${last.fresh} new to agent` : "Not run yet (no retained result)."}</p>
+                    <p className="text-meta text-muted">{watermarks.length > 0 ? `Last succeeded: ${watermarks.map((w) => `${w.name} (${w.at})`).join(" · ")}` : "No successful source check yet."}</p>
+                    <p className="text-meta text-muted">{last ? `${last.error ? "Last source request failed" : "Last source request completed"}: ${last.at} · ${last.found} found · ${last.fresh} new to agent${skipSummary}` : "Not run yet (no retained result)."}</p>
                     {last && <p className="text-xs text-muted">{last.batchMessage ? `Batch outcome: ${last.batchMessage}` : "Batch pending or still processing; discovery counts may be incomplete."}</p>}
                     {last?.searchName !== undefined && last.searchName !== search.name && <p className="text-xs text-muted">Run as “{last.searchName}”</p>}
                     {last?.error && <p className="text-meta text-error">{last.error}</p>}
@@ -185,11 +197,11 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
               {view.searchResults.length > 0 && <div className="border-t border-line pt-3">
                 <h3 className="text-field font-medium">Last batch discovery results</h3>
                 <ul className="mt-2 flex flex-col gap-2 text-meta text-muted">{view.searchResults.map((result) => <li key={result.searchId} className="break-words">
-                  {result.searchName}{!view.searches.some((search) => search.id === result.searchId) ? " (deleted search)" : ""}: {result.found} found · {result.fresh} new to agent{result.error ? ` · ${result.error}` : " · Every portal answered"}
+                  {result.searchName}{!view.searches.some((search) => search.id === result.searchId) ? " (deleted search)" : ""}: {result.found} found · {result.fresh} new to agent{result.skippedSeen !== undefined || result.skippedOld !== undefined ? ` · ${result.skippedSeen ?? 0} already seen · ${result.skippedOld ?? 0} too old` : ""}{result.error ? ` · ${result.error}` : " · Every portal answered"}
                 </li>)}</ul>
               </div>}
               <p className="text-meta text-muted">Found counts may overlap between searches; do not add them up as unique postings. New to agent is counted at each search, before the shared batch is deduplicated and scored. Candidates retain the search names used when found, even after renaming or deletion.</p>
-              <p className="text-meta text-muted">Each enabled search asks every portal switched on that covers its country for its first page; the Bundesagentur für Arbeit is never asked. Each portal takes at most {AGENT_MAX_SOURCE_REQUESTS_PER_DAY} requests in a rolling 24 hours, including failed attempts, on top of its own plan. A run waits until the whole batch fits; manual runs also wait at least an hour after the previous run. Each run shares a limit of {view.maxScores} AI scores{view.autoDraft ? ` and ${view.maxDrafts} automatic drafts` : "; automatic drafts are off"} across all searches; what it doesn&apos;t score stays in Positions unscored.</p>
+              <p className="text-meta text-muted">Each enabled search asks every portal switched on that covers its country for its first page; the Bundesagentur für Arbeit is never asked. Each portal takes at most {view.maxRequestsPerPortalPerDay} requests in a rolling 24 hours, including failed attempts, on top of its own plan. A run waits until the whole batch fits; manual runs also wait at least {AGENT_MANUAL_COOLDOWN_MINUTES} minutes after the previous run. Each run shares a limit of {view.maxScores} AI scores{view.autoDraft ? ` and ${view.maxDrafts} automatic drafts` : "; automatic drafts are off"} across all searches; what it doesn&apos;t score stays in Positions unscored.</p>
             </section>
           </div>
         </details>
@@ -413,7 +425,19 @@ function Notices({ view }: { view: AgentView }) {
       </>,
     );
   }
-  if (view.limitReached) return note(`The whole batch needs more source requests than are available. Quota is next available ${view.nextEligibility} (${view.timeZone}).`);
+  if (view.limitReached) {
+    const message = view.limitProblem
+      ? view.limitProblem.replace(/ in Settings → Job agent\.$/, ".")
+      : `The whole batch needs more source requests than are available. Quota is next available ${view.nextEligibility} (${view.timeZone}).`;
+    return note(
+      <>
+        {message}{" "}
+        <Link href={SETTINGS.agent.href} className="font-medium text-warning underline underline-offset-2">
+          Adjust in Settings → Job agent
+        </Link>
+      </>,
+    );
+  }
   return null;
 }
 

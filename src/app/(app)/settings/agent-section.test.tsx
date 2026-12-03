@@ -15,8 +15,18 @@ vi.mock("../agent/actions", () => ({
 }));
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (result: { ok: boolean; error?: string }) => (result.ok ? result : (toast(result.error!), result)) }));
 
-const initial: AgentSettings = { enabled: false, hour: 7, covers: "two-thirds", maxScores: 15, maxDrafts: 3, autoDraft: false };
-const search: SavedAgentSearch = { id: "one", name: "Data roles", query: { keywords: "Data scientist", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any" }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
+const initial: AgentSettings = {
+  enabled: false,
+  scheduleMode: "daily",
+  hour: 7,
+  intervalMinutes: 60,
+  maxRequestsPerPortalPerDay: 24,
+  covers: "two-thirds",
+  maxScores: 15,
+  maxDrafts: 3,
+  autoDraft: false,
+};
+const search: SavedAgentSearch = { id: "one", name: "Data roles", query: { keywords: "Data scientist", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any", excludeKeywords: [] }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
 const countries = [{ code: "de", name: "Germany" }, { code: "nl", name: "Netherlands" }];
 const open = (props: Partial<Parameters<typeof AgentSection>[0]> = {}) => render(<AgentSection initial={initial} searches={[search]} source="JSEARCH" sources={["JSEARCH"]} scoring={{ scorer: "AI", ready: true }} countries={countries} timeZone="Europe/Berlin" {...props} />);
 
@@ -206,5 +216,104 @@ describe("Settings → Job agent", () => {
     await user.click(screen.getByRole("switch", { name: "Run the job agent" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Run the job agent" })).toHaveAttribute("aria-checked", "false"));
     expect(toast).toHaveBeenCalledWith("Enable a search first.");
+  });
+
+  it("lets recurring searches add and display exclude keywords", async () => {
+    const user = userEvent.setup();
+    const withExcludes: SavedAgentSearch = { ...search, query: { ...search.query, excludeKeywords: ["senior manager", "C++"] } };
+    open({ searches: [withExcludes] });
+    expect(screen.getByText(/Data scientist · Berlin · DE · minus senior manager, C\+\+/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit Data roles" }));
+    const excludeInput = screen.getByLabelText("Exclude");
+    await user.type(excludeInput, ".NET{Enter}");
+    vi.mocked(saveRecurringSearch).mockResolvedValueOnce({
+      ok: true,
+      data: { ...withExcludes, query: { ...withExcludes.query, excludeKeywords: ["senior manager", "C++", ".NET"] } },
+    });
+    await user.click(screen.getByRole("button", { name: "Save search" }));
+    expect(saveRecurringSearch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "one",
+        query: expect.objectContaining({ excludeKeywords: ["senior manager", "C++", ".NET"] }),
+      }),
+    );
+  });
+
+  it("switches to interval schedule, validates custom intervals, shows daily request estimates and quota warnings", async () => {
+    const user = userEvent.setup();
+    open({ initial: { ...initial, enabled: true }, nextRun: "Today, 09:00" });
+    expect(screen.getByText(/Next scheduled run:/).parentElement).toHaveTextContent("Today, 09:00");
+    expect(screen.getByText(/Estimated daily requests:/).parentElement).toHaveTextContent("1 request/day per portal");
+
+    await user.click(screen.getByRole("radio", { name: "Interval" }));
+    expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval" });
+    await user.selectOptions(screen.getByLabelText("Run every"), "120");
+    expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval", intervalMinutes: 120 });
+
+    await user.selectOptions(screen.getByLabelText("Run every"), "custom");
+    const customInput = screen.getByLabelText("Custom interval (minutes)");
+    await user.clear(customInput);
+    await user.type(customInput, "15");
+    await user.click(screen.getByRole("button", { name: "Apply custom interval" }));
+    expect(customInput).toHaveAccessibleDescription(/Between 30 and 1440 minutes/);
+    expect(saveAgentSettings).toHaveBeenCalledTimes(2);
+
+    await user.clear(customInput);
+    await user.type(customInput, "45");
+    await user.click(screen.getByRole("button", { name: "Apply custom interval" }));
+    expect(saveAgentSettings).toHaveBeenLastCalledWith({ scheduleMode: "interval", intervalMinutes: 45 });
+    expect(screen.getByText(/Short intervals under 60 minutes/)).toBeInTheDocument();
+    expect(screen.getByText(/exceeds your cap of 24/)).toBeInTheDocument();
+  });
+
+  it("says the next run is blocked when the enabled batch exceeds the daily cap", () => {
+    const capProblem = "The agent needs 2 requests to JSearch per run, which exceeds your daily cap of 1 per portal. Raise the cap or disable a search in Settings → Job agent.";
+    open({ initial: { ...initial, enabled: true, maxRequestsPerPortalPerDay: 1 }, nextRun: null, capProblem });
+    const schedule = screen.getByText(/Next scheduled run:/).parentElement;
+    expect(schedule).toHaveTextContent("Blocked (cap too low)");
+    expect(schedule).not.toHaveTextContent("Due now");
+    expect(schedule).not.toHaveTextContent("Updating...");
+    expect(screen.getByRole("note")).toHaveTextContent("Raise the daily cap below, or disable a search above.");
+  });
+
+  it("rolls back custom-to-preset, custom interval, and daily cap changes on save failure and validates daily cap", async () => {
+    const user = userEvent.setup();
+    open({ initial: { ...initial, enabled: false, scheduleMode: "interval", intervalMinutes: 45 }, nextRun: null });
+
+    await user.click(screen.getByRole("switch", { name: "Run the job agent" }));
+    expect(screen.getByText(/Next scheduled run:/).parentElement).toHaveTextContent("Updating...");
+
+    expect(screen.getByRole("button", { name: "Apply custom interval" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply daily cap" })).toBeInTheDocument();
+
+    vi.mocked(saveAgentSettings).mockResolvedValueOnce({ ok: false, error: "Could not save preset." });
+    await user.selectOptions(screen.getByLabelText("Run every"), "120");
+    await waitFor(() => {
+      expect(screen.getByLabelText("Run every")).toHaveValue("custom");
+      expect(screen.getByLabelText("Custom interval (minutes)")).toHaveValue(45);
+    });
+    expect(toast).toHaveBeenCalledWith("Could not save preset.");
+
+    const customInput = screen.getByLabelText("Custom interval (minutes)");
+    vi.mocked(saveAgentSettings).mockResolvedValueOnce({ ok: false, error: "Could not save custom interval." });
+    await user.clear(customInput);
+    await user.type(customInput, "90");
+    await user.click(screen.getByRole("button", { name: "Apply custom interval" }));
+    await waitFor(() => expect(screen.getByLabelText("Custom interval (minutes)")).toHaveValue(45));
+    expect(toast).toHaveBeenCalledWith("Could not save custom interval.");
+
+    const capInput = screen.getByLabelText("Max requests per portal per day");
+    await user.clear(capInput);
+    await user.type(capInput, "0");
+    await user.click(screen.getByRole("button", { name: "Apply daily cap" }));
+    expect(capInput).toHaveAccessibleDescription(/Enter a whole number between 1 and 144/);
+
+    vi.mocked(saveAgentSettings).mockResolvedValueOnce({ ok: false, error: "Raise the daily cap to at least 2." });
+    await user.clear(capInput);
+    await user.type(capInput, "1");
+    await user.click(screen.getByRole("button", { name: "Apply daily cap" }));
+    await waitFor(() => expect(screen.getByLabelText("Max requests per portal per day")).toHaveValue(24));
+    expect(toast).toHaveBeenCalledWith("Raise the daily cap to at least 2.");
   });
 });

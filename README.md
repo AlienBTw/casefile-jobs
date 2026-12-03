@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>Built on top of <a href="https://github.com/AienTech/dossier">Dossier</a> by AienTech.</strong>
+  <strong>A modified fork of <a href="https://github.com/AienTech/dossier">Dossier</a> by AienTech (AGPL-3.0-only).</strong>
 </p>
 
 <p align="center">
@@ -29,52 +29,47 @@ It's for one person on a small server: one password, your data in your own Postg
 
 **Or download the desktop app** for Windows or Linux from the [latest release](https://github.com/AlienBTw/casefile-jobs/releases/latest). It runs Casefile Jobs on your computer with nothing else to install, or opens a Casefile Jobs you host. See [Desktop app](https://github.com/AlienBTw/casefile-jobs/wiki/Desktop-app).
 
-## Demo
-
-![Casefile Jobs in use: the dashboard, dragging a card on the board, a new application from a pasted posting, refining the tailored resume in the chat, the cover letter, and switching resume themes](.github/images/demo.gif)
-
-<sub>Recorded with the demo data (Jane Doe is made up) and a stand-in AI server that answers at once, played at 1.2× speed. With a real model, reading a posting and writing the documents takes from a few seconds to a few minutes.</sub>
-
-## Features
-
-- **Profile:** basics, skills and languages, experience and volunteering, projects, education, certifications, publications and references, in the order you choose, with a strength meter that counts only what a profile needs. Projects (side, open-source, course or thesis work) show what you can do where your job titles don't yet. Certifications keep who issued them, their dates, credential ID and a link to verify them. Publications are cited in your own style, with bold and italics, and go on resumes word for word. Start it from an existing resume (PDF, Word or Markdown) if you like.
-- **Base resume:** twelve themes and a theme builder, previewed live and printed to PDF on the server. Duplicate themes, or share them as files.
-- **Positions:** search postings near your city, or anywhere you choose, on every portal you switch on at once: JSearch (LinkedIn, Indeed and more), Adzuna, FreeHire (company career pages) and the Bundesagentur für Arbeit. Every posting lands once, even when several portals list it; save the good ones, dismiss the rest, score any of them against your profile, and start an application from a posting with one click. What you leave untouched moves to an Archive.
-- **Startups:** startups that are hiring, from YC startups' job posts and Hacker News' monthly “Who is hiring?” thread, kept to the ones that hire where you live or remotely from your country and ranked against your profile, with the address each one publishes for applications. Casefile Jobs reads their sites politely and follows their robots.txt. Start an application to one with a click; you decide whom to write to.
-- **Job agent (optional):** save up to three named searches and run the enabled ones once a day, in order. It skips what you've seen, scores the new postings against your profile and keeps the best on the Agent screen, with its reasons and the searches that found them. The searches share one schedule, score/draft limits and a budget of three first-page source requests per rolling 24 hours (failed attempts count; the whole batch waits until it fits). It can prepare tailored drafts too, which wait for your review. It never sends or applies.
-- **New application:** paste a posting; Casefile Jobs pulls out the details and requirements, matches them against your profile, and writes a tailored resume and cover letter in the tone you pick.
-- **Never invents experience:** drafts only use facts from your profile. What the posting asks for and your profile doesn't have is shown as a gap, not made up.
-- **Refine:** ask for changes in a chat, edit or regenerate any part (every part of the cover letter too: sender, date, recipient, greeting and sign-off, written in the letter's language), undo AI changes or go back to any earlier version, keep private notes.
-- **Send:** an email to go with each application, to whoever the posting says to send it to, ready to copy or open in your mail app, with the resume and cover letter PDFs to attach. Edit, rewrite or refine it like the documents.
-- **MCP connector (optional):** use Casefile Jobs from Claude, on claude.ai, in the Desktop and mobile apps or in Claude's command-line app, on your own Claude plan, or from another MCP app such as n8n. Claude can search for jobs, score them against your profile, read your profile and applications, and save the resume and cover letter it writes as a Draft, checked like Casefile Jobs' own. It never sends or deletes anything. Without an AI model of Casefile Jobs' own, **Write it with Claude** hands a posting to a new Claude chat. Turn it on in Settings → MCP connector (see [Connecting Claude](https://github.com/AlienBTw/casefile-jobs/wiki/Connecting-Claude)).
-- **Gmail and Calendar (optional):** connect your Google account to send an application from your own address with its PDFs attached, see employers' replies next to each application, have the AI read what they ask and draft your answer from your profile, offer interview times you're free, and see your month and the week ahead on the dashboard, with interviews kept in step with Google Calendar both ways. Nothing is sent without your confirmation. Set it up by entering your Google OAuth client in Settings → Google, or with `DOSSIER_GOOGLE_CLIENT_ID` and `DOSSIER_GOOGLE_CLIENT_SECRET` (see [Connecting Gmail and Calendar](https://github.com/AlienBTw/casefile-jobs/wiki/Connecting-Gmail-and-Calendar)).
-- **Track:** a board and a table of every application, and a dashboard with your funnel (last 30 days, 90 days or all time), a week-by-week chart, what's worth a look next, upcoming interviews included, and a calendar.
-- **Your data:** export and import everything as one file, nightly backups, and Delete everything.
-
 ## Screenshots
 
-![The dashboard: your funnel, a week-by-week chart and what's worth a look next](.github/images/dashboard.png)
+![Casefile Jobs dashboard showing the application funnel, week-by-week chart, and Casefile C logo in the sidebar](.github/images/dashboard.png)
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/images/application.png" alt="An application with its tailored resume and the chat that refines it"><br>An application: the tailored resume, and a chat to refine it</td>
-    <td width="50%"><img src=".github/images/new-application.png" alt="A new application, showing how the profile matches the posting's requirements"><br>A new application: how you match the posting</td>
+    <td width="50%"><img src=".github/images/applications.png" alt="Applications board in Casefile Jobs with columns from Draft to Offer"><br>Every application on a board, from draft to offer</td>
+    <td width="50%"><img src=".github/images/application-recruiter.png" alt="Application detail page in Casefile Jobs showing the Recruiter and hiring contacts card"><br>Application detail: facts and recruiter &amp; hiring contacts</td>
   </tr>
   <tr>
-    <td><img src=".github/images/applications.png" alt="The applications board, with columns from draft to offer"><br>Every application on a board, from draft to offer</td>
-    <td><img src=".github/images/find-jobs.png" alt="Find jobs: postings near the profile's city, with one open"><br>Find jobs and start an application from a posting</td>
+    <td><img src=".github/images/resume.png" alt="Base resume workspace in Casefile Jobs showing the live resume preview and deterministic ATS readiness check"><br>The base resume workspace with twelve themes and the ATS readiness check</td>
+    <td><img src=".github/images/settings.png" alt="Casefile Jobs settings overview showing AI provider, Documents, Scoring, Job search, Recruiter contacts, Google, Notifications, and MCP connector"><br>Settings: AI provider, documents, job sources, recruiter contacts, and backups</td>
   </tr>
   <tr>
-    <td><img src=".github/images/resume.png" alt="The base resume next to its themes"><br>The base resume, with twelve themes and a theme builder</td>
-    <td><img src=".github/images/profile.png" alt="The profile editor, with its sections and strength meter"><br>One profile that every resume and letter comes from</td>
+    <td><img src=".github/images/application.png" alt="Application detail page in Casefile Jobs showing the tailored resume and refinement chat"><br>An application: the tailored resume, and a chat to refine it</td>
+    <td><img src=".github/images/profile.png" alt="Profile editor in Casefile Jobs with structured sections and profile strength meter"><br>One profile that every resume and letter comes from</td>
   </tr>
   <tr>
-    <td><img src=".github/images/inbox.png" alt="The inbox: employers' replies from Gmail, what each one asks, and mail to link to an application"><br>Replies from Gmail, read by the AI, with answers it drafts</td>
-    <td><img src=".github/images/calendar.png" alt="The dashboard on a wide window, with the calendar beside the cards: the month, and the week ahead with an interview among the Google Calendar's events"><br>Your interviews and Google Calendar on the dashboard, kept in step</td>
+    <td><img src=".github/images/find-jobs.png" alt="Positions job search view in Casefile Jobs"><br>Find jobs and start an application from a posting</td>
+    <td><img src=".github/images/new-application.png" alt="New application screen in Casefile Jobs"><br>Start a new application from any job posting</td>
   </tr>
 </table>
 
 <sub>The screenshots show the demo data: Jane Doe is made up.</sub>
+
+## Features
+
+- **Profile:** basics (including ordered, labelled links for your website, portfolio, LinkedIn, GitHub, and more), skills and languages, experience and volunteering, projects, education, certifications, publications and references, in the order you choose, with a strength meter that counts only what a profile needs. Projects (side, open-source, course or thesis work) show what you can do where your job titles don't yet. Certifications keep who issued them, their dates, credential ID and a link to verify them. Publications are cited in your own style, with bold and italics, and go on resumes word for word. Start it from an existing resume (PDF, Word or Markdown) if you like.
+- **Base resume:** twelve themes and a theme builder (including whether profile links print as readable labels or short addresses, both clickable), previewed live and printed to PDF on the server. Duplicate themes, or share them as files.
+- **Positions:** search postings near your city, or anywhere you choose, on every portal you switch on at once: JSearch (LinkedIn, Indeed and more), Adzuna, FreeHire (company career pages) and the Bundesagentur für Arbeit. Filter out unwanted roles, phrases, or tech stacks (`C++`, `.NET`, `senior manager`) with exclude keywords both per search and directly in the Positions list. Cross-portal duplicates merge into one listing showing every portal that found it (with a **Show duplicates** toggle to inspect hidden duplicates and **Not the same job** to ungroup without re-merging, while avoiding duplicate AI scoring calls); save the good ones, dismiss the rest, score any of them (individually or in batches with **Batch score**), and start an application or prepare reviewable drafts for many selected postings at once (**Batch prepare drafts**). Cloud providers with official batch APIs (Anthropic, OpenAI, Mistral) can run scoring batches asynchronously at ~50% lower cost, while Ollama/LM Studio and immediate queues run with configurable concurrency limits (default `1` for local Ollama). What you leave untouched moves to an Archive.
+- **Startups:** startups that are hiring, from YC startups' job posts and Hacker News' monthly “Who is hiring?” thread, kept to the ones that hire where you live or remotely from your country and ranked against your profile, with the address each one publishes for applications. Casefile Jobs reads their sites politely and follows their robots.txt. Start an application to one with a click; you decide whom to write to.
+- **Job agent (optional):** save up to three named searches and run the enabled ones on your schedule — once a day at a chosen hour or on a repeating interval (1h, 2h, 4h, 6h, 12h presets or a custom 30–1,440 minute interval), in order. It skips what you've seen, scores the new postings against your profile and keeps the best on the Agent screen, with its reasons and the searches that found them. The searches share one schedule, score/draft limits, and a configurable per-portal rolling 24-hour request cap (default 24; failed attempts count; the whole batch waits until it fits). It can prepare tailored drafts too, which wait for your review. It never sends or applies.
+- **New application:** paste a posting; Casefile Jobs pulls out the details and requirements, matches them against your profile, and writes a tailored resume and cover letter in English by default (or the language you pick in Settings or per application) and the tone you pick.
+- **Resume groups:** group comparable roles across different companies and cities under **Resume groups**, review cross-company offer suggestions without silent auto-assignment, tailor one shared resume across unsent drafts (keeping cover letters and notes per application), and freeze an immutable snapshot automatically as soon as each application is sent.
+- **Never invents experience:** drafts only use facts from your profile. What the posting asks for and your profile doesn't have is shown as a gap, not made up.
+- **Refine:** ask for changes in a chat, edit or regenerate any part (every part of the cover letter too: sender, date, recipient, greeting and sign-off, written in the letter's language), undo AI changes or go back to any earlier version, keep private notes.
+- **Send:** an email to go with each application, to whoever the posting says to send it to, ready to copy or open in your mail app, with the resume and cover letter PDFs to attach. Edit, rewrite or refine it like the documents.
+- **MCP connector (optional):** use Casefile Jobs from Claude, on claude.ai, in the Desktop and mobile apps or in Claude's command-line app, on your own Claude plan, or from another MCP app such as n8n. Claude can search for jobs, score them against your profile, read your profile and applications, and save the resume and cover letter it writes as a Draft, checked like Casefile Jobs' own. It never sends or deletes anything. An app can ask to only read (`dossier:read`) or to read and change (`dossier:write`); an app that doesn't ask still gets full access (`dossier`), which is what existing connections have. Without an AI model of Casefile Jobs' own, **Write it with Claude** hands a posting to a new Claude chat. Turn it on in Settings → MCP connector (see [Connecting Claude](https://github.com/AlienBTw/casefile-jobs/wiki/Connecting-Claude)).
+- **Gmail and Calendar (optional):** connect your Google account to send an application from your own address with its PDFs attached, see employers' replies next to each application, have the AI read what they ask and draft your answer from your profile, offer interview times you're free, and see your month and the week ahead on the dashboard, with interviews kept in step with Google Calendar both ways. Nothing is sent without your confirmation. Set it up by entering your Google OAuth client in Settings → Google, or with `DOSSIER_GOOGLE_CLIENT_ID` and `DOSSIER_GOOGLE_CLIENT_SECRET` (see [Connecting Gmail and Calendar](https://github.com/AlienBTw/casefile-jobs/wiki/Connecting-Gmail-and-Calendar)).
+- **Track:** a board and a table of every application, and a dashboard with your funnel (last 30 days, 90 days or all time), a week-by-week chart, what's worth a look next, upcoming interviews included, and a calendar.
+- **Your data:** export and import everything as one file, nightly backups, and Delete everything.
 
 ## Run it on your computer
 
@@ -121,6 +116,8 @@ Without that volume, the next upgrade deletes the data, and the container warns 
 
 To put Casefile Jobs on a server, on your own domain with HTTPS, follow the [installation guide](https://github.com/AlienBTw/casefile-jobs/wiki#self-host-on-a-server): a plain Ubuntu server with Docker Compose and Caddy (or Node.js, without Docker), CapRover, Coolify or Dokploy. Give the server at least 2 vCPUs and 2 GB of memory (see [Performance and sizing](#performance-and-sizing)).
 
+When installing from source with Node.js (without Docker), `corepack yarn install` installs Playwright's `chromium-headless-shell` automatically for PDF export; on a fresh Linux host without Docker, also run `node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium` once for its OS libraries.
+
 ## Documentation
 
 The [wiki](https://github.com/AlienBTw/casefile-jobs/wiki) has what comes after installing:
@@ -143,7 +140,7 @@ Report bugs or request features through [GitHub issues](https://github.com/Alien
 
 - **Desktop only:** made for a laptop or desktop browser, not for phones.
 - **Single user:** one password and one profile; there are no accounts.
-- **English interface:** the app itself is in English. Documents can be written in other languages; in the 21 built-in ones, their headings, dates and language levels are in that language too, and in one added with **Other language…** those stay in English.
+- **English interface:** the app itself is in English. Generated documents also default to English (regardless of profile or posting language) until you choose another language in **Settings → Documents** or per application; changing the setting applies to newly generated or regenerated documents and leaves already-saved documents unchanged until regenerated. In the 21 built-in languages, template headings, dates, and language levels follow that language; languages added with **Other language…** instruct the AI to write body text in that language while keeping English template headings and labels.
 - **One instance:** run a single copy of the app per database. The nightly backups, the AI job queue and the PDF browser live inside the app's process.
 
 ## Performance and sizing
@@ -162,9 +159,18 @@ What protects your data, how to run Casefile Jobs safely and how to report a pro
 
 Working on Casefile Jobs itself: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Credits
+## Built on Dossier
 
-Casefile Jobs is built on top of **[Dossier](https://github.com/AienTech/dossier)** by **AienTech** (`Alien <hi@aien.me>`) and contributors, licensed under AGPL-3.0-only. Upstream attribution and modification history are preserved in [`NOTICE`](NOTICE) and [`CHANGELOG.md`](CHANGELOG.md).
+Casefile Jobs is a modified fork of **[Dossier](https://github.com/AienTech/dossier)** (forked from `v1.15.0`) by **AienTech** (`Alien <hi@aien.me>`) and contributors, licensed under **AGPL-3.0-only**. Upstream attribution and copyright notices are preserved in [`NOTICE`](NOTICE), and the full modification history is tracked in [`CHANGELOG.md`](CHANGELOG.md).
+
+### What Casefile Jobs adds and changes
+
+- **Standalone identity & privacy defaults:** Rebranded as **Casefile Jobs** with a self-hosted product tour and documentation screenshots. Upstream AienTech usage-ping telemetry is disabled by default (sent only if an operator explicitly supplies `DOSSIER_USAGE_PING_TEST_URL` for testing), and optional announcement and portal-catalog requests are disabled by default unless an operator sets `DOSSIER_API_URL` (`api.dossier.aien.me` is never queried). `DOSSIER_*` environment variables, database names, and export/theme identifiers are preserved for compatibility.
+- **Recruiter & hiring-contact finder:** Deterministic contact and email extraction, DNS MX-only domain verification, corporate email pattern guessing, and optional bring-your-own-key Hunter and Apollo providers (`src/lib/recruiter/`, Settings → Recruiter contacts).
+- **ATS optimizations:** Deterministic, zero-AI ATS readiness checks (`AtsReadinessPanel` and inline hints), AI generation guardrails, and an opt-in ATS-safe single-column mode (`settings.atsMode`).
+- **Resume groups:** Group comparable roles across different companies and cities under **Resume groups**, tailor one shared resume across drafts, and freeze an immutable snapshot when an application is marked Sent.
+- **Cross-portal duplicate filtering & exclude keywords:** Multi-signal duplicate listing merging with a **Show duplicates** toggle and **Not the same job** ungroup tracking, plus negative keyword filtering across Find Jobs, recurring agent searches, Positions, and the MCP `search_jobs` tool.
+- **Profile links & MCP additions:** Ordered, labelled clickable profile links (`ProfileLink`), per-theme `Link style` (`LABEL` vs `ADDRESS`), and the read-only `list_agent_candidates` MCP connector tool.
 
 ## License
 

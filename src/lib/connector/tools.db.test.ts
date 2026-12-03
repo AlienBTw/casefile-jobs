@@ -1,5 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DocumentKind } from "@/generated/prisma/enums";
+import { trimmedSchema, unitsSchema } from "@/lib/application-data";
+import { askSource } from "@/lib/job-search/find";
 import type { FoundPosting } from "@/lib/job-search/search";
 import { startJob } from "@/lib/jobs/runner";
 import { keepFound } from "@/lib/library";
@@ -72,12 +75,19 @@ beforeEach(async () => {
 });
 afterAll(() => prisma().$disconnect());
 
+async function bearer(scope?: string) {
+  const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
+  const verifier = "v".repeat(50);
+  const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(verifier), resource: "", scope });
+  return (await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier })).access_token;
+}
+
 /** Calls a tool; its text answer, parsed when it's JSON, and whether it's an error. */
-async function tool(name: string, args: Record<string, unknown> = {}): Promise<{ isError: boolean; text: string; json: Record<string, unknown> & unknown[] }> {
+async function tool(name: string, args: Record<string, unknown> = {}, access = token): Promise<{ isError: boolean; text: string; json: Record<string, unknown> & unknown[] }> {
   const response = await POST(
     new Request("https://dossier.example/api/mcp", {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${token}` },
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${access}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     }),
   );
@@ -114,6 +124,10 @@ describe("the Claude connector's tools (#221)", () => {
     expect(all.json[0]).toMatchObject({ status: expect.any(String), link: expect.stringMatching(/^https:\/\/dossier\.example\/applications\//) });
     const drafts = await tool("list_applications", { status: "DRAFT", limit: 2 });
     expect(drafts.json.every((row) => (row as { status: string }).status === "Draft")).toBe(true);
+    const skipped = await tool("list_applications", { limit: 1, offset: 1 });
+    expect(skipped.json).toHaveLength(1);
+    expect(skipped.json[0]).not.toEqual((await tool("list_applications", { limit: 1, offset: 0 })).json[0]);
+    expect((await tool("list_applications", { offset: 10_001 })).isError).toBe(true);
 
     const ledgerly = await prisma().application.findFirstOrThrow({ where: { company: "Ledgerly" }, include: { documents: true } });
     await prisma().note.create({ data: { applicationId: ledgerly.id, body: "Private: salary floor 80k" } });
@@ -214,6 +228,64 @@ describe("the Claude connector's tools (#221)", () => {
     expect((await tool("update_application", { application_id: id, change: "Too late", match: [] })).text).toContain("Only a Draft");
   });
 
+  it("keeps what was left out of the resume out when it changes a Draft", async () => {
+    const saved = await tool("save_application", {
+      posting_text: "Product Designer at Acme",
+      details: { company: "Acme", role: "Product Designer" },
+      resume: { summary: "Designer who ships calm products.", roles: [], skills: ["Figma"] },
+      cover_letter: { paragraphs: [{ text: "I'd like to help Acme." }] },
+    });
+    const id = saved.json.application_id as string;
+    const where = { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } };
+    // "Leave out" on a project, as the application page does it.
+    const units = unitsSchema.parse((await prisma().document.findUniqueOrThrow({ where })).units);
+    const index = units.findIndex((unit) => unit.id.startsWith("project:"));
+    expect(index).toBeGreaterThanOrEqual(0);
+    const [project] = units.splice(index, 1);
+    await prisma().document.update({ where, data: { units, trimmed: [{ kind: "unit", unit: project, index, byHand: true }] } });
+
+    const projectId = project.id.slice("project:".length);
+    await tool("update_application", {
+      application_id: id,
+      change: "Warmer summary",
+      resume: { summary: "Designer who ships warm products.", roles: [], projects: [{ id: projectId, bullets: ["Rewrote the checkout."] }], skills: ["Figma"] },
+    });
+
+    const after = await prisma().document.findUniqueOrThrow({ where });
+    expect(unitsSchema.parse(after.units).map((unit) => unit.id)).not.toContain(project.id);
+    // Listed once, and Put back brings the revised part.
+    expect(trimmedSchema.parse(after.trimmed)).toEqual([{ kind: "unit", unit: expect.objectContaining({ id: project.id, text: expect.stringContaining("Rewrote the checkout.") }), index, byHand: true }]);
+  });
+
+  it("no longer lists bullets taken off to fit the page once the changed resume has them again", async () => {
+    const saved = await tool("save_application", {
+      posting_text: "Product Designer at Acme",
+      details: { company: "Acme", role: "Product Designer" },
+      resume: { summary: "Designer who ships calm products.", roles: [], skills: ["Figma"] },
+      cover_letter: { paragraphs: [{ text: "I'd like to help Acme." }] },
+    });
+    const id = saved.json.application_id as string;
+    const where = { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } };
+    // Fit to one page took a role's last line off, and a line no role has any more.
+    const units = unitsSchema.parse((await prisma().document.findUniqueOrThrow({ where })).units);
+    const role = units.find((unit) => unit.id.startsWith("experience:") && unit.text.includes("\n"))!;
+    const last = role.text.split("\n").at(-1)!;
+    role.text = role.text.split("\n").slice(0, -1).join("\n");
+    const gone = { kind: "bullets" as const, unitId: role.id, label: role.label, lines: ["A line from an older profile."] };
+    await prisma().document.update({ where, data: { units, trimmed: [{ kind: "bullets", unitId: role.id, label: role.label, lines: [last] }, gone] } });
+
+    // The role keeps its profile lines, so the line is back on the resume: Put back would add it twice.
+    const resume = { summary: "Designer who ships warm products.", roles: [], skills: ["Figma"] };
+    await tool("update_application", { application_id: id, change: "Warmer summary", resume });
+    const after = await prisma().document.findUniqueOrThrow({ where });
+    expect(unitsSchema.parse(after.units).find((unit) => unit.id === role.id)?.text).toContain(last);
+    expect(trimmedSchema.parse(after.trimmed)).toEqual([gone]);
+
+    await prisma().document.update({ where, data: { trimmed: [{ kind: "bullets", unitId: role.id, label: role.label, lines: [last] }] } });
+    await tool("update_application", { application_id: id, change: "Warmer still", resume });
+    expect((await prisma().document.findUniqueOrThrow({ where })).trimmed).toBeNull();
+  });
+
   it("has Casefile Jobs' own model draft one only when there is one, and says how it's coming along", async () => {
     expect((await tool("draft_application", { posting_text: "Designer at Acme" })).text).toContain("save_application");
     fake.aiUsable = true;
@@ -235,7 +307,10 @@ describe("the Claude connector's tools (#221)", () => {
     const first = await prisma().profile.findUniqueOrThrow({ where: { id: TEST_PROFILE_ID } });
     await prisma().profile.update({ where: { id: backend }, data: { headline: "Backend engineer" } });
 
-    expect((await tool("get_profile")).json).toMatchObject({ profile: first.name, profiles: [first.name, "Backend"], link: `https://dossier.example/profile?profile=${TEST_PROFILE_ID}` });
+    await prisma().profileLink.create({ data: { label: "GitHub", url: "https://github.com/secret-handle", sort: 9 } });
+    const defaultProfile = await tool("get_profile");
+    expect(defaultProfile.json).toMatchObject({ profile: first.name, profiles: [first.name, "Backend"], link: `https://dossier.example/profile?profile=${TEST_PROFILE_ID}` });
+    expect(defaultProfile.text).not.toContain("https://github.com/secret-handle");
     expect((await tool("get_profile", { profile: "backend" })).json).toMatchObject({ profile: "Backend", headline: "Backend engineer", link: `https://dossier.example/profile?profile=${backend}` });
     expect((await tool("get_profile", { profile: backend })).json).toMatchObject({ profile: "Backend" });
     expect(await tool("get_profile", { profile: "Frontend" })).toMatchObject({ isError: true, text: `There's no profile called "Frontend". The profiles are: "${first.name}", "Backend".` });
@@ -371,4 +446,242 @@ describe("the Claude connector's tools (#221)", () => {
     // Returned posting_id works directly with get_posting.
     expect((await tool("get_posting", { posting_id: p1.id })).json).toMatchObject({ title: "Junior Designer" });
   });
+
+  it("handles list_agent_candidates pagination, input limits, status exclusions, and secret redaction (#117)", async () => {
+    // Empty state: only a manual search exists.
+    await storeSearch([found("m1", "Manual Only")]);
+    expect((await tool("list_agent_candidates")).json).toEqual({
+      total: 0,
+      candidates: [],
+      link: "https://dossier.example/jobs?found=agent",
+    });
+
+    const agentSearch = await prisma().postingSearch.create({
+      data: {
+        source: "JSEARCH",
+        agentSearchName: "Platform roles",
+        query: { keywords: "engineer", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any" },
+        portals: [{ id: "JSEARCH", status: "done", found: 5, next: null, message: null }],
+        found: 5,
+      },
+    });
+    await keepFound(agentSearch.id, "JSEARCH", [
+      found("c1", "Principal Engineer"),
+      found("c2", "Saved Engineer"),
+      found("c3", "Unscored Engineer"),
+      found("c4", "Dismissed Engineer"),
+      found("c5", "Archived Engineer"),
+    ]);
+
+    await prisma().posting.update({ where: { source_externalId: { source: "JSEARCH", externalId: "c2" } }, data: { savedAt: new Date("2026-10-23T08:00:00Z") } });
+    await prisma().posting.update({ where: { source_externalId: { source: "JSEARCH", externalId: "c4" } }, data: { dismissedAt: new Date("2026-10-23T08:00:00Z") } });
+    await prisma().posting.update({ where: { source_externalId: { source: "JSEARCH", externalId: "c5" } }, data: { archivedAt: new Date("2026-10-23T08:00:00Z") } });
+
+    await prisma().postingScore.createMany({
+      data: [
+        {
+          source: "JSEARCH",
+          externalId: "c1",
+          profileId: TEST_PROFILE_ID,
+          score: 95,
+          reasons: ["Distributed systems"],
+          redFlags: [],
+          breakdown: { factors: [], cap: null, requirements: [{ text: "Go", mustHave: true, covered: true, evidence: null }] },
+          scoredWith: "test",
+        },
+        {
+          source: "JSEARCH",
+          externalId: "c2",
+          profileId: TEST_PROFILE_ID,
+          score: 70,
+          reasons: ["API design"],
+          redFlags: [],
+          breakdown: {
+            factors: [],
+            cap: null,
+            requirements: [
+              { text: "Go", mustHave: true, covered: true, evidence: null },
+              { text: "Rust", mustHave: true, covered: false, evidence: null },
+            ],
+          },
+          scoredWith: "test",
+        },
+      ],
+    });
+
+    const draft = await prisma().application.findFirstOrThrow({ where: { company: "Ledgerly" } });
+    await prisma().note.create({ data: { applicationId: draft.id, body: "Private: salary floor 95k" } });
+    await prisma().profileField.upsert({ where: { key: "email" }, create: { key: "email", value: "secret-candidate@example.com" }, update: { value: "secret-candidate@example.com" } });
+    await prisma().profileField.upsert({ where: { key: "phone" }, create: { key: "phone", value: "+49123456789" }, update: { value: "+49123456789" } });
+    await prisma().agentCandidate.createMany({
+      data: [
+        { source: "JSEARCH", externalId: "c1", dedupeKey: "c1-key", status: "DRAFTED", applicationId: draft.id },
+        { source: "JSEARCH", externalId: "c3", dedupeKey: "c3-key", status: "SCORED", skipReason: "Too junior" },
+      ],
+    });
+
+    // Default limit returns all 3 open candidates (dismissed and archived excluded), best fit first, unscored last.
+    const all = await tool("list_agent_candidates", {});
+    expect(all.isError).toBe(false);
+    expect(all.json).toMatchObject({
+      total: 3,
+      candidates: [
+        { title: "Principal Engineer", score: 95, status: "DRAFTED", application_id: draft.id },
+        { title: "Saved Engineer", score: 70, status: "SAVED" },
+        { title: "Unscored Engineer", status: "OPEN" },
+      ],
+    });
+    expect((all.json.candidates as Record<string, unknown>[])[2]).not.toHaveProperty("score");
+    expect((all.json.candidates as Record<string, unknown>[])[2]).not.toHaveProperty("skipReason");
+
+    // No private notes, contact details, or env secrets in output.
+    expect(all.text).not.toContain("Private: salary floor 95k");
+    expect(all.text).not.toContain("secret-candidate@example.com");
+    expect(all.text).not.toContain("+49123456789");
+    expect(all.text).not.toContain("argon2id");
+    expect(all.text).not.toContain("s".repeat(40));
+
+    // Pagination with limit and offset preserves total.
+    expect((await tool("list_agent_candidates", { limit: 1 })).json).toMatchObject({
+      total: 3,
+      candidates: [{ title: "Principal Engineer" }],
+    });
+    expect((await tool("list_agent_candidates", { limit: 1, offset: 1 })).json).toMatchObject({
+      total: 3,
+      candidates: [{ title: "Saved Engineer" }],
+    });
+    expect((await tool("list_agent_candidates", { limit: 10, offset: 10 })).json).toMatchObject({
+      total: 3,
+      candidates: [],
+    });
+
+    // Input validation rejects out-of-range or non-integer limits/offsets.
+    expect(await tool("list_agent_candidates", { limit: 0 })).toMatchObject({ isError: true });
+    expect(await tool("list_agent_candidates", { limit: 51 })).toMatchObject({ isError: true });
+    expect(await tool("list_agent_candidates", { limit: 1.5 })).toMatchObject({ isError: true });
+    expect(await tool("list_agent_candidates", { offset: -1 })).toMatchObject({ isError: true });
+  });
+
+  it("filters search_jobs results using exclude_keywords and records them on the stored search", async () => {
+    await saveSettings({ portals: { JSEARCH: { on: true, fields: {}, acceptedAt: null } } });
+    vi.mocked(askSource).mockResolvedValueOnce({
+      ok: true,
+      source: "JSEARCH",
+      postings: [
+        found("keep-1", "Product Designer"),
+        found("drop-1", "Senior Manager, Design"),
+        found("drop-2", "C++ Graphics Engineer"),
+      ],
+      next: null,
+    });
+
+    const res = await tool("search_jobs", {
+      keywords: "designer",
+      place: "Berlin",
+      country: "de",
+      exclude_keywords: ["senior manager", "C++"],
+    });
+    expect(res.isError).toBe(false);
+    expect(res.json).toMatchObject({
+      searched: "designer in Berlin (minus senior manager, C++)",
+      found: 1,
+      filtered_out: 2,
+      postings: [expect.objectContaining({ title: "Product Designer" })],
+    });
+    const stored = await prisma().postingSearch.findUniqueOrThrow({ where: { id: res.json.search_id as string } });
+    expect(stored.query).toMatchObject({ excludeKeywords: ["senior manager", "C++"] });
+    expect(stored.portals).toMatchObject([{ id: "JSEARCH", status: "done", found: 1, filtered: 2 }]);
+  });
+
+  it("exposes read-only group resume fields on list_applications and get_application when grouped", async () => {
+    const group = await prisma().groupResume.create({
+      data: {
+        id: "mcp-grp",
+        name: "Product Designer Group",
+        profileId: TEST_PROFILE_ID,
+        units: [{ id: "summary", label: "Summary", text: "Shared group summary text." }],
+      },
+    });
+    const app = await prisma().application.create({
+      data: {
+        id: "mcp-grouped-app",
+        profileId: TEST_PROFILE_ID,
+        groupResumeId: group.id,
+        company: "Northwind",
+        role: "Product Designer",
+        title: "Product Designer · Northwind",
+      },
+    });
+
+    const listRes = await tool("list_applications", { limit: 20 });
+    const listed = (listRes.json as { id: string; group_resume_id?: string; group_resume_name?: string }[]).find((a) => a.id === app.id);
+    expect(listed).toMatchObject({ group_resume_id: group.id, group_resume_name: "Product Designer Group" });
+
+    const getRes = await tool("get_application", { id: app.id });
+    expect(getRes.json).toMatchObject({
+      id: app.id,
+      group_resume_id: group.id,
+      group_resume_name: "Product Designer Group",
+      group_resume_frozen: false,
+    });
+    expect(getRes.json.resume).toContain("Shared group summary text.");
+  });
+
+  it("does not write when get_posting reads a posting from a search", async () => {
+    const search = await storeSearch([found("p-read", "Quiet Designer")]);
+    const before = await prisma().posting.findMany({ orderBy: { id: "asc" } });
+    const finds = await prisma().postingFind.count();
+    const read = await tool("get_posting", { search_id: search.id, number: 1 });
+    expect(read.isError).toBe(false);
+    expect(read.json).toMatchObject({ title: "Quiet Designer" });
+    expect(await prisma().posting.findMany({ orderBy: { id: "asc" } })).toEqual(before);
+    expect(await prisma().postingFind.count()).toBe(finds);
+  });
+
+  it("lets a read token list and get, and refuses every write, including approving an agent draft", async () => {
+    const read = await bearer("dossier:read");
+    const ledgerly = await prisma().application.findFirstOrThrow({ where: { company: "Ledgerly" } });
+    expect((await tool("list_applications", {}, read)).isError).toBe(false);
+    expect((await tool("get_application", { id: ledgerly.id }, read)).isError).toBe(false);
+    expect((await tool("get_profile", {}, read)).isError).toBe(false);
+    expect((await tool("list_agent_candidates", {}, read)).isError).toBe(false);
+    await prisma().application.update({ where: { id: ledgerly.id }, data: { status: "DRAFT", awaitingReview: true } });
+    await prisma().agentCandidate.create({ data: { source: "JSEARCH", externalId: "scope-agent", dedupeKey: "scope-agent", status: "DRAFTED", applicationId: ledgerly.id } });
+
+    const apps = await prisma().application.count();
+    const postings = await prisma().posting.count();
+    const writes: [string, Record<string, unknown>][] = [
+      ["search_jobs", { keywords: "designer" }],
+      ["more_jobs", { search_id: "missing-search" }],
+      ["save_job_scores", { scores: [{ score: 10, reasons: ["A real reason"] }] }],
+      [
+        "save_application",
+        {
+          posting_text: "Designer at Acme",
+          details: { company: "Acme", role: "Designer" },
+          resume: { summary: "Ships calm products.", roles: [], skills: ["Figma"] },
+          cover_letter: { paragraphs: [{ text: "Hello." }] },
+          match: [],
+        },
+      ],
+      ["update_application", { application_id: ledgerly.id, change: "Shorter", cover_letter: { paragraphs: [{ text: "Shorter." }] } }],
+      ["draft_application", { posting_text: "Designer at Acme" }],
+      ["set_application_status", { id: ledgerly.id, status: "SENT" }],
+    ];
+    for (const [name, args] of writes) {
+      const result = await tool(name, args, read);
+      expect(result.isError, name).toBe(true);
+      expect(result.text, name).toContain("This connection can only read Casefile Jobs");
+    }
+    expect(await prisma().application.findUnique({ where: { id: ledgerly.id } })).toMatchObject({ status: "DRAFT", awaitingReview: true });
+    expect(await prisma().application.count()).toBe(apps);
+    expect(await prisma().posting.count()).toBe(postings);
+
+    const write = await bearer("dossier:write");
+    expect((await tool("get_profile", {}, write)).isError).toBe(false);
+    expect((await tool("set_application_status", { id: ledgerly.id, status: "SENT" }, write)).json).toMatchObject({ changed: true, status: "Sent" });
+    expect(await prisma().application.findUnique({ where: { id: ledgerly.id } })).toMatchObject({ status: "SENT", awaitingReview: false });
+    expect((await tool("set_application_status", { id: ledgerly.id, status: "INTERVIEW" })).json).toMatchObject({ changed: true, status: "Interview" });
+  });
 });
+

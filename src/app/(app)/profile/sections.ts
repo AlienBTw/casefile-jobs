@@ -97,8 +97,8 @@ export type SectionId = (typeof SECTIONS)[number]["id"];
 /** A section the user made (#298). */
 type CustomSectionId = `custom:${string}`;
 export type ProfileSectionId = SectionId | CustomSectionId;
-/** What the Profile page can show: a section, the form that adds one (#338), or the jobs the profile is for (E24-3). */
-export type ProfilePage = ProfileSectionId | "new" | "target";
+/** What the Profile page can show: a section, the form that adds one (#338), the jobs the profile is for (E24-3), or supporting documents. */
+export type ProfilePage = ProfileSectionId | "new" | "target" | "documents";
 
 export type NavSection = { id: ProfileSectionId; optional: boolean; label: string; title: string; hint: string };
 
@@ -119,7 +119,7 @@ export function navSections(customSections: readonly CustomSection[], order: rea
 
 /** The section in `?section=`, or Basics when it's missing or unknown. */
 export function sectionFromParam(value: string | string[] | undefined, customSections: readonly CustomSection[] = []): ProfilePage {
-  if (value === "new" || value === "target") return value;
+  if (value === "new" || value === "target" || value === "documents") return value;
   return navSections(customSections).find((section) => section.id === value)?.id ?? "basics";
 }
 

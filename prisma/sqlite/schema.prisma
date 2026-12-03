@@ -63,6 +63,7 @@ model Profile {
   agentSearches   AgentSearch[]
   startups        Startup[]
   postingScores   PostingScore[]
+  groupResumes    GroupResume[]
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 }
@@ -74,6 +75,16 @@ model Profile {
 model ProfileField {
   key       String   @id
   value     String
+  updatedAt DateTime @updatedAt
+}
+
+/// A labelled web link shared by every profile (#87, #140), such as Website, LinkedIn or GitHub.
+model ProfileLink {
+  id        String   @id @default(cuid())
+  label     String   @default("")
+  url       String   @default("")
+  sort      Int      @default(0)
+  createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
@@ -431,6 +442,12 @@ enum Density {
   AIRY
 }
 
+/// How labelled profile links are shown on resumes (#87): their label ("GitHub"), or their short address ("github.com/name") for job portals that read visible text.
+enum LinkStyle {
+  LABEL
+  ADDRESS
+}
+
 /// A resume theme (RES-2…RES-4). Built-in themes use their slug as id
 /// ("editorial") and are read-only: the app never edits them, the seed keeps
 /// them in sync, and a trigger stops them from being deleted.
@@ -451,7 +468,9 @@ model Theme {
   dateStyle     DateStyle     @default(INLINE)
   photoShape    PhotoShape    @default(CIRCLE)
   photoPosition PhotoPosition @default(HEADER_END)
+  linkStyle     LinkStyle     @default(LABEL)
   documents     Document[]
+  groupResumes  GroupResume[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 }
@@ -611,6 +630,11 @@ model Application {
   sections            Json?
   /// What it was sent with, kept from its first send on (frozenCopySchema, #299): it's drawn from this, not the profile.
   frozen              Json?
+  /// Shared resume group used by this application (null for individual tailoring).
+  groupResumeId       String?
+  groupResume         GroupResume?      @relation(fields: [groupResumeId], references: [id], onDelete: SetNull)
+  /// Immutable snapshot of the shared resume captured on first send.
+  frozenGroupResume   Json?
   archivedAt          DateTime?
   /// The Gmail thread the application was sent in, when it went out through Gmail (E15-2).
   emailThreadId       String?
@@ -633,6 +657,7 @@ model Application {
   /// What the user tells the AI for this application; "Anything I should know?" (NEW-6) becomes the first.
   facts               Fact[]
   /// Requirements the user said they don't have (E30-5).
+  attachments         ApplicationAttachment[]
   knownGaps           KnownGap[]
   /// Its interviews, a row per round (E30-6).
   interviews          Interview[]
@@ -649,6 +674,7 @@ model Application {
 
   @@index([status])
   @@index([updatedAt])
+  @@index([groupResumeId])
 }
 
 /// One status change. Keeps the application's furthestStage and sentAt from
@@ -726,6 +752,44 @@ model DocumentVersion {
   createdAt  DateTime     @default(now())
 
   @@index([documentId, createdAt])
+}
+
+/// A shared tailored resume reused across comparable applications (across different companies).
+model GroupResume {
+  id                String               @id @default(cuid())
+  name              String
+  profileId         String?
+  profile           Profile?             @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  units             Json
+  themeId           String?
+  theme             Theme?               @relation(fields: [themeId], references: [id], onDelete: SetNull)
+  writtenWith       String?
+  trimmed           Json?
+  language          String               @default("")
+  followThemeLayout Boolean              @default(false)
+  showPhoto         Boolean?
+  fitToPage         Boolean              @default(false)
+  sections          Json?
+  versions          GroupResumeVersion[]
+  applications      Application[]
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([profileId])
+  @@index([updatedAt])
+}
+
+/// Version history for a shared GroupResume.
+model GroupResumeVersion {
+  id            String       @id @default(cuid())
+  groupResumeId String
+  groupResume   GroupResume  @relation(fields: [groupResumeId], references: [id], onDelete: Cascade)
+  units         Json
+  cause         VersionCause
+  detail        String       @default("")
+  createdAt     DateTime     @default(now())
+
+  @@index([groupResumeId, createdAt])
 }
 
 enum ChatRole {
@@ -974,10 +1038,25 @@ model AgentSearch {
   candidates  AgentCandidateSearch[]
   /// Its runs, as searches whose finds are in the library (E22-8).
   runs        PostingSearch[]
+  /// Last successful fetch per portal, for incremental agent scans (install-local).
+  watermarks  AgentSearchWatermark[]
   createdAt   DateTime               @default(now())
   updatedAt   DateTime               @updatedAt
 
   @@index([sort, createdAt])
+}
+
+/// Last successful fetch per saved search and portal, for incremental agent scans.
+model AgentSearchWatermark {
+  id            String      @id @default(cuid())
+  searchId      String
+  search        AgentSearch @relation(fields: [searchId], references: [id], onDelete: Cascade)
+  portal        String
+  lastSuccessAt DateTime
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([searchId, portal])
+  @@index([searchId])
 }
 
 /// Only scored candidates get attribution, never raw source results.
@@ -1400,4 +1479,161 @@ model NotificationDelivery {
 
   @@index([status, nextAt])
   @@index([createdAt])
+}
+
+/// Saved recruiter / hiring-contact results from the finder (Feature 5):
+/// company, name, role, email, provenance and confidence. Minimal storage
+/// with per-contact and forget-all controls.
+model RecruiterContact {
+  id         String   @id @default(cuid())
+  company    String   @default("")
+  name       String   @default("")
+  role       String   @default("")
+  email      String
+  /// "text" | "site" | "pattern" | "hunter" | "apollo"
+  source     String   @default("")
+  /// URL of the page or posting where the address was found, or ""
+  sourceUrl  String   @default("")
+  /// "found" | "guess"
+  confidence String   @default("found")
+  domain     String   @default("")
+  /// DNS MX signal: "valid" | "none" | "unknown" | ""
+  mxStatus   String   @default("")
+  foundAt    DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([company, email])
+  @@index([company, foundAt])
+}
+
+/// Supporting document uploaded to the user's profile (referral letters,
+/// certificates, diplomas, transcripts, etc.), shared across profiles.
+/// The file itself is stored outside public/ in DOSSIER_DATA_DIR/profile-documents
+/// under an opaque UUID storageKey.
+model ProfileDocument {
+  id           String                  @id @default(cuid())
+  title        String                  @default("")
+  /// "referral" | "certificate" | "diploma" | "transcript" | "portfolio" | "other"
+  category     String                  @default("other")
+  originalName String                  @default("")
+  mimeType     String                  @default("")
+  sizeBytes    Int                     @default(0)
+  sha256       String                  @default("")
+  storageKey   String                  @unique
+  applications ApplicationAttachment[]
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  @@index([createdAt])
+}
+
+/// Links a ProfileDocument to an Application so it can be attached when sending
+/// or exported with the application's documents.
+model ApplicationAttachment {
+  applicationId String
+  documentId    String
+  application   Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  document      ProfileDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt     DateTime        @default(now())
+
+  @@id([applicationId, documentId])
+  @@index([documentId])
+}
+
+// ─── AI batch processing (JH-5 F5) ───────────────────────────────────────────
+
+/// A durable multi-item AI batch (score or tailor drafts), install-local like Job.
+model AiBatch {
+  id              String        @id @default(cuid())
+  /// "score" | "tailor"
+  kind            String
+  /// Provider kind at creation, e.g. "ANTHROPIC", "OPENAI", "MISTRAL", "LOCAL", "LMSTUDIO", or scorer ("JEV", "DECISIONS", "OPENROUTER").
+  provider        String
+  /// "cloud_batch" | "queue"
+  mode            String
+  /// Concurrency used in queue mode (1 for local Ollama by default).
+  concurrency     Int           @default(1)
+  /// Remote batch job ID for cloud batch APIs, or null for queue mode.
+  externalBatchId String?
+  /// Uploaded input file ID (OpenAI / Mistral) for cleanup on completion or cancel.
+  inputFileId     String?
+  /// "QUEUED" | "SUBMITTED" | "RUNNING" | "DONE" | "PARTIAL" | "FAILED" | "CANCELLED"
+  status          String        @default("QUEUED")
+  total           Int           @default(0)
+  succeeded       Int           @default(0)
+  failed          Int           @default(0)
+  /// Linked background Job ID for live SSE progress.
+  jobId           String?
+  /// Profile ID used when tailoring or scoring, if fixed.
+  profileId       String?
+  error           String?
+  items           AiBatchItem[]
+  createdAt       DateTime      @default(now())
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@index([kind, createdAt])
+}
+
+/// One item in an AiBatch, tracked idempotently so retries never resend succeeded items.
+model AiBatchItem {
+  id         String    @id @default(cuid())
+  batchId    String
+  batch      AiBatch   @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  /// Stable item key, e.g. "<source>:<externalId>" or "<source>:<externalId>:<profileId>".
+  itemKey    String
+  /// Custom ID sent to cloud batch APIs (<=64 chars, unique within batch).
+  customId   String
+  /// "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"
+  status     String    @default("PENDING")
+  attempts   Int       @default(0)
+  input      Json
+  result     Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([batchId, itemKey])
+  @@unique([batchId, customId])
+  @@index([batchId, status])
+}
+
+// ─── MCP connector sign-in (install-local, not exported) ─────────────────────
+
+/// An authorization code the connector has already exchanged.
+/// Only the code's id is kept, until the code would have expired, so it can be used once.
+model ConnectorAuthCode {
+  /// The code JWT's jti. Not the code itself.
+  jti       String   @id
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+/// A refresh token the connector has issued. Rotating one sets `rotatedAt`;
+/// presenting a rotated token again revokes the whole family (`revokedAt`).
+/// A token issued before this table existed has no row until its first rotation.
+model ConnectorRefreshToken {
+  /// The refresh JWT's jti. Not the token itself.
+  jti        String    @id
+  familyId   String
+  clientId   String
+  resource   String    @default("")
+  /// Space-separated scope granted at sign-in. Legacy tokens are `dossier`.
+  scope      String    @default("dossier")
+  /// Set when this token was exchanged for a new one.
+  rotatedAt  DateTime?
+  /// Set on every token in the family when an already-rotated token is presented again.
+  revokedAt  DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  @@index([familyId])
+  @@index([expiresAt])
 }

@@ -45,3 +45,13 @@ export const hideDailyNote = action(z.object({}), async () => {
   await hideNote({ timeZone: await userTimeZone() });
   return null;
 });
+
+/** Opt-in ATS-safe single-column mode for resumes and exported PDFs. */
+export const setAtsMode = action(z.object({ enabled: z.boolean() }), async ({ enabled }) => {
+  await saveSettings({ atsMode: enabled });
+  revalidatePath("/resume");
+  revalidatePath("/applications");
+  revalidatePath("/groups");
+  revalidatePath("/settings");
+  return null;
+});

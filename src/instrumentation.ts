@@ -13,8 +13,23 @@ export async function register() {
     await liftBlockOnEveryone(prisma).catch((error: unknown) => logServerError("startup", error));
 
     // AI jobs left running by the previous process can't finish (E6-7).
-    const { recoverInterruptedJobs } = await import("@/lib/jobs/runner");
+    const { recoverInterruptedJobs, startJob } = await import("@/lib/jobs/runner");
     await recoverInterruptedJobs().catch((error: unknown) => logServerError("startup", error));
+
+    // Recover interrupted local batches and resume in-flight cloud batches (JH-5 F5).
+    try {
+      const { recoverInterruptedBatches } = await import("@/lib/ai/batch/runner");
+      const { batchScoreJob } = await import("@/lib/jobs/batch-score");
+      const { batchTailorJob } = await import("@/lib/jobs/batch-tailor");
+      const inflight = await recoverInterruptedBatches();
+      for (const batch of inflight) {
+        const def = batch.kind === "score" ? batchScoreJob : batchTailorJob;
+        const jobId = await startJob(def, { batchId: batch.id }, { key: `ai-batch:${batch.id}`, beside: true });
+        await prisma.aiBatch.updateMany({ where: { id: batch.id }, data: { jobId } });
+      }
+    } catch (error) {
+      logServerError("startup ai-batch", error);
+    }
 
     // Applications sent before 1.12 keep what they show now (#299).
     const { freezeSentApplications } = await import("@/lib/frozen-copy");
@@ -56,10 +71,13 @@ export async function register() {
       await loadInstalledPortals();
       if (await moveJobSettings()) console.log("Job search: moved the saved source and keys into Settings → Job search's portals.");
       // And what past searches kept as JSON, into the positions library (E22-5).
-      const { fillMatchKeys, movePastSearches } = await import("@/lib/library");
+      const { fillMatchKeys, movePastSearches, rescanMerges } = await import("@/lib/library");
       const moved = await movePastSearches();
       // And postings from before E22-6 get the company key a new one is compared by.
       await fillMatchKeys();
+      // Merge any existing unmerged duplicate postings across portals, respecting manual splits.
+      const merged = await rescanMerges();
+      if (merged > 0) console.log(`Job search: merged ${merged} duplicate ${merged === 1 ? "posting" : "postings"} across portals.`);
       // Agent candidates kept before coverage get theirs (E32-2).
       const { fillCandidateCoverage } = await import("@/lib/agent/fill-coverage");
       await fillCandidateCoverage();

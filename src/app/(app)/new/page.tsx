@@ -4,6 +4,7 @@ import { isAiConfigured, isAiUsable } from "@/lib/ai/config";
 import { handsOffToClaude } from "@/lib/connector/handoff";
 import { DEMO_POSTING } from "@/lib/demo-profile";
 import { updatedAgo } from "@/lib/applications-list";
+import { listGroupResumes } from "@/lib/group-resumes";
 import { postingText } from "@/lib/job-search/search";
 import { startingPoints } from "@/lib/library";
 import { bestProfileFor } from "@/lib/posting-scores";
@@ -19,14 +20,16 @@ export const metadata: Metadata = { title: "New application" };
 
 /** Posting → details and match → tailored documents (PRD §6.4). Nothing is created until the last step. */
 export default async function NewApplicationPage({ searchParams }: PageProps<"/new">) {
-  const { fresh, posting, startup: startupId } = await searchParams;
-  const [aiReady, writeInClaude, applications, settings, fromFindJobs, startup, profiles, defaultProfileId, points, experience] = await Promise.all([
+  const { fresh, posting, startup: startupId, group: groupParam } = await searchParams;
+  const [aiReady, writeInClaude, applications, settings, fromFindJobs, startup, profiles, defaultProfileId, points, experience, groupResumes] = await Promise.all([
     isAiConfigured(),
     isAiUsable().then(handsOffToClaude),
     prisma.application.count({ where: { awaitingReview: false } }),
     loadSettings(),
-    // "Start application" on Find jobs (E14-8).
-    typeof posting === "string" ? prisma.posting.findUnique({ where: { id: posting } }) : null,
+    // "Start application" on Find jobs (E14-8), resolving merged duplicates to their canonical posting.
+    typeof posting === "string"
+      ? prisma.posting.findUnique({ where: { id: posting }, include: { mergedInto: true } }).then((row) => row?.mergedInto ?? row)
+      : null,
     // "Write to them" on Startups (#222): what's known about the startup, without its addresses.
     typeof startupId === "string" ? getStartup(startupId) : null,
     // Which profile it's made from (E24-6): the one last opened, unless the user picks another.
@@ -36,6 +39,7 @@ export default async function NewApplicationPage({ searchParams }: PageProps<"/n
     startingPoints(),
     // Each profile's roles, for "Where you used it" on a gap (E30-5).
     prisma.experience.findMany({ orderBy: [{ sort: "asc" }, { id: "asc" }], select: { id: true, profileId: true, company: true, role: true, startYear: true, endYear: true, current: true } }),
+    listGroupResumes(),
   ]);
   const roles: Record<string, { id: string; label: string }[]> = {};
   for (const entry of experience) (roles[entry.profileId] ??= []).push({ id: entry.id, label: roleLabel(entry) });
@@ -63,7 +67,10 @@ export default async function NewApplicationPage({ searchParams }: PageProps<"/n
             }
       }
       roles={roles}
+      groupResumes={groupResumes}
+      initialGroupId={typeof groupParam === "string" ? groupParam : null}
       docLanguage={settings.docLanguage}
+      customLanguages={settings.customLanguages}
       startFrom={points.map(({ at, ...point }) => ({ ...point, when: `${point.from === "saved" ? "Saved" : "Agent"} · ${updatedAgo(at).toLowerCase()}` }))}
       // A first-run helper: only until the first application exists (E7-1).
       samplePosting={applications === 0 ? DEMO_POSTING : null}

@@ -3,8 +3,10 @@
 import { Popover } from "radix-ui";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { AtsInlineBanner, AtsUnitBadge } from "@/components/ats-inline-hint";
 import { Button } from "@/components/ui/button";
 import type { Unit } from "@/lib/application-data";
+import type { AtsFinding } from "@/lib/ats-readiness";
 import { lineText } from "@/lib/changed-lines";
 import { cn } from "@/lib/cn";
 import { isBulletUnit } from "@/lib/unit-text";
@@ -33,6 +35,10 @@ export type UnitFrameProps = {
   landing?: { lines: string[] | null; onKeep: () => void; onUndo: () => void } | null;
   /** The lines that cover the requirement picked in the Fit column (E30-4), highlighted with `flash`. */
   highlight?: readonly string[] | null;
+  /** Inline ATS suggestions relevant to this resume unit. */
+  atsFindings?: readonly AtsFinding[];
+  /** Live ATS check evaluated against the draft text while editing. */
+  liveAtsFindings?: (draftText: string) => AtsFinding[];
   onEdit: () => void;
   onCancel: () => void;
   onSave: (text: string) => void;
@@ -65,6 +71,8 @@ export function UnitFrame({
   flashing,
   landing = null,
   highlight = null,
+  atsFindings = [],
+  liveAtsFindings,
   onEdit,
   onCancel,
   onSave,
@@ -84,6 +92,7 @@ export function UnitFrame({
   }, [editing]);
 
   const flagged = !editing && unit.unverified && unit.unverified.length > 0;
+  const hasAts = !editing && atsFindings.some((f) => f.severity !== "pass");
   const landed = landing !== null && !editing;
   const lines = landing?.lines ?? null;
   const linesKey = lines?.join("\n") ?? "";
@@ -143,8 +152,22 @@ export function UnitFrame({
         {head}
         {!editing && children}
       </div>
-      {editing && <UnitEditor unit={unit} saving={saving} onCancel={onCancel} onSave={onSave} />}
-      {flagged && <CheckThis facts={unit.unverified!} />}
+      {editing && (
+        <UnitEditor
+          unit={unit}
+          saving={saving}
+          atsFindings={atsFindings}
+          liveAtsFindings={liveAtsFindings}
+          onCancel={onCancel}
+          onSave={onSave}
+        />
+      )}
+      {(flagged || hasAts) && (
+        <div className={styles.indicators}>
+          {flagged && <CheckThis facts={unit.unverified!} />}
+          {hasAts && <AtsUnitBadge findings={atsFindings} unitLabel={unit.label} />}
+        </div>
+      )}
       {landed && !busy ? (
         <div role="status" className={cn(styles.status, "flex items-center gap-0.5 rounded-control bg-inverse p-[3px] pl-2.5 font-sans text-xs leading-[1.2] font-medium whitespace-nowrap text-on-inverse shadow-toolbar")}>
           <span className="pr-1.5">Changed just now</span>
@@ -196,15 +219,20 @@ export function UnitFrame({
 function UnitEditor({
   unit,
   saving,
+  atsFindings,
+  liveAtsFindings,
   onCancel,
   onSave,
 }: {
   unit: Unit;
   saving: boolean;
+  atsFindings: readonly AtsFinding[];
+  liveAtsFindings?: (draftText: string) => AtsFinding[];
   onCancel: () => void;
   onSave: (text: string) => void;
 }) {
   const [value, setValue] = useState(unit.text);
+  const activeAts = liveAtsFindings ? liveAtsFindings(value) : atsFindings;
   // Grows with the text where the browser can (field-sizing); elsewhere, about a row per 70 characters.
   const rows = Math.max(3, value.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 70)), 1));
   return (
@@ -242,6 +270,7 @@ function UnitEditor({
           {saving ? "Saving…" : "Save"}
         </Button>
       </div>
+      <AtsInlineBanner findings={activeAts} contextLabel={unit.label} compact />
     </div>
   );
 }
@@ -254,10 +283,7 @@ function CheckThis({ facts }: { facts: string[] }) {
       <Popover.Trigger
         aria-label={`Check this: ${quoted}`}
         title="Check this"
-        className={cn(
-          styles.check,
-          "grid size-4 place-items-center rounded-full border border-warning-line bg-warning-surface font-sans text-[11px] leading-none font-bold text-warning",
-        )}
+        className="grid size-4 place-items-center rounded-full border border-warning-line bg-warning-surface font-sans text-[11px] leading-none font-bold text-warning"
       >
         !
       </Popover.Trigger>

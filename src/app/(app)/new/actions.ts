@@ -116,8 +116,10 @@ export const startWritingApplication = action(
     postingId: z.string().min(1).max(100).nullish(),
     /** The startup it was started from on Startups (#222). */
     startupId: z.string().min(1).max(100).nullish(),
+    /** Optional shared GroupResume id instead of tailoring a new individual resume. */
+    groupResumeId: z.string().min(1).max(100).nullish(),
   }),
-  async ({ readJobId, details, match, tone, note, write, language, knownGaps, postingUrl, postingId, startupId }) => {
+  async ({ readJobId, details, match, tone, note, write, language, knownGaps, postingUrl, postingId, startupId, groupResumeId }) => {
     const reading = await finishedReading(readJobId);
     const { id, isNew } = await createDraftApplication({
       reading: { posting: reading.input.posting, ...reading.result },
@@ -133,8 +135,17 @@ export const startWritingApplication = action(
       startupId: startupId ?? null,
       // Made from the profile it was read with (E24-6).
       profileId: reading.input.profileId,
+      groupResumeId: groupResumeId ?? null,
     });
-    if (isNew) await startJob(writeApplicationJob, { applicationId: id, write }, { key: writeApplicationJobKey(id), applicationId: id });
+    if (isNew) {
+      if (groupResumeId) {
+        if (write !== "resume") {
+          await startJob(writeApplicationJob, { applicationId: id, write: "letter" }, { key: writeApplicationJobKey(id), applicationId: id });
+        }
+      } else {
+        await startJob(writeApplicationJob, { applicationId: id, write }, { key: writeApplicationJobKey(id), applicationId: id });
+      }
+    }
     return id;
   },
 );

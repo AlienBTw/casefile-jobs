@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { listProfiles } from "@/lib/profiles";
+import { getLatestVisibleBatch } from "@/lib/ai/batch/runner";
 import { isAiUsable } from "@/lib/ai/config";
 import { handsOffToClaude } from "@/lib/connector/handoff";
 import { enabledPortals, loadJobSearchConfig, portalSetup } from "@/lib/job-search/config";
@@ -31,7 +32,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
   const [config, timeZone, counts, scoreInClaude, settings, profiles] = await Promise.all([
     loadJobSearchConfig(),
     userTimeZone(),
-    countLibrary(),
+    countLibrary(prisma, { showDuplicates: filters.showDuplicates }),
     isAiUsable().then(handsOffToClaude),
     loadSettings(),
     listProfiles(),
@@ -41,10 +42,11 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
   // An agent run's several searches (E26-4) have no one search to show above the list.
   const ids = foundSearchIds(filters.found);
   const oneSearch = ids?.length === 1 ? ids[0] : null;
-  const [library, searches, foundSearch] = await Promise.all([
+  const [library, searches, foundSearch, latestBatch] = await Promise.all([
     listLibrary(filters, { now }),
     listSearches({ timeZone, now }),
     oneSearch ? loadSearch(oneSearch, { timeZone, now }) : null,
+    getLatestVisibleBatch(),
   ]);
   const enabled = enabledPortals(config);
 
@@ -67,6 +69,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
       counts={counts}
       archiveDays={settings.archiveAfterDays}
       today={now.toISOString()}
+      initialBatch={latestBatch}
     />
   );
 }

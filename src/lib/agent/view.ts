@@ -13,12 +13,14 @@ import { agentCoversOf, type AgentSearchRun } from "@/lib/settings";
 
 import { candidateCoverage, SKIP_WORDS, stringsOf, type SkipReason } from "./candidates";
 import { AGENT_JOB_KEY } from "./jobs";
+import { estimateDailyRequestsPerPortal, type AgentScheduleMode } from "./limits";
 import { agentPlan, agentPortals, agentSetupProblem, planSlots } from "./run";
-import { interruptedRunMessage, nextSourceBudgetAt, sourceRequestsInPastDay } from "./runs";
-import { nextAgentRun } from "./schedule";
+import { batchExceedsPortalCap, interruptedRunMessage, nextSourceBudgetAt, runLimitProblem, sourceRequestsInPastDay } from "./runs";
+import { nextAgentRun, scheduleConfigOf } from "./schedule";
 import { listAgentSearches } from "./searches";
 import type { SavedAgentSearch } from "./search";
 import { isAgentScanRunning } from "./scan-lock";
+import { listSearchWatermarks } from "./watermarks";
 
 // What the Agent screen shows (E16-6): since E22-8, the drafts to review, the
 // searches and runs. What it scored is in Positions, Found by the agent.
@@ -52,9 +54,13 @@ export type AgentCandidateView = {
   why?: string;
 };
 
+export type SearchWatermarkView = { portal: string; name: string; at: string };
+
 export type AgentView = {
   /** Recurring search collection, including disabled searches, in run order. */
   searches: SavedAgentSearch[];
+  /** Last successful fetch per search and portal, formatted in the user's zone. */
+  searchWatermarks?: Record<string, SearchWatermarkView[]>;
   /** Requests sent to each portal the agent asks in the past 24 hours (E22-8). */
   budget: { portal: string; name: string; used: number }[];
   nextEligibility: string;
@@ -62,6 +68,10 @@ export type AgentView = {
   searchHistory: (AgentSearchRun & { at: string; batchMessage: string | null })[];
   searchResults: AgentSearchRun[];
   enabled: boolean;
+  scheduleMode: AgentScheduleMode;
+  intervalMinutes: number;
+  maxRequestsPerPortalPerDay: number;
+  estimatedDailyRequests: number;
   autoDraft: boolean;
   /** The queue's cut-off (E32-2). */
   covers: Covers;
@@ -71,10 +81,12 @@ export type AgentView = {
   setupProblem: string | null;
   /** Which settings section fixes it. */
   setupSection: "agent" | "ai" | "jobs" | "scoring" | null;
-  /** The daily limit is used up. */
+  /** The daily limit is used up or too low for the enabled batch. */
   limitReached: boolean;
+  /** Detailed limit explanation when the batch exceeds the configured daily cap. */
+  limitProblem?: string | null;
   lastRun: { at: string; message: string | null } | null;
-  /** In the user's zone; null while the agent is off. */
+  /** In the user's zone; null while the agent is off or blocked by a daily cap that the batch can never fit. */
   nextRun: string | null;
   /** A run queued or running, to follow. */
   runJobId: string | null;
@@ -130,6 +142,15 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   const draftJob = new Map(draftJobs.map((job) => [job.key?.replace(/^agent-candidate:/, ""), job.id]));
 
   const setupProblem = await agentSetupProblem();
+  const watermarkRows = await listSearchWatermarks(searches.map((search) => search.id));
+  const searchWatermarks: Record<string, SearchWatermarkView[]> = {};
+  for (const row of watermarkRows) {
+    (searchWatermarks[row.searchId] ??= []).push({
+      portal: row.portal,
+      name: sourceInfo(row.portal).name,
+      at: formatDateTime(row.lastSuccessAt, timeZone, now),
+    });
+  }
 
   const view = (candidate: (typeof candidates)[number]): AgentCandidateView => ({
     searches: candidate.searches,
@@ -155,8 +176,28 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   });
   const last = settings.agentRuns[0];
   const slots = planSlots(agentPlan(searches, config));
+  const capExceeded = batchExceedsPortalCap(slots, settings.agentMaxRequestsPerPortalPerDay);
   // With nothing to run yet, whether a request to each portal would fit.
-  const eligible = nextSourceBudgetAt(settings.agentRuns, now, slots.length > 0 ? slots : agentPortals(config));
+  const eligible = nextSourceBudgetAt(
+    settings.agentRuns,
+    now,
+    slots.length > 0 ? slots : agentPortals(config),
+    settings.agentMaxRequestsPerPortalPerDay,
+  );
+  const capProblem = capExceeded
+    ? runLimitProblem(settings.agentRuns, now, {
+        manual: false,
+        slots,
+        timeZone,
+        maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+      })
+    : null;
+  let nextEligibility = "Now";
+  if (capExceeded || eligible === null) nextEligibility = "Cap too low";
+  else if (eligible > now) nextEligibility = formatDateTime(eligible, timeZone, now);
+  const schedule = scheduleConfigOf(settings);
+  const nextAt = settings.agentEnabled ? nextAgentRun(now, schedule, timeZone, settings.agentRuns, slots) : null;
+  const enabledSearchCount = searches.filter((search) => search.enabled).length;
   const covers = agentCoversOf(settings);
   const bestFirst = (rows: typeof scored) => rows.map((candidate) => ({ candidate, coverage: candidateCoverage(candidate), at: candidate.createdAt.getTime() })).sort(byBestFit).map(({ candidate }) => candidate);
   const finds = bestFirst(scored.filter((candidate) => passes(candidateCoverage(candidate), covers))).map(view);
@@ -172,8 +213,9 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
 
   return {
     searches,
+    searchWatermarks,
     budget: agentPortals(config).map((portal) => ({ portal, name: sourceInfo(portal).name, used: sourceRequestsInPastDay(settings.agentRuns, now, portal) })),
-    nextEligibility: eligible > now ? formatDateTime(eligible, timeZone, now) : "Now",
+    nextEligibility,
     timeZone,
     searchHistory: searches.flatMap((search) => {
       const run = settings.agentRuns.find((run) => run.searches?.some((result) => result.searchId === search.id));
@@ -182,15 +224,20 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     }),
     searchResults: last?.searches ?? [],
     enabled: settings.agentEnabled,
+    scheduleMode: settings.agentScheduleMode,
+    intervalMinutes: settings.agentIntervalMinutes,
+    maxRequestsPerPortalPerDay: settings.agentMaxRequestsPerPortalPerDay,
+    estimatedDailyRequests: estimateDailyRequestsPerPortal(enabledSearchCount, settings.agentScheduleMode, settings.agentIntervalMinutes),
     autoDraft: settings.agentAutoDraft,
     covers,
     maxScores: settings.agentMaxScores,
     maxDrafts: settings.agentMaxDrafts,
     setupProblem,
     setupSection: setupProblem ? sectionOf(setupProblem) : null,
-    limitReached: eligible > now,
+    limitReached: capExceeded || eligible === null || eligible > now,
+    limitProblem: capProblem,
     lastRun: last ? { at: formatDateTime(new Date(last.at), timeZone, now), message: last.message } : null,
-    nextRun: settings.agentEnabled ? formatDateTime(nextAgentRun(now, settings.agentHour, timeZone, settings.agentRuns, slots), timeZone, now) : null,
+    nextRun: nextAt ? formatDateTime(nextAt, timeZone, now) : null,
     runJobId: runJobs[0]?.id ?? null,
     // Best fit first (E32-2).
     drafts: bestFirst(candidates).map(view),

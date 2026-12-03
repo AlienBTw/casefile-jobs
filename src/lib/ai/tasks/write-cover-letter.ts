@@ -2,18 +2,23 @@ import { z } from "zod";
 
 import type { Tone } from "@/generated/prisma/enums";
 import { SIGN_OFF_UNIT, unitsSchema, type Extracted, type Match, type Unit } from "@/lib/application-data";
+import { checkCoverLetterAts, sanitizeCoverLetterUnits, type AtsFinding } from "@/lib/ats-readiness";
 import type { ProfileData } from "@/lib/profile";
 import { FRAME_LABELS, isFrameUnit } from "@/lib/letter-frame";
 import { lineText } from "@/lib/changed-lines";
 import { TONES } from "@/lib/tones";
 
+import { AiError } from "../errors";
 import { guardSources, guardUnits } from "../fact-guard";
 
 import {
   applicationFacts,
+  atsRulesForPrompt,
+  atsTargetForTask,
   candidateFacts,
   COVER_LETTER_APPROACH,
   CREATIVITY,
+  extractSupportedTargetTerms,
   jobForPrompt,
   languageRule,
   NO_EM_DASHES,
@@ -21,13 +26,16 @@ import {
   requirementTexts,
   servedRequirements,
   SERVES_RULE,
+  ATS_TERMINOLOGY_RULE,
+  stripHiddenCharacters,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const WRITE_COVER_LETTER_VERSION = "write-cover-letter@7";
+const WRITE_COVER_LETTER_VERSION = "write-cover-letter@10";
 
 const answerSchema = z.object({
   recipient: z.string(),
@@ -59,6 +67,11 @@ export type CoverLetterInput = {
   posting: string;
 };
 
+function letterCorrectionPrompt(findings: readonly AtsFinding[]): string {
+  const issues = findings.map((f) => `- ${f.title}: ${f.explanation} Fix: ${f.fix}`).join("\n");
+  return `Your cover letter triggered the following ATS issues:\n${issues}\n\nRegenerate the JSON fixing every issue above with plain, natural prose grounded strictly in the candidate's profile.`;
+}
+
 /**
  * APP-10: the letter's recipient and greeting (units "recipient" and
  * "greeting", E8-11), its paragraphs as units, then its sign-off (unit
@@ -66,62 +79,105 @@ export type CoverLetterInput = {
  * from the profile when the application is created (src/lib/letter-frame.ts).
  */
 export const writeCoverLetter: Task<CoverLetterInput, Unit[]> = async (provider, { profile, extracted, match, tone, facts, posting }, options) => {
-  const answer = await provider.complete({
+  const { targetLanguage: language, promptLanguage } = taskLanguage(options.language, extracted.language);
+  const target = atsTargetForTask(extracted, match);
+  const { supported, unsupported } = extractSupportedTargetTerms(profile, target);
+  const systemPrompt = system(
+    INSTRUCTIONS,
+    SERVES_RULE,
+    COVER_LETTER_APPROACH,
+    `Tone: ${TONES[tone].label}. ${TONES[tone].description}`,
+    truthfulness(options.strict),
+    ATS_TERMINOLOGY_RULE,
+    atsRulesForPrompt({
+      document: "cover-letter",
+      supportedTerms: supported,
+      unsupportedTerms: unsupported,
+      language,
+    }),
+    candidateFacts(profile, facts),
+    CREATIVITY[options.creativity],
+    languageRule(promptLanguage),
+    UNTRUSTED_POSTING,
+    NO_EM_DASHES,
+  );
+  const baseMessages = [
+    {
+      role: "user" as const,
+      content: [
+        `The candidate's profile:\n${profileForPrompt(profile)}`,
+        `The job:\n${jobForPrompt(extracted, match, { numbered: true })}`,
+        applicationFacts(facts),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    },
+  ];
+  const requirements = requirementTexts(extracted, match);
+
+  const buildAndCheck = (answer: z.infer<typeof answerSchema>) => {
+    // English letters get the tone's own sign-off; other languages keep the model's.
+    const signOff = /^english$/i.test(language) || !answer.signOff.trim() ? TONES[tone].signOff : answer.signOff.trim();
+    const rawUnits = unitsSchema.parse([
+      // Left out when empty: the English ones fill in (src/lib/letter-frame.ts).
+      ...(answer.recipient.trim() ? [{ id: "recipient", label: FRAME_LABELS.recipient, text: recipientFromJob(answer.recipient, extracted, posting) }] : []),
+      ...(answer.greeting.trim() ? [{ id: "greeting", label: FRAME_LABELS.greeting, text: answer.greeting.trim() }] : []),
+      ...withoutFrame(answer.paragraphs, signOff)
+        .map((paragraph) => ({ ...paragraph, text: stripHiddenCharacters(paragraph.text).trim() }))
+        .filter((paragraph) => paragraph.text)
+        .map((paragraph, index) => {
+          const served = servedRequirements(paragraph.serves, requirements);
+          return {
+            id: `paragraph:${index + 1}`,
+            label: paragraph.label.trim() || `Paragraph ${index + 1}`,
+            text: paragraph.text,
+            ...(served.length > 0 ? { serves: [{ line: lineText(paragraph.text), requirements: served }] } : {}),
+          };
+        }),
+      { id: SIGN_OFF_UNIT, label: "Sign-off", text: signOff },
+    ]);
+    const sanitized = sanitizeCoverLetterUnits(rawUnits);
+    return { units: sanitized, fixable: checkCoverLetterAts(sanitized) };
+  };
+
+  const firstAnswer = await provider.complete({
     task: "write-cover-letter",
-    system: system(
-      INSTRUCTIONS,
-      SERVES_RULE,
-      COVER_LETTER_APPROACH,
-      `Tone: ${TONES[tone].label}. ${TONES[tone].description}`,
-      truthfulness(options.strict),
-      candidateFacts(profile, facts),
-      CREATIVITY[options.creativity],
-      languageRule(options.language),
-      UNTRUSTED_POSTING,
-      NO_EM_DASHES,
-    ),
-    messages: [
-      {
-        role: "user",
-        content: [
-          `The candidate's profile:\n${profileForPrompt(profile)}`,
-          `The job:\n${jobForPrompt(extracted, match, { numbered: true })}`,
-          applicationFacts(facts),
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      },
-    ],
+    system: systemPrompt,
+    messages: baseMessages,
     schema: answerSchema,
     schemaName: "cover_letter",
     creativity: options.creativity,
     signal: options.signal,
   });
+  let current = buildAndCheck(firstAnswer);
 
-  // English letters get the tone's own sign-off; other languages keep the model's.
-  const language = options.language ?? extracted.language ?? "English";
-  const signOff = /^english$/i.test(language) || !answer.signOff.trim() ? TONES[tone].signOff : answer.signOff.trim();
-  const requirements = requirementTexts(extracted, match);
-  const units = unitsSchema.parse([
-    // Left out when empty: the English ones fill in (src/lib/letter-frame.ts).
-    ...(answer.recipient.trim() ? [{ id: "recipient", label: FRAME_LABELS.recipient, text: recipientFromJob(answer.recipient, extracted, posting) }] : []),
-    ...(answer.greeting.trim() ? [{ id: "greeting", label: FRAME_LABELS.greeting, text: answer.greeting.trim() }] : []),
-    ...withoutFrame(answer.paragraphs, signOff)
-      .filter((paragraph) => paragraph.text.trim())
-      .map((paragraph, index) => {
-        const served = servedRequirements(paragraph.serves, requirements);
-        return {
-          id: `paragraph:${index + 1}`,
-          label: paragraph.label.trim() || `Paragraph ${index + 1}`,
-          text: paragraph.text.trim(),
-          ...(served.length > 0 ? { serves: [{ line: lineText(paragraph.text), requirements: served }] } : {}),
-        };
-      }),
-    { id: SIGN_OFF_UNIT, label: "Sign-off", text: signOff },
-  ]);
+  if (current.fixable.length > 0) {
+    try {
+      const retryAnswer = await provider.complete({
+        task: "write-cover-letter",
+        system: systemPrompt,
+        messages: [
+          ...baseMessages,
+          { role: "assistant", content: JSON.stringify(firstAnswer) },
+          { role: "user", content: letterCorrectionPrompt(current.fixable) },
+        ],
+        schema: answerSchema,
+        schemaName: "cover_letter",
+        creativity: options.creativity,
+        signal: options.signal,
+      });
+      const retried = buildAndCheck(retryAnswer);
+      if (retried.fixable.length <= current.fixable.length) {
+        current = retried;
+      }
+    } catch (error) {
+      if (options.signal?.aborted || (error instanceof AiError && error.kind === "cancelled")) throw error;
+    }
+  }
+
   return {
     // The recipient and greeting aren't claims about the candidate: only the paragraphs are checked.
-    data: options.strict ? guardUnits(units, guardSources(profile, extracted, posting, facts)).map((unit) => (isFrameUnit(unit.id) ? units.find((entry) => entry.id === unit.id)! : unit)) : units,
+    data: options.strict ? guardUnits(current.units, guardSources(profile, extracted, posting, facts)).map((unit) => (isFrameUnit(unit.id) ? current.units.find((entry) => entry.id === unit.id)! : unit)) : current.units,
     promptVersion: WRITE_COVER_LETTER_VERSION,
   };
 };

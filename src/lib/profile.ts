@@ -60,19 +60,16 @@ export function formatDateRange(span: DateSpan, options: DateFormatOptions = {})
   return [start, end].filter(Boolean).join(" – ");
 }
 
-/** The Basics fields in the form's order (PRO-1). */
+/** The Basics fields in the form's order (PRO-1). Links live in ProfileLink (#87, #140). */
 export const BASICS_FIELDS = [
   "name",
   "headline",
   "email",
   "phone",
   "dob",
-  "website",
   "address",
   "city",
   "country",
-  "linkedin",
-  "github",
   "summary",
 ] as const;
 export type BasicsField = (typeof BASICS_FIELDS)[number];
@@ -80,7 +77,7 @@ export type BasicsField = (typeof BASICS_FIELDS)[number];
 /** The Basics fields a profile needs (#216); the rest are optional, and the section count is "filled/6". */
 export const REQUIRED_BASICS = ["name", "headline", "email", "city", "country", "summary"] as const satisfies readonly BasicsField[];
 
-/** Whether a Basics field is optional: phone, date of birth, address, website, LinkedIn and GitHub. */
+/** Whether a Basics field is optional: phone, date of birth and address. */
 export const isOptionalBasic = (field: BasicsField) => !(REQUIRED_BASICS as readonly BasicsField[]).includes(field);
 
 // The profile as the editor works with it: plain values (dates of birth as
@@ -114,6 +111,8 @@ export function fieldsFromBasics(basics: Basics): Record<ProfileKey, string | nu
   return { ...(fields as Record<ProfileKey, string | null>), showAge: basics.showAge ? "true" : null };
 }
 
+/** A labelled link in the Basics section (#87, #140), shown in the order set by hand. */
+export type ProfileLinkItem = { id: string; label: string; url: string };
 /** `group` is the group it's printed under on resumes, empty for none (#280). */
 export type SkillItem = { id: string; name: string; group: string };
 type LanguageItem = { id: string; name: string; level: LanguageLevel };
@@ -187,6 +186,8 @@ export type CustomSection = { id: string; title: string; format: CustomSectionFo
 export type FactItem = { id: string; text: string };
 export type ProfileData = {
   basics: Basics;
+  /** Labelled web links (#87, #140), in the order set by hand. */
+  links: ProfileLinkItem[];
   /** The photo for resumes (#224); null without one. Never given to the AI. */
   photo: ProfilePhoto | null;
   skills: SkillItem[];

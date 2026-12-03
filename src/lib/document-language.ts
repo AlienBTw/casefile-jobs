@@ -4,6 +4,9 @@
 
 export type TextDirection = "ltr" | "rtl";
 
+export const DEFAULT_DOCUMENT_LANGUAGE = "English";
+export const POSTING_LANGUAGE_SETTING = "__posting";
+
 type LanguageInfo = { name: string; tag: string; dir?: TextDirection };
 
 /** The built-in "Write documents in" list, in the prototype's order (`DOC_LANGS`). */
@@ -99,7 +102,39 @@ export function documentLanguage(
   language: string | null | undefined,
   sample: string,
 ): { lang?: string; dir: TextDirection } {
-  const known = knownLanguage(language);
+  const known = language === POSTING_LANGUAGE_SETTING ? undefined : knownLanguage(language);
   if (known) return { lang: known.tag, dir: known.dir ?? "ltr" };
   return { lang: detectTag(sample), dir: detectDirection(sample) };
+}
+
+/** Human-readable label for Settings → Documents' language preference. */
+export function documentLanguageSettingLabel(docLanguage: string | null | undefined): string {
+  const value = docLanguage?.trim();
+  if (!value) return DEFAULT_DOCUMENT_LANGUAGE;
+  return value === POSTING_LANGUAGE_SETTING ? "The posting's language" : value;
+}
+
+/**
+ * Resolves the concrete language for generated documents.
+ * Defaults to English regardless of profile, posting, or UI locale unless the
+ * user picks another language (per-generation override or Settings) or
+ * explicitly chooses "The posting's language".
+ */
+export function resolveDocumentLanguage({
+  override,
+  setting,
+  postingLanguage,
+}: {
+  override?: string | null;
+  setting?: string | null;
+  postingLanguage?: string | null;
+}): string {
+  const picked = override?.trim();
+  if (picked) {
+    return picked === POSTING_LANGUAGE_SETTING ? postingLanguage?.trim() || DEFAULT_DOCUMENT_LANGUAGE : picked;
+  }
+  const configured = setting?.trim();
+  if (!configured) return DEFAULT_DOCUMENT_LANGUAGE;
+  if (configured === POSTING_LANGUAGE_SETTING) return postingLanguage?.trim() || DEFAULT_DOCUMENT_LANGUAGE;
+  return configured;
 }

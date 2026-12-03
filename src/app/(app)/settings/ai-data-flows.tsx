@@ -65,6 +65,11 @@ function flowsFor(provider: AiProvider, baseUrl: string): { lead: string; flows:
       { title: "Postings, for scoring", text: "Sent when a posting is scored, by you or the job agent, to the scoring model in Settings → Scoring.", leaves: true },
       { title: "A resume you import", text: `Sent whole to ${to}, contact details included, to read it into your profile.`, leaves: true },
       { title: "Replies, with Gmail connected", text: "Each reply it reads or answers, with the earlier mail in the thread.", leaves: true },
+      {
+        title: "Batch processing",
+        text: `Cloud Batch APIs (Anthropic, OpenAI, Mistral) upload requests for async processing (up to 24h SLA). OpenAI and Mistral batch files are auto-deleted once complete or cancelled.`,
+        leaves: true,
+      },
       ...stays,
     ],
   };

@@ -46,6 +46,10 @@ const view: AgentView = {
   searchHistory: [],
   searchResults: [],
   enabled: true,
+  scheduleMode: "daily",
+  intervalMinutes: 60,
+  maxRequestsPerPortalPerDay: 3,
+  estimatedDailyRequests: 0,
   autoDraft: false,
   covers: "two-thirds",
   maxScores: 15,
@@ -67,7 +71,7 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("AgentScreen (E16-6)", () => {
   it.each([null, "The agent scan was interrupted. Try again."])("does not present a collected source page as overall success for batch outcome %s", (batchMessage) => {
-    const search = { id: "one", name: "Incomplete", query: { keywords: "Designer", place: "", country: "", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const }, enabled: false, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
+    const search = { id: "one", name: "Incomplete", query: { keywords: "Designer", place: "", country: "", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const, excludeKeywords: [] }, enabled: false, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
     open({ searches: [search], searchHistory: [{ searchId: "one", searchName: search.name, found: 3, fresh: 0, error: null, at: "Tue 20 Oct, 07:00", batchMessage }] });
     expect(screen.getByText("Designer · No country selected")).toBeInTheDocument();
     expect(screen.getByText(/Last source request completed:/)).toBeInTheDocument();
@@ -76,7 +80,7 @@ describe("AgentScreen (E16-6)", () => {
   });
 
   it("shows quota, per-search results and historical attribution without changing review actions", () => {
-    const search = { id: "one", name: "Renamed", query: { keywords: "Designer", place: "Berlin", country: "de", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
+    const search = { id: "one", name: "Renamed", query: { keywords: "Designer", place: "Berlin", country: "de", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const, excludeKeywords: [] }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
     const result = { searchId: "one", searchName: "Original", found: 10, fresh: 4, error: "Source failed" };
     open({
       searches: [search],
@@ -166,6 +170,19 @@ describe("AgentScreen (E16-6)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Starting the run…");
   });
 
+  it("says the run is blocked when the agent is on and the daily cap is too low", () => {
+    const limitProblem = "The agent needs 2 requests to JSearch per run, which exceeds your daily cap of 1 per portal. Raise the cap or disable a search in Settings → Job agent.";
+    open({ enabled: true, nextRun: null, limitReached: true, nextEligibility: "Cap too low", limitProblem });
+    const bar = within(screen.getByRole("region", { name: "Agent" }));
+    expect(bar.getByText("Blocked — cap too low")).toBeInTheDocument();
+    expect(screen.getByText("Next run").nextElementSibling).toHaveTextContent("Blocked (cap too low)");
+    expect(screen.queryByText("Due now")).not.toBeInTheDocument();
+    expect(screen.queryByText("Updating...")).not.toBeInTheDocument();
+    expect(bar.queryByText("Off")).not.toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("exceeds your daily cap of 1 per portal");
+    expect(screen.getByRole("link", { name: "Adjust in Settings → Job agent" })).toHaveAttribute("href", "/settings?section=agent");
+  });
+
   it("points to Settings while it's off, not set up, or out of runs for the day", () => {
     const { unmount } = open({ enabled: false, nextRun: null });
     expect(screen.getByRole("note")).toHaveTextContent("The job agent is off. Turn it on in Settings → Job agent. What it found before is still here, and in Positions.");
@@ -180,6 +197,7 @@ describe("AgentScreen (E16-6)", () => {
 
     open({ limitReached: true });
     expect(screen.getByRole("note")).toHaveTextContent("The whole batch needs more source requests than are available.");
+    expect(screen.getByRole("link", { name: "Adjust in Settings → Job agent" })).toHaveAttribute("href", "/settings?section=agent");
   });
 
   it("links missing Jev credentials to the scoring settings", () => {
@@ -191,5 +209,26 @@ describe("AgentScreen (E16-6)", () => {
     open({ drafts: [], finds: [], skipped: [], waiting: 0, lastRun: null, autoDraft: true });
     expect(screen.getByText("No drafts yet. After a run, the best new postings get a draft here.")).toBeInTheDocument();
     expect(screen.getByText("Last run").nextElementSibling).toHaveTextContent("Not yet");
+  });
+
+  it("shows interval schedule, estimated daily requests, and custom per-portal cap", () => {
+    open({ scheduleMode: "interval", intervalMinutes: 60, maxRequestsPerPortalPerDay: 24, estimatedDailyRequests: 24, budget: [{ portal: "JSEARCH", name: "JSearch", used: 4 }] });
+    expect(screen.getByText("Schedule").nextElementSibling).toHaveTextContent("Every 1 hour");
+    expect(screen.getByText("Estimated daily requests").nextElementSibling).toHaveTextContent("24 per portal");
+    expect(screen.getByText("Requests left in 24 hours").nextElementSibling).toHaveTextContent("JSearch: 20 of 24");
+  });
+
+  it("shows per-search last succeeded timestamps and skipped counts for seen and old postings", () => {
+    const search = { id: "one", name: "Design", query: { keywords: "Designer", place: "Berlin", country: "de", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const, excludeKeywords: [] }, enabled: true, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
+    const result = { searchId: "one", searchName: "Design", found: 10, fresh: 2, skippedSeen: 5, skippedOld: 3, error: null };
+    open({
+      searches: [search],
+      searchWatermarks: { one: [{ portal: "JSEARCH", name: "JSearch", at: "Tue 20 Oct, 07:00" }] },
+      searchHistory: [{ ...result, at: "Tue 20 Oct, 07:00", batchMessage: "2 new postings are waiting for a look." }],
+      searchResults: [result],
+    });
+    expect(screen.getByText("Last succeeded: JSearch (Tue 20 Oct, 07:00)")).toBeInTheDocument();
+    expect(screen.getByText(/Last source request completed:/)).toHaveTextContent("10 found · 2 new to agent · 5 already seen · 3 too old");
+    expect(screen.getByText(/Design: 10 found · 2 new to agent · 5 already seen · 3 too old/)).toBeInTheDocument();
   });
 });

@@ -8,6 +8,7 @@ import { loadAiConfig } from "@/lib/ai/config";
 import { AiError } from "@/lib/ai/errors";
 import { providerOption } from "@/lib/ai/provider-options";
 import { logServerError, logServerWarning } from "@/lib/log";
+import { PdfBrowserError } from "@/lib/pdf/errors";
 import { prisma } from "@/lib/prisma";
 import { withoutNul } from "@/lib/without-nul";
 
@@ -121,7 +122,7 @@ export function isFinished(job: Pick<JobView, "status">): boolean {
 export async function startJob<I, R>(
   definition: JobDefinition<I, R>,
   input: NoInfer<I>,
-  options: { key?: string; applicationId?: string } = {},
+  options: { key?: string; applicationId?: string; beside?: boolean } = {},
 ): Promise<string> {
   defineJob(definition);
   const job = await prisma.job.create({
@@ -133,7 +134,7 @@ export async function startJob<I, R>(
     },
     select: { id: true },
   });
-  if (definition.beside) besideJobs().add(job.id);
+  if (options.beside ?? definition.beside) besideJobs().add(job.id);
   enqueue(job.id);
   return job.id;
 }
@@ -267,16 +268,19 @@ async function execute(id: string, controller: AbortController): Promise<void> {
     // A NUL character can't be saved; the schema checks the result without them, as it will be saved.
     await finish(id, { status: JobStatus.DONE, result: definition.result.parse(withoutNul(result)) as Prisma.InputJsonValue });
   } catch (error) {
-    // AI failures already say what to do; anything else is logged and kept vague.
+    // AI and PDF browser failures already say what to do; anything else is logged and kept vague.
     const message = controller.signal.aborted
       ? JOB_MESSAGES.cancelled
-      : error instanceof AiError
+      : error instanceof AiError || error instanceof PdfBrowserError
         ? error.message
         : JOB_MESSAGES.failed;
-    if (!(error instanceof AiError) && !controller.signal.aborted) logServerError(`job ${id}`, error);
+    if (!(error instanceof AiError) && !(error instanceof PdfBrowserError) && !controller.signal.aborted) logServerError(`job ${id}`, error);
     // What kind of AI failure, and the server's status and error type, never its message (public issue 128).
     if (error instanceof AiError && !controller.signal.aborted) {
       logServerWarning(`job ${id}`, `${type ?? "job"} failed: AI ${error.kind}${error.detail ? ` (${error.detail})` : ""}`);
+    }
+    if (error instanceof PdfBrowserError && !controller.signal.aborted) {
+      logServerWarning(`job ${id}`, `${type ?? "job"} failed: PDF browser ${error.kind}${error.detail ? ` (${error.detail})` : ""}`);
     }
     await finish(id, { status: JobStatus.FAILED, error: message }).catch((cause: unknown) => logServerError(`job ${id}`, cause));
   }

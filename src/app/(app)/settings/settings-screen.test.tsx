@@ -15,6 +15,7 @@ const status: SettingsStatus = {
   scoring: on("Your AI model"),
   jobs: { tone: "look", state: "1 of 2 portals working. Adzuna has failed since 12 Nov.", meta: "JSearch", note: "Adzuna stopped working", problem: { summary: "Adzuna has failed since 12 Nov", fix: "Fix Adzuna" } },
   agent: on("On · daily at 07:00"),
+  recruiter: { tone: "off", state: "Regex and MX only", meta: "Optional Hunter and Apollo keys", note: "Off", problem: null },
   google: on("Gmail and Calendar"),
   notifications: on("1 channel"),
   connector: { tone: "off", state: "Use Casefile Jobs from Claude and other MCP apps", meta: "Off", note: "Off", problem: null },

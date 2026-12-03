@@ -9,6 +9,7 @@ import { loadTaskOptions } from "@/lib/ai/task-options";
 import { writeEmail } from "@/lib/ai/tasks";
 import { extractedOf, matchSchema, unitsSchema, type Unit } from "@/lib/application-data";
 import { emailParts } from "@/lib/application-email";
+import { resolveDocumentLanguage } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
 import { saveVersion } from "@/lib/document-versions";
 import { isParagraph } from "@/lib/letter-frame";
@@ -48,11 +49,12 @@ export const writeEmailJob = defineJob({
     const match = matchSchema.safeParse(application.match);
 
     const [provider, options, profile, facts] = await Promise.all([getAiProvider(), loadTaskOptions(), loadProfile(application.profileId), loadFactTexts(applicationId)]);
+    const extracted = extractedOf(application);
     const { data, promptVersion } = await writeEmail(
       provider,
       {
         profile,
-        extracted: extractedOf(application),
+        extracted,
         match: match.success ? match.data : null,
         tone: application.tone,
         facts,
@@ -61,7 +63,7 @@ export const writeEmailJob = defineJob({
         letter: (unitsOf(DocumentKind.COVER_LETTER) ?? []).filter(isParagraph).map((unit) => unit.text),
       },
       // In the language of the resume and the letter it goes with.
-      { ...options, language: application.language || options.language, signal },
+      { ...options, language: resolveDocumentLanguage({ override: application.language, setting: options.language, postingLanguage: extracted.language }), signal },
     );
 
     const startupTo = startupAddress(application.startup?.emails);

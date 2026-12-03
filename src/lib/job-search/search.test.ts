@@ -4,19 +4,24 @@ import { cached, CACHE_TTL_MS, clearJobSearchCache, remember } from "./cache";
 import { countryCodeFor, countryName, COUNTRIES } from "./countries";
 import { jobSearchError } from "./errors";
 import {
+  DEFAULT_FILTERS,
   defaultSearch,
   describeSearch,
   experienceRangeAskedFor,
   EMPTY_QUERY,
   foundPostingSchema,
   latestRole,
+  libraryFromParams,
+  libraryHref,
   linkKey,
   postedAgo,
   postingKey,
   postingText,
   queryFromParams,
   safeLink,
+  searchChips,
   searchHref,
+  searchPortalSchema,
   searchQuerySchema,
   viewFromParams,
   viewHref,
@@ -24,10 +29,30 @@ import {
 
 describe("search in the URL", () => {
   it("round-trips a search", () => {
-    const query = { keywords: "product designer", place: "Hamburg", country: "de", radiusKm: 50 as const, remoteOnly: true, postedWithin: "week" as const };
+    const query = { keywords: "product designer", place: "Hamburg", country: "de", radiusKm: 50 as const, remoteOnly: true, postedWithin: "week" as const, excludeKeywords: [] };
     const href = searchHref(query);
     expect(href).toBe("/jobs?q=product+designer&where=Hamburg&country=de&radius=50&remote=1&posted=week");
     expect(queryFromParams(Object.fromEntries(new URL(href, "http://x").searchParams))).toEqual(query);
+  });
+
+  it("round-trips exclude keywords in search URLs, chips, descriptions, and library filters", () => {
+    const query = { ...EMPTY_QUERY, keywords: "product designer", country: "de", excludeKeywords: ["senior manager", "C++"] };
+    const href = searchHref(query);
+    expect(href).toBe("/jobs?q=product+designer&country=de&not=senior+manager%2CC%2B%2B");
+    expect(queryFromParams(Object.fromEntries(new URL(href, "http://x").searchParams))).toEqual(query);
+    expect(searchChips(query, "Germany")).toEqual(["product designer", "Germany", "Any time", "minus senior manager, C++"]);
+    expect(describeSearch(query, "Germany")).toBe("product designer · Germany · minus senior manager, C++");
+
+    const libHref = libraryHref({ exclude: ["intern", ".NET"], showDuplicates: true });
+    expect(libHref).toBe("/jobs?exclude=intern%2C.NET&duplicates=1");
+    expect(libraryFromParams(Object.fromEntries(new URL(libHref, "http://x").searchParams))).toEqual({
+      ...DEFAULT_FILTERS,
+      exclude: ["intern", ".NET"],
+      showDuplicates: true,
+    });
+    expect(libraryHref({ showDuplicates: false })).toBe("/jobs");
+    expect(libraryFromParams({})).toEqual(DEFAULT_FILTERS);
+    expect(searchPortalSchema.parse({ id: "JSEARCH", status: "done", found: 3, next: null, message: null })).toMatchObject({ filtered: 0 });
   });
 
   it("leaves defaults out of the URL", () => {
@@ -163,11 +188,32 @@ describe("postings", () => {
     expect(postedAgo("2025-08-01T00:00:00Z", now)).toBe("1 Aug 2025");
   });
 
-  it("reduces links to what identifies the page", () => {
+  it("reduces links to what identifies the page without dropping job ID query params", () => {
     expect(linkKey("https://www.linkedin.com/jobs/view/123/?trackingId=abc&refId=x&utm_source=google")).toBe("linkedin.com/jobs/view/123");
     expect(linkKey("https://de.indeed.com/viewjob?from=serp&jk=abc123")).toBe("de.indeed.com/viewjob?jk=abc123");
     expect(linkKey("https://jobs.example/a?b=2&a=1#apply")).toBe("jobs.example/a?a=1&b=2");
     expect(linkKey("not a link")).toBe("");
+    expect(linkKey("javascript:alert(1)")).toBe("");
+
+    // Different job-ID query params must NOT collide.
+    expect(linkKey("https://de.indeed.com/viewjob?jk=111")).not.toBe(linkKey("https://de.indeed.com/viewjob?jk=222"));
+    expect(linkKey("https://boards.greenhouse.io/acme/jobs?gh_jid=101")).not.toBe(linkKey("https://boards.greenhouse.io/acme/jobs?gh_jid=202"));
+    expect(linkKey("https://careers.acme.example/apply?jobId=eng-1")).not.toBe(linkKey("https://careers.acme.example/apply?jobId=eng-2"));
+    expect(linkKey("https://careers.acme.example/apply?job_id=eng-1")).not.toBe(linkKey("https://careers.acme.example/apply?job_id=eng-2"));
+    expect(linkKey("https://jobs.ashbyhq.com/acme?ashby_jid=abc")).not.toBe(linkKey("https://jobs.ashbyhq.com/acme?ashby_jid=def"));
+    expect(linkKey("https://www.linkedin.com/jobs/collections/?currentJobId=111")).not.toBe(linkKey("https://www.linkedin.com/jobs/collections/?currentJobId=222"));
+    expect(linkKey("https://careers.acme.example/job?id=1")).not.toBe(linkKey("https://careers.acme.example/job?id=2"));
+
+    // Tracking-only differences, host casing, www., trailing slashes, fragments, and param ordering MUST collide.
+    expect(linkKey("HTTPS://WWW.Jobs.Lever.co/northwind/abc/?lever-source=Indeed&lever-via=board&utm_medium=cpc#apply")).toBe(
+      linkKey("https://jobs.lever.co/northwind/abc?fbclid=123&gclid=456&msclkid=789&mc_cid=1&mc_eid=2&ref=home&trk=xyz"),
+    );
+    expect(linkKey("https://boards.greenhouse.io/northwind/jobs/42/?gh_src=linkedin&src=board&source=feed&campaign=q4")).toBe(
+      linkKey("https://boards.greenhouse.io/northwind/jobs/42"),
+    );
+    expect(linkKey("https://de.indeed.com/viewjob?jk=abc123&ref=serp&utm_campaign=fall")).toBe(
+      linkKey("https://de.indeed.com/viewjob?jk=abc123&trackingId=999"),
+    );
   });
 
   it("keeps only web links", () => {

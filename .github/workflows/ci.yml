@@ -42,6 +42,8 @@ jobs:
       # Same versions as the Dockerfile: Node 24 with the Yarn release pinned in
       # package.json (packageManager), installed through corepack.
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      # Unit/DB checks don't require downloading Playwright's headless shell.
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
 
@@ -119,6 +121,9 @@ jobs:
           restore-keys: yarn-${{ runner.os }}-
 
       - run: yarn install --immutable
+        env:
+          # Installed right below together with OS dependencies (--with-deps).
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: yarn generate
       # Headless Chromium, for the tests and for the app's PDFs.
       - run: yarn playwright install --with-deps --only-shell chromium

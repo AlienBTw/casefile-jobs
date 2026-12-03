@@ -17,3 +17,11 @@ export const WRITE_APPLICATION_STEPS = [
   "Writing the letter",
   "Checking every line against your profile",
 ] as const;
+
+export const RECRUITER_STEPS = [
+  "Extracting contacts from the posting text",
+  "Checking the company domain and website",
+  "Scanning public company pages for published emails",
+  "Checking DNS mail records",
+  "Querying configured email services",
+] as const;

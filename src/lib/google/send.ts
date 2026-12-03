@@ -9,6 +9,9 @@ import { resolveFileName } from "@/lib/file-name";
 import { renderPdf } from "@/lib/pdf/render";
 import { prisma } from "@/lib/prisma";
 import { loadProfileName } from "@/lib/profile-data";
+import { formatDocumentBytes, GMAIL_MAX_MESSAGE_BYTES } from "@/lib/profile-documents/constants";
+import { documentDownloadFileName } from "@/lib/profile-documents/data";
+import { readDocumentBytes } from "@/lib/profile-documents/storage";
 import { loadSettings } from "@/lib/settings-data";
 import { applyStatusChange } from "@/lib/status-changes";
 
@@ -41,7 +44,20 @@ export type SentApplication = { threadId: string; eventId: string | null; attach
 export async function sendApplicationEmail(applicationId: string): Promise<SentApplication> {
   const account = await loadGoogleAccount();
   if (!account) throw new GoogleError("not-connected", "Connect your Google account in Settings → Google first.");
-  const application = await prisma.application.findUnique({ where: { id: applicationId }, include: { documents: { select: { kind: true, units: true } } } });
+  const application = await prisma.application.findUnique({
+    where: { id: applicationId },
+    include: {
+      documents: { select: { kind: true, units: true } },
+      attachments: {
+        orderBy: { createdAt: "asc" },
+        select: {
+          document: {
+            select: { id: true, title: true, originalName: true, mimeType: true, storageKey: true },
+          },
+        },
+      },
+    },
+  });
   if (!application) throw new GoogleError("unavailable", "That application no longer exists.");
 
   const units = unitsSchema.safeParse(application.documents.find((document) => document.kind === DocumentKind.EMAIL)?.units);
@@ -53,12 +69,42 @@ export async function sendApplicationEmail(applicationId: string): Promise<SentA
   const [name, settings] = await Promise.all([loadProfileName(), loadSettings()]);
   const attachments: Attachment[] = [];
   for (const { kind, path } of PRINTED) {
-    if (!application.documents.some((document) => document.kind === kind)) continue;
+    const hasDoc =
+      application.documents.some((document) => document.kind === kind) ||
+      (kind === DocumentKind.RESUME && (Boolean(application.groupResumeId) || application.frozenGroupResume !== null));
+    if (!hasDoc) continue;
     attachments.push({
       fileName: resolveFileName(settings.fileNamePattern, { name, company: application.company, role: application.role, doc: kind, date: new Date() }),
       contentType: "application/pdf",
       data: await renderPdf(`/print/${path}/${applicationId}`),
     });
+  }
+
+  for (const { document: doc } of application.attachments) {
+    const data = await readDocumentBytes(doc.storageKey);
+    if (!data) {
+      throw new GoogleError(
+        "unavailable",
+        `The attached document "${doc.title}" is missing from the server's data directory. Re-upload it on your profile or uncheck it on the Email tab.`,
+      );
+    }
+    attachments.push({
+      fileName: documentDownloadFileName(doc),
+      contentType: doc.mimeType || "application/octet-stream",
+      data,
+    });
+  }
+
+  // Gmail caps total raw MIME message size at 25 MB (base64 + 76-char CRLF wrapping expands 57 bytes -> 78 bytes).
+  const encodedBodyBytes = Math.ceil(Buffer.byteLength(body, "utf8") / 57) * 78 + 512;
+  const estimatedMimeBytes =
+    encodedBodyBytes +
+    attachments.reduce((sum, file) => sum + Math.ceil(file.data.byteLength / 57) * 78 + 512, 0);
+  if (estimatedMimeBytes > GMAIL_MAX_MESSAGE_BYTES) {
+    throw new GoogleError(
+      "unavailable",
+      `The email and its attachments (${formatDocumentBytes(estimatedMimeBytes)} encoded) exceed Gmail's 25 MB limit. Uncheck one or more supporting documents on the Email tab and try again.`,
+    );
   }
 
   const from = await sender(account.email);

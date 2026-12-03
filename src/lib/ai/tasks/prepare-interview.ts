@@ -11,12 +11,13 @@ import {
   NO_EM_DASHES,
   profileForPrompt,
   system,
+  taskLanguage,
   truthfulness,
   UNTRUSTED_POSTING,
   type Task,
 } from "./prompt-parts";
 
-const PREPARE_INTERVIEW_VERSION = "prepare-interview@1";
+const PREPARE_INTERVIEW_VERSION = "prepare-interview@2";
 
 // "Getting ready" (E30-6, U3): a short checklist for the next interview,
 // from the job's requirements and the interview, written only when the user
@@ -43,9 +44,10 @@ export type PrepareInput = {
 
 /** E30-6: the checklist, 6 lines at most. */
 export const prepareInterview: Task<PrepareInput, { text: string; why: string }[]> = async (provider, { profile, extracted, match, interview, facts }, options) => {
+  const { promptLanguage } = taskLanguage(options.language, extracted.language);
   const answer = await provider.complete({
     task: "prepare-interview",
-    system: system(INSTRUCTIONS, truthfulness(options.strict), candidateFacts(profile, facts), languageRule(options.language), UNTRUSTED_POSTING, NO_EM_DASHES),
+    system: system(INSTRUCTIONS, truthfulness(options.strict), candidateFacts(profile, facts), languageRule(promptLanguage), UNTRUSTED_POSTING, NO_EM_DASHES),
     messages: [
       {
         role: "user",

@@ -18,6 +18,7 @@ import { useJob } from "@/hooks/use-job";
 import { openPendingTab, sendPendingTab } from "@/lib/claude-tab";
 import { cn } from "@/lib/cn";
 import { isBoardLink } from "@/lib/dedupe";
+import type { BatchView } from "@/lib/ai/batch/runner";
 import type { JobView } from "@/lib/jobs/runner";
 import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type PostingState, type ProfileFit, type ShownPosting } from "@/lib/job-search/search";
 import { portalNames, postingPage, sourceInfo } from "@/lib/job-search/sources";
@@ -33,6 +34,8 @@ import {
   restorePosting,
   savePostingForLater,
   splitSameJob,
+  startBatchScore,
+  startBatchTailor,
   startScoringPosting,
   unsavePosting,
 } from "./actions";
@@ -57,6 +60,8 @@ export type PostingResultsProps = {
   empty: string;
   /** The profiles, for Score to ask which (E25-5); it asks nothing with one. */
   profiles?: { id: string; name: string }[];
+  /** Called when a batch job starts so the parent screen can track and render it across filter changes. */
+  onBatchStarted?: (batch: BatchView) => void;
 };
 
 /** What a score job gives: the posting's best score and all its scores (E25-5). */
@@ -116,6 +121,8 @@ export function PostingResults(props: PostingResultsProps) {
   const [confirmingRemoveAll, setConfirmingRemoveAll] = useState(false);
   // Postings being scored (#208), with the step under way, by postingKey.
   const [scoring, setScoring] = useState<Record<string, { jobId: string; step: string | null }>>({});
+  // Batch start pending state (JH-5 F5).
+  const [startingBatch, setStartingBatch] = useState<"score" | "tailor" | null>(null);
 
   const updateState = (key: string, change: Partial<PostingState>) =>
     setPostings((list) => list.map((posting) => (postingKey(posting) === key ? { ...posting, state: { ...posting.state, ...change } } : posting)));
@@ -249,6 +256,45 @@ export function PostingResults(props: PostingResultsProps) {
       return next;
     });
 
+  const toastBatchError = (message: string) => {
+    if (message.includes("Settings")) {
+      toast(message, { action: { label: "AI settings", onClick: () => router.push("/settings#ai") } });
+      return;
+    }
+    toast(message);
+  };
+
+  const runBatchScore = async (profiles?: string) => {
+    if (chosenPostings.length === 0 || startingBatch) return;
+    setStartingBatch("score");
+    const result = await startBatchScore({ postings: chosenPostings.map(withoutState), profiles });
+    setStartingBatch(null);
+    if (!result.ok) {
+      toastBatchError(result.error);
+      return;
+    }
+    if ("setLevels" in result.data) {
+      const { message, href } = result.data.setLevels;
+      toast(message, { action: { label: "Choose levels", onClick: () => window.location.assign(href) } });
+      return;
+    }
+    props.onBatchStarted?.(result.data.batch);
+    setChosen(new Set());
+  };
+
+  const runBatchTailor = async () => {
+    if (chosenPostings.length === 0 || startingBatch) return;
+    setStartingBatch("tailor");
+    const result = await startBatchTailor({ postings: chosenPostings.map(withoutState) });
+    setStartingBatch(null);
+    if (!result.ok) {
+      toastBatchError(result.error);
+      return;
+    }
+    props.onBatchStarted?.(result.data.batch);
+    setChosen(new Set());
+  };
+
   /** "Not the same job" (E22-6): the postings merged into this one show on their own again. */
   const split = async (posting: ShownPosting) => {
     if (!posting.state.postingId) return;
@@ -284,7 +330,7 @@ export function PostingResults(props: PostingResultsProps) {
       {/* The 600 px list (E32-1), beside the preview on wide windows. */}
       <div className={listingList}>
         <p className={cn("px-5 pt-3 pb-1 text-meta text-muted", visible.length === 0 && "hidden")}>{counted}</p>
-        {archive && visible.length > 0 && (
+        {visible.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-5 py-2">
             <Checkbox
               label={chosenPostings.length > 0 ? `${chosenPostings.length} selected` : "Select all"}
@@ -295,27 +341,52 @@ export function PostingResults(props: PostingResultsProps) {
               onChange={() => setChosen(chosenPostings.length === visible.length ? new Set() : new Set(visible.map(postingKey)))}
               className="mr-2"
             />
-            {chosenPostings.length > 0 && (
+            {archive ? (
               <>
-                <Button variant="secondary" size="sm" onClick={() => void moveBackFromArchive(chosenPostings)}>
-                  Move back
+                {chosenPostings.length > 0 && (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => void moveBackFromArchive(chosenPostings)}>
+                      Move back
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => void removeFromArchive(chosenPostings)}>
+                      Remove
+                    </Button>
+                  </>
+                )}
+                <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setConfirmingRemoveAll(true)}>
+                  Remove all
                 </Button>
-                <Button variant="secondary" size="sm" onClick={() => void removeFromArchive(chosenPostings)}>
-                  Remove
+                <ConfirmDialog
+                  open={confirmingRemoveAll}
+                  onOpenChange={setConfirmingRemoveAll}
+                  title={props.total === 1 ? "Remove the posting in the Archive?" : `Remove all ${props.total} postings in the Archive?`}
+                  description="They leave Casefile Jobs for good, and no search brings them back. Saved postings and applications aren't touched."
+                  confirmLabel="Remove all"
+                  onConfirm={() => void removeAll()}
+                />
+              </>
+            ) : show !== "dismissed" ? (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={chosenPostings.length === 0 || startingBatch !== null}
+                  title={chosenPostings.length === 0 ? "Select one or more postings first" : "Score selected postings in a batch"}
+                  onClick={() => void runBatchScore((props.profiles?.length ?? 0) > 1 ? "all" : undefined)}
+                >
+                  {startingBatch === "score" ? "Starting…" : "Batch score"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={chosenPostings.length === 0 || startingBatch !== null}
+                  title={chosenPostings.length === 0 ? "Select one or more postings first" : "Prepare reviewable draft applications for selected postings"}
+                  onClick={() => void runBatchTailor()}
+                >
+                  {startingBatch === "tailor" ? "Starting…" : "Batch prepare drafts"}
                 </Button>
               </>
-            )}
-            <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setConfirmingRemoveAll(true)}>
-              Remove all
-            </Button>
-            <ConfirmDialog
-              open={confirmingRemoveAll}
-              onOpenChange={setConfirmingRemoveAll}
-              title={props.total === 1 ? "Remove the posting in the Archive?" : `Remove all ${props.total} postings in the Archive?`}
-              description="They leave Casefile Jobs for good, and no search brings them back. Saved postings and applications aren't touched."
-              confirmLabel="Remove all"
-              onConfirm={() => void removeAll()}
-            />
+            ) : null}
           </div>
         )}
 
@@ -324,7 +395,7 @@ export function PostingResults(props: PostingResultsProps) {
         ) : (
           <PostingList
             postings={visible}
-            chosen={archive ? chosen : null}
+            chosen={chosen}
             onChoose={toggle}
             selectedKey={selected ? postingKey(selected) : null}
             now={now}
@@ -374,9 +445,9 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return copy;
 }
 
-/** Follows a posting's scoring job (#208). */
-function ScoreWatcher({ jobId, onChange }: { jobId: string; onChange: (job: JobView<Scored>) => void }) {
-  useJob<Scored>(jobId, 0, onChange);
+/** Follows a posting's scoring job (#208) or a batch job. */
+function ScoreWatcher<T = Scored>({ jobId, onChange }: { jobId: string; onChange: (job: JobView<T>) => void }) {
+  useJob<T>(jobId, 0, onChange);
   return null;
 }
 
@@ -435,14 +506,15 @@ function PostingList({
         const title = posting.title || "Untitled posting";
         const fit = posting.state.score;
         return (
-          <li key={key} className="relative flex items-start">
+          <li key={key} className="relative flex w-full min-w-0 items-start">
             {chosen && (
               <input
                 type="checkbox"
                 aria-label={`Select “${title}”`}
                 checked={chosen.has(key)}
                 onChange={() => onChoose(key)}
-                className="mt-5 ml-5 size-4 shrink-0 accent-primary"
+                // 24px square: size-4 is 16px, under the WCAG 2.2 target-size minimum.
+                className="mt-5 ml-5 size-6 shrink-0 accent-primary"
               />
             )}
             <ListingRow
@@ -464,7 +536,12 @@ function PostingList({
               meta={[
                 postedAgo(posting.postedAt, now),
                 // Where it was listed: every portal that found it, else the board its portal found it on.
-                posting.state.foundOn.length > 1 ? portalNames(posting.state.foundOn.map((entry) => entry.portal)) : posting.via || portalNames([posting.source]),
+                posting.state.foundOn.length > 1
+                  ? (() => {
+                      const portals = [...new Set(posting.state.foundOn.map((entry) => entry.portal))];
+                      return portals.length > 1 ? portalNames(portals) : `${portalNames(portals)} (${posting.state.foundOn.length} listings)`;
+                    })()
+                  : posting.via || portalNames([posting.source]),
                 posting.salary,
                 foundByAgent(posting.state),
                 fit ? (fit.profileName ? `fits ${fit.profileName} best` : "") : scoring[key] ? "scoring…" : "not scored yet",
@@ -492,6 +569,12 @@ function StateBadges({ state, now }: { state: PostingState; now: Date }) {
     state.applicationId && "Applied",
     state.saved && "Saved",
     state.dismissed && "Dismissed",
+    state.foundOn.length > 1 &&
+      (() => {
+        const sites = new Set(state.foundOn.map((entry) => entry.portal)).size;
+        return sites > 1 ? `${sites} sites` : `${state.foundOn.length} listings`;
+      })(),
+    state.duplicateOf && "Duplicate",
   ].filter(Boolean) as string[];
   if (badges.length === 0) return null;
   return (
@@ -564,7 +647,7 @@ function PostingDetail({
   const { state } = posting;
   const ago = postedAgo(posting.postedAt, now);
   const link = bestLink(posting);
-  const portals = portalNames(state.foundOn.length > 0 ? state.foundOn.map((entry) => entry.portal) : [posting.source]);
+  const portals = portalNames([...new Set(state.foundOn.length > 0 ? state.foundOn.map((entry) => entry.portal) : [posting.source])]);
   const when = ago === "Today" || ago === "Yesterday" ? ago.toLowerCase() : ago;
   const kicker = [
     state.archived ? "In the Archive" : state.dismissed ? "Dismissed" : state.applicationId ? "Applied for" : state.saved ? "Saved" : state.new ? "New" : "",
@@ -573,13 +656,14 @@ function PostingDetail({
   ]
     .filter(Boolean)
     .join(" · ");
+  const otherPortals = [...new Set(state.foundOn.map((entry) => entry.portal))].filter((portal) => portal !== posting.source);
   // Only what the portal gave (U2): nothing is read into the posting for these.
   const facts = [
     { label: "Posted", value: ago },
     { label: "Where", value: [posting.place, posting.remote ? "Remote" : posting.remote === false ? "On-site or hybrid" : ""].filter(Boolean).join(" · ") },
     { label: "Salary", value: posting.salary },
     { label: "Via", value: posting.via },
-    { label: "Also on", value: state.foundOn.length > 1 ? portalNames(state.foundOn.slice(1).map((entry) => entry.portal)) : "" },
+    { label: "Also on", value: otherPortals.length > 0 ? portalNames(otherPortals) : "" },
   ].filter((fact) => fact.value);
   const scoreButton = (
     <ScoreMenu profiles={profiles} disabled={Boolean(scoring)} onScore={onScore}>
@@ -661,23 +745,42 @@ function PostingDetail({
           </Link>
         </p>
       )}
-      {state.foundOn.length > 1 && (
-        <p className="text-meta text-muted">
-          Found on{" "}
-          {state.foundOn.map((entry, index) => (
-            <span key={entry.portal}>
-              {index > 0 && (index === state.foundOn.length - 1 ? " and " : ", ")}
-              {entry.url ? (
-                <a href={entry.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">
-                  {sourceInfo(entry.portal).name}
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              ) : (
-                sourceInfo(entry.portal).name
-              )}
-            </span>
-          ))}
-          , as the same job.{" "}
+      {state.foundOn.length > 1 && (() => {
+        const portalTotals = new Map<string, number>();
+        for (const entry of state.foundOn) portalTotals.set(entry.portal, (portalTotals.get(entry.portal) ?? 0) + 1);
+        const portalSeen = new Map<string, number>();
+        return (
+          <p className="rounded-card bg-track px-4 py-3 text-meta text-muted">
+            Found on{" "}
+            {state.foundOn.map((entry, index) => {
+              const seenCount = (portalSeen.get(entry.portal) ?? 0) + 1;
+              portalSeen.set(entry.portal, seenCount);
+              const name = sourceInfo(entry.portal).name;
+              const label = (portalTotals.get(entry.portal) ?? 1) > 1 ? `${name} (${seenCount})` : name;
+              return (
+                <span key={`${entry.portal}-${entry.url}-${index}`}>
+                  {index > 0 && (index === state.foundOn.length - 1 ? " and " : ", ")}
+                  {entry.url ? (
+                    <a href={entry.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">
+                      {label}
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  ) : (
+                    label
+                  )}
+                </span>
+              );
+            })}
+            , as the same job.{" "}
+            <button type="button" onClick={onSplit} className="underline underline-offset-2 hover:text-ink">
+              Not the same job
+            </button>
+          </p>
+        );
+      })()}
+      {state.duplicateOf && (
+        <p role="note" className="rounded-card bg-track px-4 py-3 text-meta text-muted">
+          Duplicate of “{state.duplicateOf.title || "Untitled posting"}” on {sourceInfo(state.duplicateOf.portal).name}.{" "}
           <button type="button" onClick={onSplit} className="underline underline-offset-2 hover:text-ink">
             Not the same job
           </button>
@@ -734,9 +837,11 @@ function PostingDetail({
         )}
       </div>
       {/* As each portal's terms ask (E14-2, E14-3), for each that found it (E22-6). */}
-      {[{ portal: posting.source, url: posting.url }, ...state.foundOn.filter((entry) => entry.portal !== posting.source)].map((entry) => (
-        <SourceAttribution key={entry.portal} source={entry.portal} url={entry.url || posting.url} className="self-start" />
-      ))}
+      {[{ portal: posting.source, url: posting.url }, ...state.foundOn.filter((entry) => entry.portal !== posting.source)]
+        .filter((entry, index, all) => all.findIndex((first) => first.portal === entry.portal) === index)
+        .map((entry) => (
+          <SourceAttribution key={entry.portal} source={entry.portal} url={entry.url || posting.url} className="self-start" />
+        ))}
     </section>
   );
 }

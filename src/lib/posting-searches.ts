@@ -4,12 +4,14 @@ import type { Prisma } from "@/generated/prisma/client";
 import { daysBetween, formatDay, formatTime } from "@/lib/dates";
 import { enabledPortals, loadJobSearchConfig } from "@/lib/job-search/config";
 import { countryName } from "@/lib/job-search/countries";
+import { filterExcludedPostings } from "@/lib/job-search/excludes";
 import { askSource } from "@/lib/job-search/find";
 import {
   EMPTY_QUERY,
   isJobSource,
   postingKey,
   searchQuerySchema,
+  type FoundPosting,
   type PastSearchDay,
   type SearchPortal,
   type JobSource,
@@ -56,7 +58,19 @@ const firstPortal = (search: { source: string | null; portals: Prisma.JsonValue 
 export async function runPortals(
   searchId: string,
   which: readonly string[],
-  { more = false, signal, onChange }: { more?: boolean; signal?: AbortSignal; onChange?: (portals: SearchPortal[]) => Promise<void> | void } = {},
+  {
+    more = false,
+    signal,
+    onChange,
+    queryForPortal,
+    onPortalPostings,
+  }: {
+    more?: boolean;
+    signal?: AbortSignal;
+    onChange?: (portals: SearchPortal[]) => Promise<void> | void;
+    queryForPortal?: (portalId: string, query: SearchQuery) => SearchQuery;
+    onPortalPostings?: (portalId: string, postings: readonly FoundPosting[]) => void;
+  } = {},
 ): Promise<number> {
   const search = await prisma.postingSearch.findUnique({ where: { id: searchId } });
   if (!search) return 0;
@@ -85,9 +99,10 @@ export async function runPortals(
       const next = more ? before.next : null;
       if (more && !next) continue;
       await change(id, { status: "searching", message: null, problem: undefined });
+      const portalQuery = queryForPortal ? queryForPortal(id, query) : query;
       let answer: Awaited<ReturnType<typeof askSource>>;
       try {
-        answer = await askSource(query, { source: id as JobSource, next });
+        answer = await askSource(portalQuery, { source: id as JobSource, next });
       } catch (error) {
         // Anything unexpected fails this portal only, said plainly; the details go to the log.
         if (signal?.aborted) throw error;
@@ -100,10 +115,18 @@ export async function runPortals(
         continue;
       }
       const kept = new Set((await postingsOfSearch(searchId, { withRemoved: true })).map(postingKey));
-      const fresh = answer.postings.filter((posting) => !kept.has(postingKey(posting)));
+      const unseen = answer.postings.filter((posting) => !kept.has(postingKey(posting)));
+      const { kept: fresh, filtered } = filterExcludedPostings(unseen, query.excludeKeywords);
       await keepFound(searchId, id, fresh);
+      onPortalPostings?.(id as JobSource, fresh);
       added += fresh.length;
-      await change(id, { status: "done", found: (more ? before.found : 0) + fresh.length, next: answer.next, message: answer.note ?? null });
+      await change(id, {
+        status: "done",
+        found: (more ? before.found : 0) + fresh.length,
+        filtered: (more ? before.filtered : 0) + filtered,
+        next: answer.next,
+        message: answer.note ?? null,
+      });
     }
   };
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, queue.length) }, work));
@@ -130,8 +153,8 @@ export async function runSearch(query: SearchQuery, { wait = false }: { wait?: b
   if (!query.country) return { ok: false, problem: "no-country", message: "Choose a country to search in." };
   const portals: SearchPortal[] = enabled.map((id) =>
     sourceCovers(id, query.country)
-      ? { id, status: "waiting", found: 0, next: null, message: null }
-      : { id, status: "skipped", found: 0, next: null, message: `${sourceInfo(id).name} doesn't cover ${countryName(query.country)}.` },
+      ? { id, status: "waiting", found: 0, filtered: 0, next: null, message: null }
+      : { id, status: "skipped", found: 0, filtered: 0, next: null, message: `${sourceInfo(id).name} doesn't cover ${countryName(query.country)}.` },
   );
   const asked = portals.filter((portal) => portal.status === "waiting").map((portal) => portal.id);
   if (asked.length === 0) {

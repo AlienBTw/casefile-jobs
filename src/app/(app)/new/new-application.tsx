@@ -10,7 +10,9 @@ import type { Tone } from "@/generated/prisma/enums";
 import { useJob } from "@/hooks/use-job";
 import type { DocumentsToWrite } from "@/lib/settings";
 import { withSkillAdded, type Extracted } from "@/lib/application-data";
+import { DEFAULT_DOCUMENT_LANGUAGE, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import type { PostingFit } from "@/lib/fit";
+import type { GroupResumeSummary } from "@/lib/group-resumes";
 import { cancel, retry } from "@/lib/jobs/actions";
 import { READ_POSTING_STEPS } from "@/lib/jobs/application-steps";
 import type { ReadPostingResult } from "@/lib/jobs/read-posting";
@@ -65,6 +67,8 @@ export type Draft = {
   score?: PostingFit | null;
   /** The profile it's made from (E24-6); missing in drafts from before, which use the default. */
   profileId?: string | null;
+  /** Optional shared GroupResume chosen in the review step. */
+  groupResumeId?: string | null;
 };
 
 /** A posting handed over by "Start application" on Find jobs (E14-8), or by "Write to them" on Startups (#222). */
@@ -157,8 +161,14 @@ export type NewApplicationProps = {
   startFrom?: readonly StartFrom[];
   /** Each profile's roles, for "Where you used it" on a gap (E30-5). */
   roles?: Readonly<Record<string, readonly { id: string; label: string }[]>>;
-  /** Settings → Documents' language, or null to follow the posting (E31-3). */
+  /** Settings → Documents' language (defaults to English), or POSTING_LANGUAGE_SETTING to follow the posting (E31-3). */
   docLanguage?: string | null;
+  /** Custom languages saved in Settings → Documents. */
+  customLanguages?: readonly string[];
+  /** Existing group resumes the user can reuse instead of tailoring from scratch. */
+  groupResumes?: readonly GroupResumeSummary[];
+  /** Preselected group resume id when started from `/groups/[id]`. */
+  initialGroupId?: string | null;
 };
 
 /** The two steps with a URL of their own (E31-1, public 111): `/new?step=paste|review`. */
@@ -182,8 +192,12 @@ export function NewApplication({
   defaultProfileId,
   startFrom = [],
   roles = {},
-  docLanguage = null,
+  docLanguage = DEFAULT_DOCUMENT_LANGUAGE,
+  customLanguages = [],
+  groupResumes = [],
+  initialGroupId = null,
 }: NewApplicationProps) {
+  const validInitialGroup = initialGroupId ? groupResumes.find((g) => g.id === initialGroupId) ?? null : null;
   const [initial] = useState<Draft>(() => ({
     step: "paste",
     posting: "",
@@ -196,6 +210,8 @@ export function NewApplication({
     note: "",
     write: defaultWrite,
     postingId: null,
+    groupResumeId: validInitialGroup?.id ?? null,
+    ...(validInitialGroup?.profileId ? { profileId: validInitialGroup.profileId } : {}),
   }));
   // The server renders a fresh draft; the tab's own draft takes over once the page is live.
   const stored = useSyncExternalStore(draftStore?.subscribe ?? noStore, () => draftStore?.get() ?? null, () => null);
@@ -236,9 +252,19 @@ export function NewApplication({
   }, [fresh, router]);
   // E14-8: a posting from Find jobs replaces the tab's draft, as "+ New
   // application" would, at the paste step, to check before reading it.
+  const validInitialGroupId = validInitialGroup?.id ?? null;
+  const validInitialGroupProfileId = validInitialGroup?.profileId ?? null;
   useEffect(() => {
     if (!fromPosting) return;
-    draftStore?.set({ ...initial, posting: fromPosting.text, postingUrl: fromPosting.url, postingId: fromPosting.id, startupId: fromPosting.startup?.id ?? null });
+    draftStore?.set({
+      ...initial,
+      posting: fromPosting.text,
+      postingUrl: fromPosting.url,
+      postingId: fromPosting.id,
+      startupId: fromPosting.startup?.id ?? null,
+      groupResumeId: validInitialGroupId,
+      ...(validInitialGroupProfileId ? { profileId: validInitialGroupProfileId } : {}),
+    });
     toast(
       fromPosting.startup
         ? `Here's what Startups knows about ${fromPosting.startup.company}, without its addresses. Add the role you're after if it doesn't say, then read it.`
@@ -247,7 +273,7 @@ export function NewApplication({
           : "Only the start of this posting came through. Paste the rest from the posting's page, then read it.",
     );
     router.replace("/new");
-  }, [fromPosting, initial, router]);
+  }, [fromPosting, initial, router, validInitialGroupId, validInitialGroupProfileId]);
   const [starting, setStarting] = useState(false);
   const [fetching, setFetching] = useState(false);
   // "Already sent it?" (public #129), open under the paste step.
@@ -370,6 +396,9 @@ export function NewApplication({
   const write = async () => {
     if (!draft.read || !draft.readJobId || starting) return;
     setStarting(true);
+    const chosenGroup = draft.groupResumeId
+      ? groupResumes.find((g) => g.id === draft.groupResumeId && (!g.profileId || !profileId || g.profileId === profileId))?.id ?? null
+      : null;
     const result = toastResult(
       await startWritingApplication({
         readJobId: draft.readJobId,
@@ -383,6 +412,7 @@ export function NewApplication({
         postingUrl: draft.postingUrl,
         postingId: draft.postingId ?? null,
         startupId: draft.startupId ?? null,
+        ...(chosenGroup ? { groupResumeId: chosenGroup } : {}),
       }),
     );
     if (!result.ok) return setStarting(false);
@@ -443,7 +473,7 @@ export function NewApplication({
           profiles={profiles}
           profileId={profileId}
           // Another profile matches differently: what was read for the other one goes.
-          onProfile={(id) => update({ profileId: id, read: null, readFor: null, score: null, scoreJobId: null })}
+          onProfile={(id) => update({ profileId: id, read: null, readFor: null, score: null, scoreJobId: null, groupResumeId: null })}
           action={read}
           links={
             <>
@@ -533,9 +563,18 @@ export function NewApplication({
         onTone={(tone) => update({ tone })}
         language={draft.language ?? ""}
         onLanguage={(language) => update({ language })}
-        languages={{ fallback: docLanguage ? `${docLanguage}, from Settings` : `${read?.extracted.language || "English"}, like the posting` }}
+        languages={{
+          fallback:
+            docLanguage === POSTING_LANGUAGE_SETTING
+              ? `${read?.extracted.language || DEFAULT_DOCUMENT_LANGUAGE}, like the posting`
+              : `${docLanguage || DEFAULT_DOCUMENT_LANGUAGE}, from Settings`,
+          custom: customLanguages,
+        }}
         note={draft.note}
         onNote={(note) => update({ note })}
+        groupResumes={groupResumes.filter((g) => !g.profileId || !profileId || g.profileId === profileId)}
+        groupResumeId={draft.groupResumeId ?? null}
+        onGroupResumeId={(groupResumeId) => update({ groupResumeId })}
         starting={starting}
         onStart={() => void write()}
         saving={saving}

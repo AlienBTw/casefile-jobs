@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
 import { DocumentKind, type DateFormat, type PaperSize, type Tone } from "@/generated/prisma/enums";
-import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
+import { DEFAULT_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGES, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import { FILE_NAME_TOKENS, resolveFileName } from "@/lib/file-name";
 import { DATE_FORMATS, DOCUMENTS_TO_WRITE, DOCUMENTS_TO_WRITE_LABELS, type DocumentsToWrite } from "@/lib/settings";
 import { PAPER_SIZES } from "@/lib/themes";
@@ -29,10 +29,10 @@ export type DocumentSettings = {
   customLanguages: string[];
   fileNamePattern: string;
   includeRefs: boolean;
+  atsMode?: boolean;
   documentsToWrite: DocumentsToWrite;
 };
 
-const POSTING_LANGUAGE = "__posting";
 const OTHER_LANGUAGE = "__other";
 
 /**
@@ -91,7 +91,12 @@ export function DocumentsSection({
     if (added) toast(`Added ${language}. Output quality depends on how well your model knows it.`);
   };
 
-  const languages = [...DOCUMENT_LANGUAGES.map((language) => language.name), ...settings.customLanguages];
+  const activeLanguage = settings.docLanguage?.trim() || DEFAULT_DOCUMENT_LANGUAGE;
+  const knownLanguages = [...DOCUMENT_LANGUAGES.map((language) => language.name), ...settings.customLanguages];
+  const languages =
+    activeLanguage === POSTING_LANGUAGE_SETTING || knownLanguages.includes(activeLanguage)
+      ? knownLanguages
+      : [...knownLanguages, activeLanguage];
   const previewName = resolveFileName(settings.fileNamePattern, { ...preview, doc: DocumentKind.RESUME, date: new Date() });
 
   return (
@@ -122,20 +127,21 @@ export function DocumentsSection({
         <div className="flex flex-col gap-2">
           <Select
             label="Write documents in"
-            value={addingLanguage ? OTHER_LANGUAGE : (settings.docLanguage ?? POSTING_LANGUAGE)}
+            hint="Defaults to English. Applies to new or regenerated documents; saved documents stay as written until regenerated. Built-in languages translate section headings and labels; other languages use English headings."
+            value={addingLanguage ? OTHER_LANGUAGE : activeLanguage}
             onChange={(event) => {
               const value = event.target.value;
               if (value === OTHER_LANGUAGE) return setAddingLanguage(true);
               setAddingLanguage(false);
-              change({ docLanguage: value === POSTING_LANGUAGE ? null : value });
+              change({ docLanguage: value });
             }}
           >
-            <option value={POSTING_LANGUAGE}>The posting&apos;s language</option>
             {languages.map((language) => (
               <option key={language} value={language}>
                 {language}
               </option>
             ))}
+            <option value={POSTING_LANGUAGE_SETTING}>The posting&apos;s language</option>
             <option value={OTHER_LANGUAGE}>Other language…</option>
           </Select>
           {addingLanguage && (
@@ -209,13 +215,20 @@ export function DocumentsSection({
         </div>
       </Card>
 
-      <Card padding="none" className="flex flex-col px-7 pt-1.5 pb-2.5">
+      <Card padding="none" className="flex flex-col divide-y divide-line px-7 pt-1.5 pb-2.5">
         <Toggle
           className="py-4"
           label="Include references"
-          description="Add your references to resumes when a posting asks for them. Otherwise they're left out."
+          description="Add the references from your profile to resumes when you have any. Turn off to leave them out unless you add the section on a resume."
           checked={settings.includeRefs}
           onCheckedChange={(includeRefs) => change({ includeRefs })}
+        />
+        <Toggle
+          className="py-4"
+          label="ATS-safe single-column mode"
+          description="Force a single-column layout on resumes and exported PDFs so automated parsers read sections linearly. Keeps theme fonts, margins, and Fit to one page."
+          checked={settings.atsMode ?? false}
+          onCheckedChange={(atsMode) => change({ atsMode })}
         />
       </Card>
     </>

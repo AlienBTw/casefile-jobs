@@ -1,17 +1,15 @@
 import "server-only";
 
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { ActionError } from "@/lib/action";
 import { searchQuerySchema } from "@/lib/job-search/search";
-import { lockForTransaction } from "@/lib/db-lock";
 import { prisma } from "@/lib/prisma";
 
+import { lockAgentSearches } from "./search-lock";
 import { agentSearchInputSchema, MAX_AGENT_SEARCHES, type AgentSearchInput, type SavedAgentSearch } from "./search";
+import { resetSearchWatermarks } from "./watermarks";
 
-/** Serialize all search writes, including imports, without introducing a lock table. */
-export async function lockAgentSearches(tx: Prisma.TransactionClient): Promise<void> {
-  await lockForTransaction(tx, 621746001);
-}
+export { lockAgentSearches };
 
 export async function listAgentSearches(db: PrismaClient = prisma): Promise<SavedAgentSearch[]> {
   const rows = await db.agentSearch.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }, { id: "asc" }] });
@@ -25,11 +23,18 @@ export async function saveAgentSearch(input: AgentSearchInput, id?: string, db: 
     await lockAgentSearches(tx);
     // A profile deleted meanwhile reads as the first (E24-6).
     const data = { ...parsed, profileId: parsed.profileId && (await tx.profile.findUnique({ where: { id: parsed.profileId }, select: { id: true } })) ? parsed.profileId : null };
-    if (id && !await tx.agentSearch.findUnique({ where: { id }, select: { id: true } })) throw new ActionError("That Agent search no longer exists.");
+    const existing = id ? await tx.agentSearch.findUnique({ where: { id }, select: { id: true, query: true } }) : null;
+    if (id && !existing) throw new ActionError("That Agent search no longer exists.");
     if (!id && await tx.agentSearch.count() >= MAX_AGENT_SEARCHES) throw new ActionError("Keep at most three Agent searches.");
     const row = id
       ? await tx.agentSearch.update({ where: { id }, data })
       : await tx.agentSearch.create({ data });
+    if (existing) {
+      const previousQuery = searchQuerySchema.safeParse(existing.query);
+      if (!previousQuery.success || JSON.stringify(previousQuery.data) !== JSON.stringify(parsed.query)) {
+        await resetSearchWatermarks(row.id, tx);
+      }
+    }
     return { ...row, query: searchQuerySchema.parse(row.query) };
   });
 }

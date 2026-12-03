@@ -51,6 +51,35 @@ export function foundFromPosting(posting: Posting): FoundPosting {
 }
 
 /**
+ * Resolves a stored posting reference to its canonical shown Posting row by
+ * following `mergedIntoId`, or null when the posting isn't stored.
+ */
+export async function resolveCanonicalPosting(ref: PostingRef, db: Prisma.TransactionClient = prisma): Promise<Posting | null> {
+  const first = await db.posting.findUnique({ where: whereRef(ref) });
+  if (!first) return null;
+  let current: Posting = first;
+  const seen = new Set<string>([current.id]);
+  while (current.mergedIntoId && !seen.has(current.mergedIntoId)) {
+    seen.add(current.mergedIntoId);
+    const parent = await db.posting.findUnique({ where: { id: current.mergedIntoId } });
+    if (!parent) break;
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * Resolves a FoundPosting to its canonical shown posting when stored as a
+ * merged duplicate, preserving a complete description if only the duplicate has it.
+ */
+export async function canonicalFoundPosting(posting: FoundPosting, db: Prisma.TransactionClient = prisma): Promise<FoundPosting> {
+  const resolved = await resolveCanonicalPosting(posting, db);
+  if (!resolved || (resolved.source === posting.source && resolved.externalId === posting.externalId)) return posting;
+  const canonical = foundFromPosting(resolved);
+  return !canonical.complete && posting.complete ? { ...canonical, description: posting.description, complete: true } : canonical;
+}
+
+/**
  * Stores a posting, or refreshes it from a newer search, with `marks`. A
  * whole description isn't replaced by a snippet; saved and dismissed dates
  * only change when `marks` says so.
@@ -121,7 +150,7 @@ const agentOf = (candidate: { id: string; status: string; applicationId: string 
 export async function postingStates(found: readonly (PostingRef & { url: string })[], db: Prisma.TransactionClient = prisma): Promise<Map<string, PostingState>> {
   if (found.length === 0) return new Map();
   const refs = found.map(({ source, externalId }) => ({ source, externalId }));
-  const [stored, applications, scores, candidates] = await Promise.all([
+  const [stored, applications, candidates] = await Promise.all([
     db.posting.findMany({
       where: { OR: found.map(({ source, externalId }) => ({ source, externalId })) },
       select: {
@@ -134,6 +163,21 @@ export async function postingStates(found: readonly (PostingRef & { url: string 
         seenAt: true,
         archivedAt: true,
         lastFoundAt: true,
+        mergedIntoId: true,
+        mergedInto: {
+          select: {
+            id: true,
+            source: true,
+            externalId: true,
+            title: true,
+            savedAt: true,
+            dismissedAt: true,
+            seenAt: true,
+            applicationId: true,
+            archivedAt: true,
+            lastFoundAt: true,
+          },
+        },
         merged: { select: { source: true, url: true }, orderBy: { createdAt: "asc" } },
         // The job agent's searches that found it (E22-8).
         finds: { where: { search: { agentSearchName: { not: null } } }, select: { search: { select: { agentSearchName: true } } }, orderBy: { foundAt: "asc" } },
@@ -141,10 +185,11 @@ export async function postingStates(found: readonly (PostingRef & { url: string 
     }),
     // An agent draft waiting for review isn't applied for yet (#195).
     db.application.findMany({ where: { postingUrl: { not: "" }, awaitingReview: false }, select: { id: true, postingUrl: true }, orderBy: { createdAt: "asc" } }),
-    db.postingScore.findMany({ where: { OR: refs }, include: { profile: { select: { name: true, sort: true, createdAt: true } } } }),
     // A posting the agent only skipped (E32-5) isn't one of its finds.
     db.agentCandidate.findMany({ where: { OR: refs, skipReason: null }, select: { id: true, source: true, externalId: true, status: true, applicationId: true } }),
   ]);
+  const allRefs = [...new Map([...refs, ...stored.flatMap((row) => (row.mergedInto ? [{ source: row.mergedInto.source, externalId: row.mergedInto.externalId }] : []))].map((ref) => [postingKey(ref), ref])).values()];
+  const scores = await db.postingScore.findMany({ where: { OR: allRefs }, include: { profile: { select: { name: true, sort: true, createdAt: true } } } });
   const candidateOf = new Map(candidates.map((candidate) => [postingKey(candidate), candidate]));
   // Each posting's scores, a profile's name only when there are several (E25-5).
   const several = new Set(scores.map((row) => row.profileId)).size > 1 || (scores.length > 0 && (await db.profile.count()) > 1);
@@ -170,21 +215,25 @@ export async function postingStates(found: readonly (PostingRef & { url: string 
   return new Map(
     found.map((posting) => {
       const row = byKey.get(postingKey(posting));
+      const parent = row?.mergedInto ?? null;
       const link = linkKey(posting.url);
+      const scoresList = scoresOf.get(postingKey(posting)) ?? (parent ? scoresOf.get(postingKey(parent)) : undefined) ?? [];
       return [
         postingKey(posting),
         {
           postingId: row?.id ?? null,
-          new: Boolean(row && !row.seenAt && !row.dismissedAt),
-          saved: Boolean(row?.savedAt),
-          dismissed: Boolean(row?.dismissedAt),
-          applicationId: row?.applicationId ?? ((link && byLink.get(link)) || null),
-          score: bestFit(scoresOf.get(postingKey(posting)) ?? []),
-          scores: scoresOf.get(postingKey(posting)) ?? [],
-          foundOn: [{ portal: posting.source, url: posting.url }, ...(row?.merged ?? []).map((other) => ({ portal: other.source, url: other.url }))].filter(
-            (entry, index, all) => all.findIndex((first) => first.portal === entry.portal) === index,
-          ),
-          archived: Boolean(row?.archivedAt),
+          new: Boolean(row && !row.seenAt && !row.dismissedAt && !parent?.seenAt && !parent?.dismissedAt),
+          saved: Boolean(row?.savedAt || parent?.savedAt),
+          dismissed: Boolean(row?.dismissedAt || parent?.dismissedAt),
+          applicationId: row?.applicationId ?? parent?.applicationId ?? ((link && byLink.get(link)) || null),
+          score: bestFit(scoresList),
+          scores: scoresList,
+          foundOn: [
+            { portal: posting.source, url: posting.url },
+            ...(row?.merged ?? []).map((other) => ({ portal: other.source, url: other.url })),
+          ],
+          ...(parent ? { duplicateOf: { postingId: parent.id, portal: parent.source, title: parent.title } } : {}),
+          archived: Boolean(row?.archivedAt || parent?.archivedAt),
           stillListedAt: row?.archivedAt && row.lastFoundAt > row.archivedAt ? row.lastFoundAt.toISOString() : null,
           agentSearches: [...new Set((row?.finds ?? []).map((find) => find.search.agentSearchName ?? ""))],
           agent: agentOf(candidateOf.get(postingKey(posting))),

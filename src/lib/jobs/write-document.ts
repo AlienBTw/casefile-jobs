@@ -10,7 +10,7 @@ import { tailorResume, writeCoverLetter } from "@/lib/ai/tasks";
 import { calendarDay } from "@/lib/application-documents";
 import { extractedOf, matchSchema, type Unit } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
-import { documentLanguage } from "@/lib/document-language";
+import { documentLanguage, resolveDocumentLanguage } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
 import { saveVersion } from "@/lib/document-versions";
 import { newFrame, withFrame } from "@/lib/letter-frame";
@@ -61,8 +61,13 @@ export const writeDocumentJob = defineJob({
     const parsedMatch = matchSchema.safeParse(application.match);
     const match = parsedMatch.success ? parsedMatch.data : { items: [] };
     const posting = application.postingText;
-    // In the language of the document it goes with.
-    const taskOptions = { ...options, language: application.language || options.language, signal };
+    // In the language of the document it goes with, defaulting to English.
+    const language = resolveDocumentLanguage({
+      override: application.language,
+      setting: options.language,
+      postingLanguage: extracted.language,
+    });
+    const taskOptions = { ...options, language, signal };
 
     let units: Unit[];
     let writtenWith: string;
@@ -72,12 +77,12 @@ export const writeDocumentJob = defineJob({
       writtenWith = resume.promptVersion;
     } else {
       const letter = await writeCoverLetter(provider, { profile, extracted, match, tone: application.tone, facts, posting }, taskOptions);
-      const language = application.language || settings.docLanguage || extracted.language || "English";
       // The sender and signature from the profile, and today's date, as a new application's letter has (E8-11).
       units = withFrame(
         letter.data,
         newFrame({
           basics: profile.basics,
+          links: profile.links,
           company: application.company,
           location: application.location,
           date: calendarDay(),
@@ -91,7 +96,7 @@ export const writeDocumentJob = defineJob({
 
     if (written) {
       // Over the one there, which stays in the history.
-      const detail = kind === DocumentKind.RESUME ? "the whole resume" : `the letter, in ${application.language || "English"} and a ${TONES[application.tone].label.toLowerCase()} tone`;
+      const detail = kind === DocumentKind.RESUME ? "the whole resume" : `the letter, in ${language} and a ${TONES[application.tone].label.toLowerCase()} tone`;
       await updateDocuments(
         applicationId,
         async (documents) => {

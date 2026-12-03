@@ -1,8 +1,8 @@
-import { DateFormat } from "@/generated/prisma/enums";
+import { DateFormat, LinkStyle } from "@/generated/prisma/enums";
 import { SIGN_OFF_UNIT, type Unit } from "@/lib/application-data";
 import { ENGLISH_LABELS, type DocumentLabels } from "@/lib/document-labels";
-import type { Basics } from "@/lib/profile";
-import { contactItems } from "@/lib/resume-content";
+import type { Basics, ProfileLinkItem } from "@/lib/profile";
+import { contactItems, displayLink } from "@/lib/resume-content";
 import { formatDocumentDate } from "@/lib/settings";
 
 // The parts of a cover letter around its paragraphs and sign-off (E8-11):
@@ -33,6 +33,8 @@ const SENDER_SEPARATOR = " · ";
 
 type FrameContext = {
   basics: Basics;
+  links?: readonly ProfileLinkItem[];
+  linkStyle?: LinkStyle;
   company: string;
   location: string;
   /** The letter's date, at UTC midnight. */
@@ -43,11 +45,26 @@ type FrameContext = {
 };
 
 /** The sender, signature, recipient, greeting and date from the profile and the application, in the labels' language. */
-export function defaultFrame({ basics, company, location, date, dateFormat, labels = ENGLISH_LABELS }: FrameContext): Frame {
+export function defaultFrame({
+  basics,
+  links = [],
+  linkStyle = LinkStyle.LABEL,
+  company,
+  location,
+  date,
+  dateFormat,
+  labels = ENGLISH_LABELS,
+}: FrameContext): Frame {
   const name = basics.name.trim() || "Your name";
   const to = company.trim();
+  const senderContacts = contactItems(basics, links, { linkStyle, today: date, labels }).map((item) => {
+    if (!item.href || item.href.startsWith("mailto:")) return item.text;
+    if (linkStyle === LinkStyle.ADDRESS) return displayLink(item.href) || item.text;
+    const label = item.text.replace(/[\r\n[\]()]/g, "").trim();
+    return label ? `[${label}](${item.href})` : displayLink(item.href);
+  });
   return {
-    sender: [name, contactItems(basics, date, labels).join(SENDER_SEPARATOR)].filter(Boolean).join("\n"),
+    sender: [name, senderContacts.join(SENDER_SEPARATOR)].filter(Boolean).join("\n"),
     date: letterDate(date, dateFormat, labels.locale),
     recipient: [to ? `${to} · ${labels.hiringTeam}` : labels.hiringTeam, location.trim()].filter(Boolean).join("\n"),
     greeting: labels.greeting(to),

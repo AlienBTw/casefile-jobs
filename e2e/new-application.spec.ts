@@ -70,9 +70,10 @@ test("counts the tokens it used on the Usage screen (#290)", async ({ page }) =>
   await page.goto("/usage");
   await expect(page.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   // One reading of the posting, as the fake AI server counts every answer.
+  // Writing the resume asks a second time when that draft still has an ATS problem the model can fix.
   const reading = page.getByRole("row", { name: /^Reading postings/ });
   await expect(reading.getByRole("cell")).toHaveText(["1", "1,200", "300", "1,500"]);
-  await expect(page.getByRole("row", { name: /^Writing resumes/ }).getByRole("cell").first()).toHaveText("1");
+  await expect(page.getByRole("row", { name: /^Writing resumes/ }).getByRole("cell").first()).toHaveText("2");
   await expect(page.getByText(/^Counting since/)).toBeVisible();
 });
 

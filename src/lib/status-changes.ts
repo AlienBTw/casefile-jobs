@@ -1,9 +1,10 @@
 import "server-only";
 
-import type { PrismaClient, StatusEvent } from "@/generated/prisma/client";
-import type { ApplicationStatus, SentVia } from "@/generated/prisma/enums";
+import { Prisma, type PrismaClient, type StatusEvent } from "@/generated/prisma/client";
+import { DocumentKind, VersionCause, type ApplicationStatus, type SentVia } from "@/generated/prisma/enums";
 
 import { frozenDataForSend, unfrozenData } from "./frozen-copy";
+import { readFrozenGroupResume } from "./group-resumes";
 import { advance, undoChange } from "./status";
 
 // Database side of the status model: every status change is written here, in
@@ -40,7 +41,7 @@ export async function applyStatusChange(
     // Without a place, it goes on top of its new column (public issue 60).
     await tx.application.update({
       where: { id: applicationId },
-      data: { ...change.update, boardSort: null, ...(firstSend ? { ...(await frozenDataForSend(tx, applicationId)), ...(sentVia ? { sentVia } : {}) } : {}) },
+      data: { ...change.update, boardSort: null, ...(firstSend ? { ...(await frozenDataForSend(tx, applicationId, now)), ...(sentVia ? { sentVia } : {}) } : {}) },
     });
     const event = await tx.statusEvent.create({ data: { applicationId, ...change.event, previousBoardSort: application.boardSort } });
     return { outcome: "changed", event };
@@ -71,12 +72,52 @@ export async function undoStatusChange(db: PrismaClient, eventId: string): Promi
     if (latest?.id !== event.id) return { outcome: "superseded" };
 
     const restored = undoChange(event);
-    // Undoing the first send means it was never sent: it follows the profile again (#299).
-    const { frozen } = await tx.application.findUniqueOrThrow({ where: { id: event.applicationId }, select: { frozen: true } });
+    // Undoing the first send means it was never sent: it follows the profile (and live group resume, if still linked) again (#299).
+    const { frozen, frozenGroupResume, groupResumeId } = await tx.application.findUniqueOrThrow({
+      where: { id: event.applicationId },
+      select: { frozen: true, frozenGroupResume: true, groupResumeId: true },
+    });
+    if (restored.sentAt === null && frozenGroupResume !== null && groupResumeId === null) {
+      // The group was deleted while this application was sent; materialize its snapshot into its own resume so nothing is lost.
+      const snapshot = readFrozenGroupResume(frozenGroupResume);
+      if (snapshot) {
+        const existing = await tx.document.findUnique({
+          where: { applicationId_kind: { applicationId: event.applicationId, kind: DocumentKind.RESUME } },
+          select: { id: true },
+        });
+        if (!existing) {
+          const doc = await tx.document.create({
+            data: {
+              applicationId: event.applicationId,
+              kind: DocumentKind.RESUME,
+              units: snapshot.units as Prisma.InputJsonValue,
+              themeId: snapshot.themeId,
+              writtenWith: snapshot.writtenWith ?? null,
+              trimmed: snapshot.trimmed?.length ? (snapshot.trimmed as Prisma.InputJsonValue) : Prisma.DbNull,
+            },
+            select: { id: true },
+          });
+          await tx.documentVersion.create({
+            data: {
+              documentId: doc.id,
+              units: snapshot.units as Prisma.InputJsonValue,
+              cause: VersionCause.WRITTEN,
+              detail: `Restored from snapshot (${snapshot.groupName})`.slice(0, 200),
+            },
+          });
+        }
+      }
+    }
     await tx.application.update({
       where: { id: event.applicationId },
       // Never sent after all: nor how (E29-7).
-      data: { ...restored, boardSort: event.previousBoardSort, ...(restored.sentAt === null ? { sentVia: null } : {}), ...(restored.sentAt === null && frozen !== null ? unfrozenData(frozen) : {}) },
+      data: {
+        ...restored,
+        boardSort: event.previousBoardSort,
+        ...(restored.sentAt === null ? { sentVia: null } : {}),
+        ...(restored.sentAt === null && frozen !== null ? unfrozenData(frozen) : {}),
+        ...(restored.sentAt === null && frozenGroupResume !== null ? { frozenGroupResume: Prisma.DbNull } : {}),
+      },
     });
     await tx.statusEvent.delete({ where: { id: event.id } });
     return { outcome: "undone", status: restored.status };

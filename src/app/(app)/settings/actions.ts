@@ -10,8 +10,8 @@ import { lockAgentSearches } from "@/lib/agent/searches";
 import { AiError, createProvider } from "@/lib/ai";
 import { applyApiKeyChange } from "@/lib/ai/api-key";
 import { keyEnding, keyStateOf, loadAiConfig, loadAiSettingsView, resolveAiConfig, sameServer } from "@/lib/ai/config";
-import { AI_TIMEOUT_LIMITS, type KeyState } from "@/lib/ai/provider-options";
-import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
+import { AI_BATCH_CONCURRENCY_LIMITS, AI_BATCH_MODES, AI_TIMEOUT_LIMITS, type KeyState } from "@/lib/ai/provider-options";
+import { DOCUMENT_LANGUAGES, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import { deleteAllBackups } from "@/lib/backups";
 import { env } from "@/lib/env";
 import { JobSearchError, testSource } from "@/lib/job-search";
@@ -27,12 +27,14 @@ import { cancelJob, startJob } from "@/lib/jobs/runner";
 import { checkForUpdate } from "@/lib/update-check";
 import { redirectProblem } from "@/lib/connector/oauth";
 import { countTailoredDocuments, deleteAllDownloads, zipPdfsJob } from "@/lib/jobs/zip-pdfs";
+import { deleteAllProfileDocuments } from "@/lib/profile-documents/storage";
 import { disconnectGoogle } from "@/lib/google/account";
 import { prisma } from "@/lib/prisma";
 import { loadScoringConfig, SCORER_KEY_CONTEXT, scoringView } from "@/lib/scoring/config";
 import { testScorer } from "@/lib/scoring";
 import { SCORER_INFO, SCORERS } from "@/lib/scoring/scorers";
-import { applySecretChange, JOB_SOURCE_KEY } from "@/lib/secrets";
+import { APOLLO_KEY, applySecretChange, HUNTER_KEY, JOB_SOURCE_KEY } from "@/lib/secrets";
+import { recruiterKeysView } from "@/lib/recruiter/keys-view";
 
 import { seedBuiltIns } from "../../../../prisma/seed/built-ins";
 import { DOCUMENTS_TO_WRITE, isArchiveDays, isJobRetention } from "@/lib/settings";
@@ -111,6 +113,25 @@ export const saveAiTimeout = action(
   async ({ seconds }) => {
     await saveSettings({ aiTimeoutSeconds: seconds });
     return { seconds };
+  },
+);
+
+/** Batch processing mode and concurrency limits (JH-5 F5), validated server-side. */
+export const saveAiBatchSettings = action(
+  z
+    .object({
+      batchMode: z.enum(AI_BATCH_MODES),
+      localConcurrency: z.number().int().min(AI_BATCH_CONCURRENCY_LIMITS.local.min).max(AI_BATCH_CONCURRENCY_LIMITS.local.max),
+      hostedConcurrency: z.number().int().min(AI_BATCH_CONCURRENCY_LIMITS.hosted.min).max(AI_BATCH_CONCURRENCY_LIMITS.hosted.max),
+    })
+    .strict(),
+  async ({ batchMode, localConcurrency, hostedConcurrency }) => {
+    await saveSettings({
+      aiBatchMode: batchMode,
+      aiBatchLocalConcurrency: localConcurrency,
+      aiBatchHostedConcurrency: hostedConcurrency,
+    });
+    return { batchMode, localConcurrency, hostedConcurrency };
   },
 );
 
@@ -383,6 +404,24 @@ export const saveOpenRouterScoringModel = action(z.object({ model: z.string().tr
 /** "Test connection" for a scoring model: one short question, timed. It costs a few dozen tokens. */
 export const testScoringModel = action(z.object({ scorer: z.enum(SCORERS) }), async ({ scorer }) => testScorer(scorer, TEST_TIMEOUT_MS));
 
+/** Saves or clears a Hunter or Apollo BYOK key (Feature 5), encrypted at rest. */
+export const saveRecruiterKey = action(
+  z.object({
+    provider: z.enum(["hunter", "apollo"]),
+    change: z.discriminatedUnion("action", [
+      z.object({ action: z.literal("set"), value: z.string().trim().min(1).max(1000) }),
+      z.object({ action: z.literal("clear") }),
+    ]),
+  }),
+  async ({ provider, change }) => {
+    const current = await loadSettings();
+    const settingKey = provider === "hunter" ? "hunterKeyEnc" : "apolloKeyEnc";
+    const secretKind = provider === "hunter" ? HUNTER_KEY : APOLLO_KEY;
+    await saveSettings({ [settingKey]: applySecretChange(secretKind, current[settingKey], change) });
+    return recruiterKeysView(await loadSettings());
+  },
+);
+
 /**
  * Saves the settings that are a plain choice or switch, each as it changes
  * (E10-2, E10-3). Only the fields given are touched.
@@ -397,10 +436,11 @@ export const updateSettings = action(
     paper: z.enum(PaperSize).optional(),
     dateFormat: z.enum(DateFormat).optional(),
     defaultTone: z.enum(Tone).optional(),
-    /** A language name, or null for the posting's language. */
+    /** A language name, POSTING_LANGUAGE_SETTING, or null to reset to English. */
     docLanguage: z.string().trim().min(1).max(60).nullable().optional(),
     fileNamePattern: z.string().max(200).optional(),
     includeRefs: z.boolean().optional(),
+    atsMode: z.boolean().optional(),
     documentsToWrite: z.enum(DOCUMENTS_TO_WRITE).optional(),
     nightlyBackup: z.boolean().optional(),
     jobRetentionHours: z.number().refine(isJobRetention).optional(),
@@ -418,7 +458,14 @@ export const updateSettings = action(
  * documents in it. A name already in the list, in any case, is just picked.
  */
 export const addDocumentLanguage = action(
-  z.object({ name: z.string().trim().min(1, "Type a language first.").max(60) }),
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Type a language first.")
+      .max(60)
+      .refine((value) => value !== POSTING_LANGUAGE_SETTING && value !== "__other", "Type a language name."),
+  }),
   async ({ name }) => {
     const { customLanguages } = await loadSettings();
     const known = [...DOCUMENT_LANGUAGES.map((language) => language.name), ...customLanguages];
@@ -449,6 +496,9 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
 
   await prisma.$transaction(async (tx) => {
     await lockAgentSearches(tx);
+    await tx.connectorAuthCode.deleteMany();
+    await tx.connectorRefreshToken.deleteMany();
+    await tx.aiBatch.deleteMany();
     await tx.job.deleteMany();
     // The tokens each AI request used (#290).
     await tx.aiUsage.deleteMany();
@@ -472,6 +522,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
     await tx.emailMessage.deleteMany();
     // Applications take their history, documents, chat and notes along.
     await tx.application.deleteMany();
+    await tx.groupResume.deleteMany();
     await tx.experience.deleteMany();
     await tx.project.deleteMany();
     await tx.skill.deleteMany();
@@ -484,6 +535,8 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
     // Every profile, with whatever is left of its own (E24-1).
     await tx.profile.deleteMany();
     await tx.fact.deleteMany();
+    await tx.profileDocument.deleteMany();
+    await tx.profileLink.deleteMany();
     await tx.profileField.deleteMany();
     await tx.theme.deleteMany({ where: { builtIn: false } });
     await tx.setting.deleteMany();
@@ -492,7 +545,7 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
   await seedBuiltIns(prisma);
   await firstProfileId();
   await loadInstalledPortals();
-  await Promise.all([deleteAllBackups(), deleteAllDownloads()]);
+  await Promise.all([deleteAllBackups(), deleteAllDownloads(), deleteAllProfileDocuments()]);
 
   revalidatePath("/", "layout");
   redirect("/");

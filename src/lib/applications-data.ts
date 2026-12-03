@@ -5,6 +5,7 @@ import { matchSchema, matchScore } from "@/lib/application-data";
 import { applicationFlag, daysQuiet, latestContact, SENT_WAY, type ApplicationFlag } from "@/lib/application-flag";
 import { sortRows, updatedAgo, type Sort } from "@/lib/applications-list";
 import { formatCalendarDate, formatDateTime, formatShortDay } from "@/lib/dates";
+import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { prisma } from "@/lib/prisma";
 
 /** An application as the board and the list show it (E9-2, E9-3, E29). */
@@ -31,6 +32,8 @@ export type ApplicationRow = {
   quietDays: number | null;
   /** Which tailored documents it has. */
   docs: { resume: boolean; letter: boolean };
+  /** Shared group resume indicator, if using one (live or frozen snapshot). */
+  groupResume: { id: string | null; name: string; frozen: boolean } | null;
   /** The employer's latest mail: when, and from whom. */
   lastReply: { on: string; from: string } | null;
   /** Replies waiting for an answer (E15-3). */
@@ -85,6 +88,9 @@ export async function loadApplicationRows({ archived, sort }: { archived: boolea
       offer: { select: { decideBy: true, salary: true } },
       updatedAt: true,
       boardSort: true,
+      groupResumeId: true,
+      frozenGroupResume: true,
+      groupResume: { select: { id: true, name: true } },
       documents: { select: { kind: true } },
       events: { select: { at: true }, orderBy: { at: "desc" }, take: 1 },
       emails: { where: { dismissedAt: null }, select: { sentAt: true, direction: true, fromName: true, fromAddress: true }, orderBy: { sentAt: "desc" } },
@@ -106,6 +112,12 @@ export async function loadApplicationRows({ archived, sort }: { archived: boolea
       decideBy: application.offer?.decideBy ?? null,
     };
     const quiet = application.status === "SENT" || application.status === "SCREENING";
+    const frozenGroup = readFrozenGroupResume(application.frozenGroupResume);
+    const groupResume = frozenGroup
+      ? { id: application.groupResumeId, name: frozenGroup.groupName, frozen: true }
+      : application.groupResume
+        ? { id: application.groupResume.id, name: application.groupResume.name, frozen: false }
+        : null;
     return {
       id: application.id,
       company: application.company.trim(),
@@ -121,9 +133,10 @@ export async function loadApplicationRows({ archived, sort }: { archived: boolea
       sentWay: application.sentVia ? SENT_WAY[application.sentVia] : "",
       quietDays: quiet ? daysQuiet(flagFields, now) : null,
       docs: {
-        resume: application.documents.some((document) => document.kind === DocumentKind.RESUME),
+        resume: application.documents.some((document) => document.kind === DocumentKind.RESUME) || groupResume !== null,
         letter: application.documents.some((document) => document.kind === DocumentKind.COVER_LETTER),
       },
+      groupResume,
       lastReply: lastIncoming ? { on: formatShortDay(lastIncoming.sentAt, timeZone, now), from: lastIncoming.fromName.trim() || lastIncoming.fromAddress } : null,
       waiting,
       nextInterview: application.status === "INTERVIEW" && application.nextInterviewAt ? formatDateTime(application.nextInterviewAt, timeZone, now) : null,

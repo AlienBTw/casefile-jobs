@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "@/components/toast";
 
+import { POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
+
 import { addDocumentLanguage, updateSettings } from "./actions";
 import { DocumentsSection, type DocumentSettings } from "./documents-section";
 
@@ -18,7 +20,7 @@ const initial: DocumentSettings = {
   paper: "A4",
   dateFormat: "DAY_MONTH_YEAR",
   defaultTone: "WARM",
-  docLanguage: null,
+  docLanguage: "English",
   customLanguages: ["Farsi"],
   fileNamePattern: "{name} – {company} – {doc}",
   includeRefs: false,
@@ -41,15 +43,19 @@ describe("Documents settings (E10-3)", () => {
     expect(screen.getByLabelText("Date format")).toHaveDisplayValue("27 September 2026");
     expect(screen.getByLabelText("Cover letter tone")).toHaveDisplayValue("Warm");
     expect(screen.getByRole("switch", { name: "Include references" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "ATS-safe single-column mode" })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByLabelText("Documents to write")).toHaveDisplayValue("Resume and cover letter");
   });
 
-  it("offers the posting's language, the 21 built-in ones and the user's own", () => {
+  it("defaults to English and offers the 21 built-in languages, custom ones, posting language, and Other language", () => {
     open();
-    const options = [...(screen.getByLabelText("Write documents in") as HTMLSelectElement).options].map((option) => option.text);
-    expect(options[0]).toBe("The posting's language");
-    expect(options).toHaveLength(1 + 21 + 1 + 1);
-    expect(options.slice(-2)).toEqual(["Farsi", "Other language…"]);
+    const select = screen.getByLabelText("Write documents in") as HTMLSelectElement;
+    expect(select).toHaveDisplayValue("English");
+    expect(select).toHaveAccessibleDescription(/Defaults to English\. Applies to new or regenerated documents; saved documents stay as written until regenerated/);
+    const options = [...select.options].map((option) => option.text);
+    expect(options[0]).toBe("English");
+    expect(options).toHaveLength(21 + 1 + 1 + 1);
+    expect(options.slice(-3)).toEqual(["Farsi", "The posting's language", "Other language…"]);
   });
 
   it("saves each choice at once", async () => {
@@ -60,9 +66,13 @@ describe("Documents settings (E10-3)", () => {
     await user.selectOptions(screen.getByLabelText("Write documents in"), "Dutch");
     expect(updateSettings).toHaveBeenLastCalledWith({ docLanguage: "Dutch" });
     await user.selectOptions(screen.getByLabelText("Write documents in"), "The posting's language");
-    expect(updateSettings).toHaveBeenLastCalledWith({ docLanguage: null });
+    expect(updateSettings).toHaveBeenLastCalledWith({ docLanguage: POSTING_LANGUAGE_SETTING });
+    await user.selectOptions(screen.getByLabelText("Write documents in"), "English");
+    expect(updateSettings).toHaveBeenLastCalledWith({ docLanguage: "English" });
     await user.click(screen.getByRole("switch", { name: "Include references" }));
     expect(updateSettings).toHaveBeenLastCalledWith({ includeRefs: true });
+    await user.click(screen.getByRole("switch", { name: "ATS-safe single-column mode" }));
+    expect(updateSettings).toHaveBeenLastCalledWith({ atsMode: true });
   });
 
   it("chooses which documents New application writes (#367)", async () => {

@@ -34,6 +34,8 @@ describe("stored settings", () => {
       baseUrl: null,
       model: null,
       apiKeyEnc: null,
+      hunterKeyEnc: null,
+      apolloKeyEnc: null,
       aiTimeoutSeconds: null,
       creativity: "BALANCED",
       strict: true,
@@ -41,12 +43,13 @@ describe("stored settings", () => {
       paper: "A4",
       dateFormat: "DAY_MONTH_YEAR",
       defaultTone: "WARM",
-      docLanguage: null,
+      docLanguage: "English",
       customLanguages: [],
       dailyNote: null,
       dailyNoteAi: true,
       fileNamePattern: "{name} – {company} – {doc}",
-      includeRefs: false,
+      includeRefs: true,
+      atsMode: false,
       documentsToWrite: "both",
       nightlyBackup: true,
       jobRetentionHours: 24,
@@ -73,13 +76,19 @@ describe("stored settings", () => {
       openrouterScoringKeyEnc: null,
       openrouterScoringModel: null,
       agentEnabled: false,
+      agentScheduleMode: "daily",
       agentHour: 7,
+      agentIntervalMinutes: 60,
+      agentMaxRequestsPerPortalPerDay: 24,
       agentMinScore: 70,
       agentCovers: null,
       agentMaxScores: 15,
       agentMaxDrafts: 3,
       agentAutoDraft: false,
       agentRuns: [],
+      aiBatchMode: "auto",
+      aiBatchLocalConcurrency: 1,
+      aiBatchHostedConcurrency: 3,
       startupsViewedAt: null,
       startupsLastRefresh: null,
       updateCheck: true,
@@ -116,6 +125,7 @@ describe("stored settings", () => {
       portalNotices: {},
       notificationsDay: null,
       notifiedVersion: null,
+      splitPostingPairs: [],
     });
   });
 
@@ -162,13 +172,25 @@ describe("the job agent's settings (E16)", () => {
     const odd = settingsFromRows([
       { key: "agentQuery", value: "{not json" },
       { key: "agentRuns", value: '[{"at":"yesterday"}]' },
+      { key: "agentScheduleMode", value: "hourly" },
       { key: "agentHour", value: "24" },
+      { key: "agentIntervalMinutes", value: "29" },
+      { key: "agentMaxRequestsPerPortalPerDay", value: "0" },
       { key: "agentMinScore", value: "101" },
       { key: "agentMaxScores", value: "0" },
       { key: "agentMaxDrafts", value: "11" },
     ]);
     expect(odd).not.toHaveProperty("agentQuery");
-    expect(odd).toMatchObject({ agentRuns: [], agentHour: 7, agentMinScore: 70, agentMaxScores: 15, agentMaxDrafts: 3 });
+    expect(odd).toMatchObject({
+      agentRuns: [],
+      agentScheduleMode: "daily",
+      agentHour: 7,
+      agentIntervalMinutes: 60,
+      agentMaxRequestsPerPortalPerDay: 24,
+      agentMinScore: 70,
+      agentMaxScores: 15,
+      agentMaxDrafts: 3,
+    });
   });
 });
 

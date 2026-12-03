@@ -287,11 +287,11 @@ describe("the review (E31-3)", () => {
   };
   const posting = "Ledgerly is hiring.\n- 5+ years of product design\n- Experience with payments";
 
-  async function review(extra: Partial<Parameters<typeof NewApplication>[0]> = {}) {
+  async function review(extra: Partial<Parameters<typeof NewApplication>[0]> = {}, readResult = read) {
     render(<NewApplication {...props} {...extra} />);
     await userEvent.type(screen.getByLabelText("Job posting"), posting);
     await userEvent.click(screen.getByRole("button", { name: "Read the posting" }));
-    emit({ status: "DONE", result: read });
+    emit({ status: "DONE", result: readResult });
   }
 
   it("shows what was read, and leaves what the posting doesn't say empty; Edit makes it fields", async () => {
@@ -383,7 +383,7 @@ describe("the review (E31-3)", () => {
     expect(within(tones).getByRole("radio", { name: "Formal" })).toBeChecked();
     expect(screen.getByText("Traditional and polished.")).toBeInTheDocument();
     await userEvent.click(within(tones).getByRole("radio", { name: "Direct" }));
-    expect(screen.getByLabelText("Language")).toHaveDisplayValue("English, like the posting");
+    expect(screen.getByLabelText("Language")).toHaveDisplayValue("English, from Settings");
     await userEvent.selectOptions(screen.getByLabelText("Language"), "Dutch");
     await userEvent.click(within(screen.getByRole("radiogroup", { name: "Write" })).getByRole("radio", { name: "Resume" }));
     // No tone for a resume.
@@ -393,9 +393,20 @@ describe("the review (E31-3)", () => {
     expect(startWritingApplication).toHaveBeenCalledWith(expect.objectContaining({ tone: "DIRECT", language: "Dutch", write: "resume" }));
   });
 
-  it("names the language from Settings when there is one", async () => {
-    await review({ docLanguage: "German" });
+  it("defaults to English even when the posting is in another language, unless changed in Settings or per application", async () => {
+    await review({}, { ...read, extracted: { ...read.extracted, language: "German" } });
+    expect(screen.getByLabelText("Language")).toHaveDisplayValue("English, from Settings");
+  });
+
+  it("names the language from Settings when there is one, including custom languages", async () => {
+    await review({ docLanguage: "German", customLanguages: ["Hebrew"] });
     expect(screen.getByLabelText("Language")).toHaveDisplayValue("German, from Settings");
+    expect([...(screen.getByLabelText("Language") as HTMLSelectElement).options].map((option) => option.text)).toContain("Hebrew");
+  });
+
+  it("names the posting's language when Settings explicitly opts into it", async () => {
+    await review({ docLanguage: "__posting" }, { ...read, extracted: { ...read.extracted, language: "German" } });
+    expect(screen.getByLabelText("Language")).toHaveDisplayValue("German, like the posting");
   });
 
   it("saves the posting for later instead, into Positions (E31-3)", async () => {
@@ -615,6 +626,66 @@ describe("keeping the draft (E7-7)", () => {
     screen.getByRole("link", { name: "Profile" }).dispatchEvent(leave);
     expect(cancel).toHaveBeenCalledWith({ id: "job-1" });
     confirm.mockRestore();
+  });
+
+  it("lets the user choose a group resume and passes groupResumeId to startWritingApplication", async () => {
+    vi.mocked(startWritingApplication).mockResolvedValueOnce({ ok: true, data: "app-grouped" });
+    const user = userEvent.setup();
+    render(
+      <NewApplication
+        {...props}
+        profiles={[{ id: "p1", name: "AI" }]}
+        defaultProfileId="p1"
+        groupResumes={[
+          {
+            id: "grp-1",
+            name: "Junior AI Engineer",
+            profileId: "p1",
+            profileName: "AI",
+            themeId: null,
+            themeName: null,
+            writtenWith: null,
+            fitToPage: false,
+            versionCount: 1,
+            liveCount: 2,
+            frozenCount: 0,
+            companies: ["Acme AI", "Globex"],
+            updatedAt: "2026-11-24T10:00:00.000Z",
+          },
+        ]}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Job posting"), "Initech is hiring a Junior AI Engineer.");
+    await user.click(screen.getByRole("button", { name: "Read the posting" }));
+    emit({
+      status: "DONE",
+      result: {
+        extracted: {
+          title: "Junior AI Engineer · Initech",
+          company: "Initech",
+          role: "Junior AI Engineer",
+          location: "Amsterdam",
+          mode: null,
+          salary: null,
+          deadline: null,
+          requirements: [],
+          asksForReferences: false,
+          language: "English",
+        },
+        extractedWith: "extract-posting@1",
+        match: { items: [] },
+        matchedWith: "match-requirements@1",
+      },
+    });
+
+    await user.click(screen.getByRole("radio", { name: "Use a group resume" }));
+    expect(screen.getByText(/Reuses this shared resume with no extra AI call/)).toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("button", { name: "Create with group resume & write letter" })[0]);
+    expect(startWritingApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ groupResumeId: "grp-1" }),
+    );
   });
 });
 

@@ -9,7 +9,7 @@ export const TOAST_DURATION_MS = 3200;
 
 export type ToastAction = { label: string; onClick: () => void };
 
-type Toast = { id: number; message: string; action?: ToastAction };
+type Toast = { id: number; message: string; action?: ToastAction; persist?: boolean };
 
 // One toast at a time: a new one replaces the current one.
 let current: Toast | null = null;
@@ -34,11 +34,11 @@ function dismiss(id: number) {
 
 /**
  * Shows a short confirmation or friendly error at the bottom of the screen.
- * With an `action`, the toast gets a button (e.g. Undo) and stays until it's
+ * With an `action` or `persist`, the toast gets a Dismiss button and stays until
  * used, dismissed or replaced, so there's no time limit on it (WCAG 2.2.1).
  */
-export function toast(message: string, options: { action?: ToastAction } = {}): void {
-  publish({ id: nextId++, message, action: options.action });
+export function toast(message: string, options: { action?: ToastAction; persist?: boolean } = {}): void {
+  publish({ id: nextId++, message, action: options.action, persist: options.persist });
 }
 
 /**
@@ -67,7 +67,7 @@ export function Toaster() {
   const paused = shown !== null && pausedId === shown.id;
 
   useEffect(() => {
-    if (!shown || shown.action || paused) return;
+    if (!shown || shown.action || shown.persist || paused) return;
     const timer = setTimeout(() => dismiss(shown.id), TOAST_DURATION_MS);
     return () => clearTimeout(timer);
   }, [shown, paused]);
@@ -100,7 +100,7 @@ export function Toaster() {
               {shown.action.label}
             </button>
           )}
-          {shown.action && (
+          {(shown.action || shown.persist) && (
             <button
               type="button"
               onClick={() => dismiss(shown.id)}

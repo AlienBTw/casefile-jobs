@@ -1,22 +1,27 @@
-import type { CustomSectionFormat } from "@/generated/prisma/enums";
+import { LinkStyle, type CustomSectionFormat } from "@/generated/prisma/enums";
 import type { Unit } from "@/lib/application-data";
 import { ageLabel, ENGLISH_LABELS, languagesLine, type DocumentLabels } from "@/lib/document-labels";
 import { keepBold, publicationHref, publicationLink } from "@/lib/citation";
-import { ageOn, formatDateRange, formatMonthYear, paidRoles, resumeCertifications, resumeCustomSections, resumePublications, type Basics, type CustomItem, type ProfileData } from "@/lib/profile";
+import { ageOn, formatDateRange, formatMonthYear, paidRoles, resumeCertifications, resumeCustomSections, resumePublications, type Basics, type CustomItem, type ProfileData, type ProfileLinkItem } from "@/lib/profile";
 import { BUILT_IN_SECTIONS, customKey, type BuiltInSection } from "@/lib/resume-sections";
 import { inEditorOrder, skillsText } from "@/lib/skill-groups";
-import { webHref } from "@/lib/web-link";
+import { contactHref, displayLink, webHref } from "@/lib/web-link";
+
+export { displayLink };
 
 // What a resume shows, worked out from the profile (the base resume) or from
 // a tailored document's units, so the renderer only has to lay it out.
+
+/** A single entry in the contact line or sidebar: its visible label/address and optional safe href. */
+export type ContactItem = { text: string; href: string | null };
 
 export type ResumeContent = {
   name: string;
   headline: string;
   /** The profile photo's data URL, or null when the resume has none (#224). */
   photo: string | null;
-  /** Email, phone, "City, Country", website, LinkedIn and "Age N", whichever are filled in. */
-  contacts: string[];
+  /** Email, phone, "City, Country", labelled/short web links and "Age N", whichever are filled in. */
+  contacts: ContactItem[];
   summary: string;
   /** The paid roles. */
   experience: ResumeRole[];
@@ -103,6 +108,8 @@ export type ResumeOptions = {
   includeReferences?: boolean;
   /** An application's Photo switch (#224); null or left out follows the profile's "Show on resumes". */
   showPhoto?: boolean | null;
+  /** How profile links render in header/sidebar (#87): labels by default, or short addresses. */
+  linkStyle?: LinkStyle;
   /** For "Age N"; defaults to now. */
   today?: Date;
 };
@@ -111,27 +118,35 @@ export type ResumeOptions = {
 export const CONTACT_SEPARATOR = "  ·  ";
 
 /** Contact details in the order the resume header lists them. */
-export function contactItems(basics: Basics, today = new Date(), labels = ENGLISH_LABELS): string[] {
-  const age = basics.showAge ? ageOn(basics.dob, today) : null;
-  return [
-    basics.email,
-    basics.phone,
-    [basics.city, basics.country].map((part) => part.trim()).filter(Boolean).join(", "),
-    displayLink(basics.website),
-    displayLink(basics.linkedin),
-    age === null ? "" : ageLabel(age, labels),
-  ]
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
+export function contactItems(
+  basics: Basics,
+  links: readonly ProfileLinkItem[] = [],
+  { linkStyle = LinkStyle.LABEL, today = new Date(), labels = ENGLISH_LABELS }: { linkStyle?: LinkStyle; today?: Date; labels?: DocumentLabels } = {},
+): ContactItem[] {
+  const items: ContactItem[] = [];
+  const email = basics.email.trim();
+  if (email) items.push({ text: email, href: contactHref(email) });
 
-/** A link as a resume shows it: "https://www.example.com/x/" is "example.com/x". */
-export const displayLink = (link: string) =>
-  link
-    .trim()
-    .replace(/^https?:\/\//i, "")
-    .replace(/^www\./i, "")
-    .replace(/\/$/, "");
+  const phone = basics.phone.trim();
+  if (phone) items.push({ text: phone, href: null });
+
+  const place = [basics.city, basics.country].map((part) => part.trim()).filter(Boolean).join(", ");
+  if (place) items.push({ text: place, href: null });
+
+  for (const link of links) {
+    const href = webHref(link.url);
+    if (!href) continue;
+    const short = displayLink(link.url);
+    const label = link.label.trim();
+    const text = linkStyle === LinkStyle.ADDRESS ? short || label : label || short;
+    if (text) items.push({ text, href });
+  }
+
+  const age = basics.showAge ? ageOn(basics.dob, today) : null;
+  if (age !== null) items.push({ text: ageLabel(age, labels), href: null });
+
+  return items;
+}
 
 const lines = (text: string) =>
   text
@@ -159,7 +174,7 @@ export function sectionsWithContent(content: ResumeContent): string[] {
 /** What the resume shows, with its dates and levels in the words of `labels`. */
 export function resumeContent(
   profile: ProfileData,
-  { units, includeReferences = false, showPhoto, today = new Date() }: ResumeOptions = {},
+  { units, includeReferences = false, showPhoto, linkStyle = LinkStyle.LABEL, today = new Date() }: ResumeOptions = {},
   labels: DocumentLabels = ENGLISH_LABELS,
 ): ResumeContent {
   const { basics } = profile;
@@ -225,7 +240,7 @@ export function resumeContent(
     name: basics.name.trim() || "Your name",
     headline: basics.headline.trim(),
     photo: profile.photo && (showPhoto ?? profile.photo.onResumes) ? profile.photo.src : null,
-    contacts: contactItems(basics, today, labels),
+    contacts: contactItems(basics, profile.links, { linkStyle, today, labels }),
     summary: basics.summary.trim(),
     experience: paidRoles(profile.experience).map((entry) => experience(entry, entry.bullets)),
     volunteering: profile.experience.filter((entry) => entry.volunteering).map((entry) => experience(entry, entry.bullets)),
@@ -243,12 +258,14 @@ export function resumeContent(
     skills: skillsText(inEditorOrder(profile.skills)),
     languages: languagesLine(profile.languages, labels),
     references: includeReferences
-      ? profile.references.map((reference) => ({
-          id: reference.id,
-          name: reference.name.trim(),
-          role: [reference.relation, reference.company].map((part) => part.trim()).filter(Boolean).join(", "),
-          contact: [reference.email, reference.phone].map((part) => part.trim()).filter(Boolean).join(" · "),
-        }))
+      ? profile.references
+          .map((reference) => ({
+            id: reference.id,
+            name: reference.name.trim(),
+            role: [reference.relation, reference.company].map((part) => part.trim()).filter(Boolean).join(", "),
+            contact: [reference.email, reference.phone].map((part) => part.trim()).filter(Boolean).join(" · "),
+          }))
+          .filter((reference) => Boolean(reference.name || reference.role || reference.contact))
       : [],
   };
 

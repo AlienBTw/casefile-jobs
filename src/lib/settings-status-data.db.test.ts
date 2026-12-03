@@ -1,8 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EMPTY_QUERY } from "@/lib/job-search/search";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase } from "@/test/db";
 
+import { problemsBanner } from "./settings-status";
 import { aiRunsLocally, currentAiTest, loadSettingsStatus, runFailed } from "./settings-status-data";
 
 const db = vi.hoisted(() => ({ client: undefined as ReturnType<typeof createTestClient> | undefined }));
@@ -48,8 +50,8 @@ describe("the parts of the status (E34-1)", () => {
 describe("loadSettingsStatus (E34-1)", () => {
   it("reads every section from what's stored", async () => {
     const status = await loadSettingsStatus(now);
-    expect(Object.keys(status)).toEqual(["ai", "documents", "scoring", "jobs", "agent", "google", "notifications", "connector", "data", "about"]);
-    expect(status.documents.state).toBe("A4 · The posting's language · warm tone");
+    expect(Object.keys(status)).toEqual(["ai", "documents", "scoring", "jobs", "agent", "recruiter", "google", "notifications", "connector", "data", "about"]);
+    expect(status.documents.state).toBe("A4 · English · warm tone");
     expect(status.jobs.tone).toBe("off");
     expect(status.agent.tone).toBe("off");
     expect(status.notifications.tone).toBe("off");
@@ -64,5 +66,52 @@ describe("loadSettingsStatus (E34-1)", () => {
     }
     const { jobs } = await loadSettingsStatus(now);
     expect(jobs).toMatchObject({ tone: "look", note: "FreeHire stopped working", problem: { summary: "FreeHire has failed since 15 Nov", fix: "Fix FreeHire" } });
+  });
+
+  it("defers agent nextRun in overview status when batch slots exceed remaining 24h portal cap", async () => {
+    const recentRunAt = new Date(now.getTime() - 2 * 3_600_000).toISOString();
+    await saveSettings({
+      provider: "LOCAL",
+      model: "llama3",
+      agentEnabled: true,
+      agentScheduleMode: "interval",
+      agentIntervalMinutes: 60,
+      agentMaxRequestsPerPortalPerDay: 3,
+      portals: { FREEHIRE: { on: true, fields: {}, acceptedAt: null } },
+      agentRuns: [{ at: recentRunAt, manual: false, message: "Done", sourceRequests: 2, sourceRequestPortals: ["FREEHIRE", "FREEHIRE"] }],
+    });
+    for (let index = 0; index < 2; index++) {
+      await prisma().agentSearch.create({
+        data: { name: `Search ${index}`, query: { ...EMPTY_QUERY, keywords: "designer", country: "nl" }, enabled: true, sort: index },
+      });
+    }
+    const { agent } = await loadSettingsStatus(now);
+    expect(agent.meta).toBe("Next run Wed 18 Nov, 08:00");
+  });
+
+  it("reports a blocked agent when one batch exceeds the daily portal cap", async () => {
+    await saveSettings({
+      provider: "LOCAL",
+      model: "llama3",
+      agentEnabled: true,
+      agentMaxRequestsPerPortalPerDay: 1,
+      portals: { FREEHIRE: { on: true, fields: {}, acceptedAt: null } },
+    });
+    for (let index = 0; index < 2; index++) {
+      await prisma().agentSearch.create({
+        data: { name: `Search ${index}`, query: { ...EMPTY_QUERY, keywords: "designer", country: "nl" }, enabled: true, sort: index },
+      });
+    }
+    const status = await loadSettingsStatus(now);
+    expect(status.agent).toMatchObject({
+      tone: "look",
+      note: "Cap too low",
+      problem: { summary: "enabled searches exceed the per-portal daily cap", fix: "Adjust in Settings → Job agent" },
+    });
+    expect(status.agent.meta).toMatch(/exceeds your daily cap of 1 per portal/);
+    expect(status.agent.meta).toMatch(/disable a search/);
+    expect(`${status.agent.state} ${status.agent.meta} ${status.agent.note}`).not.toMatch(/Next run|Waiting for its first run/);
+    expect(problemsBanner(status)?.fix).toEqual({ label: "Adjust in Settings → Job agent", section: "agent" });
+    expect(problemsBanner(status)?.summary).toContain("Enabled searches exceed the per-portal daily cap");
   });
 });

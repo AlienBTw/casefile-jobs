@@ -5,7 +5,8 @@ import { z } from "zod";
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, postingKey, type FoundPosting } from "@/lib/job-search/search";
 import { saveScore } from "@/lib/posting-scores";
-import { postingStates } from "@/lib/postings";
+import { canonicalFoundPosting, postingStates } from "@/lib/postings";
+import { prisma } from "@/lib/prisma";
 import { levelsProblem, listProfiles } from "@/lib/profiles";
 import { breakdownSchema } from "@/lib/fit";
 import { loadPostingScorer, loadScoringProfile } from "@/lib/scoring";
@@ -34,19 +35,32 @@ export const scorePostingJob = defineJob({
   type: "posting-score",
   input: z.object({ posting: foundPostingSchema, profiles: scoreProfilesSchema }),
   result: z.object({ score: profileFitResult.nullable(), scores: z.array(profileFitResult) }),
-  async run({ posting, profiles: asked }, { step, signal }) {
-    let description = posting.description;
-    if (!posting.complete) {
-      await step("Getting the whole posting");
-      description = (await fullText(posting)) ?? posting.description;
-    }
+  async run({ posting: inputPosting, profiles: asked }, { step, signal }) {
+    const posting = await canonicalFoundPosting(inputPosting);
+    const wasMerged = postingKey(posting) !== postingKey(inputPosting);
     const all = await listProfiles();
     const chosen = asked === "all" ? all : [all.find((profile) => profile.id === asked) ?? all[0]];
     const ready = asked === "all" ? (await Promise.all(chosen.map(async (profile) => ((await levelsProblem(profile.id)) ? [] : [profile])))).flat() : chosen;
     // None ready: say why, for the first.
     const scoring = ready.length > 0 ? ready : chosen.slice(0, 1);
+    const existingScores = wasMerged
+      ? new Set(
+          (
+            await prisma.postingScore.findMany({
+              where: { source: posting.source, externalId: posting.externalId, profileId: { in: scoring.map((profile) => profile.id) } },
+              select: { profileId: true },
+            })
+          ).map((row) => row.profileId),
+        )
+      : new Set<string>();
+    let description = posting.description;
+    if (!posting.complete && existingScores.size < scoring.length) {
+      await step("Getting the whole posting");
+      description = (await fullText(posting)) ?? posting.description;
+    }
     const score = await loadPostingScorer();
     for (const { id, name } of scoring) {
+      if (existingScores.has(id)) continue;
       await step(all.length > 1 ? `Scoring it against “${name}”` : "Scoring it against your profile");
       const profile = await loadScoringProfile(id);
       const { data, scoredWith } = await score({ ...posting, description }, profile, signal);

@@ -38,6 +38,7 @@ beforeEach(async () => {
   await prisma().agentSearch.create({ data: { name: "My search", query: { keywords: "Data scientist", place: "Berlin", country: "de", radiusKm: 25, remoteOnly: false, postedWithin: "any" } } });
   await saveSettings({
     agentEnabled: true,
+    agentMaxRequestsPerPortalPerDay: 3,
     agentRuns: [{ at: "2026-10-20T05:00:00Z", manual: false, message: "2 new postings are waiting for a look." }],
   });
 });
@@ -130,6 +131,7 @@ describe("the Agent screen's data (E16-6)", () => {
     await prisma().agentSearch.deleteMany();
     await saveSettings({
       agentEnabled: false,
+      agentMaxRequestsPerPortalPerDay: 3,
       agentRuns: ["09:30", "08:00", "06:00"].map((time) => ({ at: `2026-10-20T${time}:00Z`, manual: true, message: null })),
     });
     expect(await loadAgentView(now)).toMatchObject({
@@ -138,6 +140,29 @@ describe("the Agent screen's data (E16-6)", () => {
       setupSection: "agent",
       limitReached: true,
       nextRun: null,
+    });
+  });
+
+  it("reports a clear limit problem when the daily portal cap is smaller than the enabled batch", async () => {
+    const first = await prisma().agentSearch.findFirstOrThrow();
+    await prisma().agentSearch.create({ data: { name: "Second", query: first.query as object, enabled: true, sort: 1 } });
+    await saveSettings({ agentEnabled: true, agentMaxRequestsPerPortalPerDay: 1 });
+    expect(await loadAgentView(now)).toMatchObject({
+      limitReached: true,
+      nextEligibility: "Cap too low",
+      limitProblem: expect.stringContaining("exceeds your daily cap of 1 per portal"),
+      nextRun: null,
+    });
+  });
+
+  it("populates searchWatermarks formatted in the user's time zone", async () => {
+    const first = await prisma().agentSearch.findFirstOrThrow();
+    await prisma().agentSearchWatermark.create({
+      data: { searchId: first.id, portal: "JSEARCH", lastSuccessAt: new Date("2026-10-20T05:00:00Z") },
+    });
+    const view = await loadAgentView(now);
+    expect(view.searchWatermarks).toEqual({
+      [first.id]: [{ portal: "JSEARCH", name: "JSearch", at: "Tue 20 Oct, 07:00" }],
     });
   });
 });

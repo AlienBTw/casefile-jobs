@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 
+import { AtsInlineBanner } from "@/components/ats-inline-hint";
 import { SectionOrderList, type SectionRow } from "@/components/documents/section-order-list";
 import { Button, buttonClassName } from "@/components/ui/button";
+import type { AtsFinding } from "@/lib/ats-readiness";
 import { CUSTOM_SECTION_FORMATS, type ProfileData } from "@/lib/profile";
 import { resumeContent, sectionsWithContent } from "@/lib/resume-content";
 import { arrangedSections, customKey, inSidebar, sectionHeading, sectionName, withHeading, withMoved, type SectionLayout } from "@/lib/resume-sections";
@@ -22,12 +24,16 @@ export function SectionsPanel({
   includeReferences,
   sections,
   sidebar,
+  atsFindings = [],
+  onResetHeadings,
   onChange,
 }: {
   profile: ProfileData;
   includeReferences: boolean;
   sections: SectionLayout;
   sidebar: boolean;
+  atsFindings?: readonly AtsFinding[];
+  onResetHeadings?: () => void;
   onChange: (next: SectionLayout) => void;
 }) {
   const profileId = useProfileId();
@@ -61,6 +67,8 @@ export function SectionsPanel({
       </Link>
     );
 
+  const hasCustomBuiltInHeading = atsFindings.some((f) => f.id.startsWith("heading-custom-"));
+
   return (
     <div className="flex flex-col gap-6">
       <p className="text-sm text-pretty text-muted">
@@ -70,6 +78,18 @@ export function SectionsPanel({
         </Link>
         . Remove takes one off your resumes and keeps what&apos;s in it. New applications start like this, and resumes you&apos;ve sent stay as they were sent.
       </p>
+      <AtsInlineBanner
+        findings={atsFindings}
+        contextLabel="Section headings"
+        compact
+        action={
+          hasCustomBuiltInHeading && onResetHeadings ? (
+            <Button type="button" variant="secondary" size="sm" onClick={onResetHeadings}>
+              Reset headings
+            </Button>
+          ) : undefined
+        }
+      />
       {on.length === 0 && off.length === 0 && <p className="text-sm text-muted">Sections show up here as you fill in your profile.</p>}
       <SectionOrderList
         rows={on}

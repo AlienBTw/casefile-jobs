@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import type { PrismaClient } from "@/generated/prisma/client";
-import { AgentCandidateStatus, ApplicationOrigin, ApplicationStatus, ChatRole, CustomSectionCountsAs, CustomSectionFormat, DateStyle, Density, DocumentKind, FunnelStage, HeaderStyle, HeadingStyle, LanguageLevel, NotificationChannelType, PhotoPosition, PhotoShape, SentVia, SidebarStyle, StartupStatus, ThemeAlign, ThemeFont, ThemeLayout, Tone, VersionCause } from "@/generated/prisma/enums";
+import { AgentCandidateStatus, ApplicationOrigin, ApplicationStatus, ChatRole, CustomSectionCountsAs, CustomSectionFormat, DateStyle, Density, DocumentKind, FunnelStage, HeaderStyle, HeadingStyle, LanguageLevel, LinkStyle, NotificationChannelType, PhotoPosition, PhotoShape, SentVia, SidebarStyle, StartupStatus, ThemeAlign, ThemeFont, ThemeLayout, Tone, VersionCause } from "@/generated/prisma/enums";
 import { SCORER_KEY_SETTINGS } from "@/lib/scoring/scorers";
 import { decryptApiKey } from "@/lib/ai/api-key";
 import { agentSearchInputSchema, MAX_AGENT_SEARCHES } from "@/lib/agent/search";
@@ -13,6 +13,12 @@ import { decryptSecret, JOB_SOURCE_KEY } from "@/lib/secrets";
 import { settingsFromRows } from "@/lib/settings";
 import { appVersion } from "@/lib/version";
 import { workplaceFrom } from "@/lib/profile-workplace";
+import {
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  isProfileDocumentCategory,
+  PROFILE_DOCUMENT_CATEGORIES,
+  PROFILE_DOCUMENT_STORAGE_KEY_RE,
+} from "@/lib/profile-documents/constants";
 
 // Everything a user keeps in Casefile Jobs as one JSON file (E10-4, SET-10): the
 // profile, custom themes, settings and applications with their history,
@@ -24,15 +30,15 @@ import { workplaceFrom } from "@/lib/profile-workplace";
 // behind: they belong to the server or the mailbox, not the user's data.
 
 export const EXPORT_FORMAT = "dossier-export";
-/** Bump when the file's shape changes; imports refuse versions they don't know. 2 added Find jobs' postings and keys (E14-9), 3 projects (PRO-13) and the job agent (E16), 4 facts (PRO-14, APP-15), 5 publications (#218), the profile photo's theme and application options (#224) and Startups (#222), 6 the line about a role's company (#257), 7 skill groups (#280), 8 certifications (#293) and volunteering (#294), 9 resume section order (#297), custom sections (#298) and what sent applications were sent with (#299), and the board's order (public issue 60), 10 the tailored resume's score (#370), 11 the job agent's recurring searches and which found each candidate (public PR 61), 12 the positions library and the portals (E22, E23), 13 several profiles (E24-1), 14 the gaps the user doesn't have (E30-5), 15 interview rounds, offers and drafted messages (E30-6, E30-7, E30-8), 16 the job agent's coverage per candidate and why it skipped one (E32-2, E32-5). */
-export const EXPORT_SCHEMA_VERSION = 16;
+/** Bump when the file's shape changes; imports refuse versions they don't know. 2 added Find jobs' postings and keys (E14-9), 3 projects (PRO-13) and the job agent (E16), 4 facts (PRO-14, APP-15), 5 publications (#218), the profile photo's theme and application options (#224) and Startups (#222), 6 the line about a role's company (#257), 7 skill groups (#280), 8 certifications (#293) and volunteering (#294), 9 resume section order (#297), custom sections (#298) and what sent applications were sent with (#299), and the board's order (public issue 60), 10 the tailored resume's score (#370), 11 the job agent's recurring searches and which found each candidate (public PR 61), 12 the positions library and the portals (E22, E23), 13 several profiles (E24-1), 14 the gaps the user doesn't have (E30-5), 15 interview rounds, offers and drafted messages (E30-6, E30-7, E30-8), 16 the job agent's coverage per candidate and why it skipped one (E32-2, E32-5), 17 labelled profile links (#87, #140) and theme link style, 18 shared group resumes, versions, assignments and frozen group snapshots. */
+export const EXPORT_SCHEMA_VERSION = 21;
 /** The versions imports can read. */
-export const EXPORT_SCHEMA_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+export const EXPORT_SCHEMA_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
 
 /** The setting that holds the encrypted API key, which only this server can read. */
 const API_KEY_SETTING = "apiKeyEnc";
 /** The settings that hold encrypted keys, which only this server can read: never exported as they are. */
-export const SECRET_SETTINGS: readonly string[] = [API_KEY_SETTING, "jsearchKeyEnc", "adzunaKeyEnc", "portalKeysEnc", ...SCORER_KEY_SETTINGS];
+export const SECRET_SETTINGS: readonly string[] = [API_KEY_SETTING, "jsearchKeyEnc", "adzunaKeyEnc", "portalKeysEnc", "hunterKeyEnc", "apolloKeyEnc", ...SCORER_KEY_SETTINGS];
 /** The settings that belong to this install rather than its data (the usage ping's and its consent, the update check's, the Google client and the browser's time zone): never exported, and kept by an import. */
 export const INSTALL_SETTINGS: readonly string[] = [
   "usagePingId",
@@ -210,9 +216,12 @@ const theme = z.object({
   /** Absent before 1.9.0 (#224). */
   photoShape: z.enum(PhotoShape).optional(),
   photoPosition: z.enum(PhotoPosition).optional(),
+  /** Absent before version 17 (#87), which defaults to LABEL. */
+  linkStyle: z.enum(LinkStyle).optional(),
   createdAt: date,
   updatedAt: date,
 });
+const profileLink = z.object({ id: text, label: text, url: text, sort: int, createdAt: date, updatedAt: date });
 const keyValue = z.object({ key: text, value: text });
 
 const statusEvent = z.object({
@@ -291,6 +300,9 @@ const application = z.object({
   sections: z.unknown().nullable().optional(),
   /** What it was sent with (#299); absent in files before version 9, and made after importing them. */
   frozen: z.unknown().nullable().optional(),
+  /** Shared group resume pointer and frozen snapshot (version 18). */
+  groupResumeId: text.nullable().optional(),
+  frozenGroupResume: z.unknown().nullable().optional(),
   /** The job agent's (E16); absent in older files, which hold only the user's own. */
   origin: z.enum(ApplicationOrigin).optional(),
   agentScore: int.nullable().optional(),
@@ -308,6 +320,7 @@ const application = z.object({
   facts: z.array(fact).default([]),
   /** "I don't have this" (E30-5); absent in files before version 14. */
   knownGaps: z.array(z.object({ id: text, requirement: text, createdAt: date })).default([]),
+  attachments: z.array(z.object({ documentId: text, createdAt: date })).default([]),
   /** Its offer (E30-7); absent in files before version 15. */
   offer: z
     .object({
@@ -460,10 +473,49 @@ const postingSearch = z.object({
   updatedAt: date,
 });
 
+/** A shared group resume and its version history (version 18). */
+const groupResumeVersion = z.object({
+  id: text,
+  units: z.unknown(),
+  cause: z.enum(VersionCause),
+  detail: text,
+  createdAt: date,
+});
+const groupResume = z.object({
+  id: text,
+  name: text,
+  profileId: text.nullable().optional(),
+  units: z.unknown(),
+  themeId: text.nullable().optional(),
+  writtenWith: text.nullable().optional(),
+  trimmed: z.unknown().nullable().optional(),
+  language: text.default(""),
+  followThemeLayout: z.boolean().default(false),
+  showPhoto: z.boolean().nullable().optional(),
+  fitToPage: z.boolean().default(false),
+  sections: z.unknown().nullable().optional(),
+  versions: z.array(groupResumeVersion).default([]),
+  createdAt: date,
+  updatedAt: date,
+});
+
+const profileDocumentExport = z.object({
+  id: text,
+  title: text.default(""),
+  category: z.enum(PROFILE_DOCUMENT_CATEGORIES).default("other"),
+  originalName: text.default(""),
+  mimeType: z.enum(ALLOWED_DOCUMENT_MIME_TYPES),
+  sizeBytes: int.default(0),
+  sha256: text.default(""),
+  storageKey: text.regex(PROFILE_DOCUMENT_STORAGE_KEY_RE),
+  createdAt: date,
+  updatedAt: date,
+});
+
 /** An export file as read back (E10-6). */
 export const exportSchema = z.object({
   format: z.literal(EXPORT_FORMAT),
-  schemaVersion: z.literal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
+  schemaVersion: z.literal([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]),
   appVersion: text,
   exportedAt: date,
   /** From version 13 (E24-1): every profile; the rows below say whose they are. Before, one profile, made from the headline, summary and Base resume settings. */
@@ -471,6 +523,8 @@ export const exportSchema = z.object({
   /** The shared basics, languages and facts, and every profile's rows. */
   profile: z.object({
     fields: z.array(keyValue),
+    /** Absent before version 17 (#87, #140), when website/linkedin/github lived in fields. */
+    links: z.array(profileLink).default([]),
     skills: z.array(skill),
     languages: z.array(language),
     experience: z.array(experience),
@@ -496,6 +550,30 @@ export const exportSchema = z.object({
   jobSourceKeys: z.object({ jsearch: text.optional(), adzuna: text.optional() }).optional(),
   /** From version 12 (E22-3): each portal's secret fields, by portal and field, when keys are included. */
   portalKeys: z.record(z.string().max(40), z.record(z.string().max(40), text)).optional(),
+  /** Shared group resumes and their versions; absent before version 18. */
+  groupResumes: z.array(groupResume).default([]),
+  /** Uploaded supporting profile document metadata; absent before version 21. */
+  profileDocuments: z.array(profileDocumentExport).default([]),
+  /** Saved recruiter contacts (Feature 5); absent before version 19, provenance fields added in version 20. */
+  recruiterContacts: z
+    .array(
+      z.object({
+        id: text,
+        company: text.default(""),
+        name: text.default(""),
+        role: text.default(""),
+        email: text,
+        source: text.default(""),
+        sourceUrl: text.default(""),
+        confidence: text.default("found"),
+        domain: text.default(""),
+        mxStatus: text.default(""),
+        foundAt: date,
+        createdAt: date,
+        updatedAt: date,
+      }),
+    )
+    .default([]),
   applications: z.array(application),
   /** Saved and dismissed postings (E14-9); absent in version 1 files. */
   postings: z.array(posting).default([]),
@@ -551,9 +629,10 @@ export async function buildExport(
   { includeApiKey = false, now = new Date() }: { includeApiKey?: boolean; now?: Date } = {},
 ): Promise<DossierExport> {
   return db.$transaction(async (tx) => {
-    const [profiles, fields, skills, languages, experience, projects, education, certifications, customSections, publications, references, facts, themes, settings, applications, postings, searches, postingFinds, agentCandidates, agentSearches, agentCandidateSearches, startups, startupBlocks] = await Promise.all([
+    const [profiles, fields, links, skills, languages, experience, projects, education, certifications, customSections, publications, references, facts, themes, settings, groupResumes, profileDocuments, recruiterContacts, applications, postings, searches, postingFinds, agentCandidates, agentSearches, agentCandidateSearches, startups, startupBlocks] = await Promise.all([
       tx.profile.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
       tx.profileField.findMany({ select: { key: true, value: true }, orderBy: { key: "asc" } }),
+      tx.profileLink.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
       tx.skill.findMany({ select: { id: true, profileId: true, name: true, sort: true, group: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
       tx.language.findMany({ select: { id: true, name: true, level: true, sort: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
       tx.experience.findMany({ include: { skills: { select: { skillId: true } } }, orderBy: { createdAt: "asc" } }),
@@ -566,6 +645,12 @@ export async function buildExport(
       tx.fact.findMany({ where: { applicationId: null }, omit: { applicationId: true }, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
       tx.theme.findMany({ where: { builtIn: false }, omit: { builtIn: true }, orderBy: { createdAt: "asc" } }),
       tx.setting.findMany({ select: { key: true, value: true }, orderBy: { key: "asc" } }),
+      tx.groupResume.findMany({
+        orderBy: { createdAt: "asc" },
+        include: { versions: { omit: { groupResumeId: true }, orderBy: { createdAt: "asc" } } },
+      }),
+      tx.profileDocument.findMany({ orderBy: { createdAt: "asc" } }),
+      tx.recruiterContact.findMany({ orderBy: { foundAt: "asc" } }),
       tx.application.findMany({
         orderBy: { createdAt: "asc" },
         // The Gmail thread belongs to the mailbox, not the data (E15-2).
@@ -581,6 +666,7 @@ export async function buildExport(
           notes: { omit: { applicationId: true }, orderBy: { createdAt: "asc" } },
           facts: { omit: { applicationId: true }, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] },
           knownGaps: { omit: { applicationId: true }, orderBy: { createdAt: "asc" } },
+          attachments: { omit: { applicationId: true }, orderBy: { createdAt: "asc" } },
           interviews: { omit: { applicationId: true }, orderBy: { round: "asc" } },
           offer: { omit: { applicationId: true } },
         },
@@ -634,6 +720,7 @@ export async function buildExport(
       profiles: profiles.map((entry) => ({ ...entry, settings: storedSettings(entry.settings), workplace: workplaceFrom(entry.workplace) })),
       profile: {
         fields,
+        links,
         skills,
         languages,
         experience: experience.map(({ skills: links, ...entry }) => ({ ...entry, skillIds: links.map((link) => link.skillId) })),
@@ -649,6 +736,13 @@ export async function buildExport(
       settings: settings.filter((setting) => setting.key !== "agentQuery" && !SECRET_SETTINGS.includes(setting.key) && !INSTALL_SETTINGS.includes(setting.key)),
       ...(apiKey ? { apiKey } : {}),
       ...(Object.keys(portalKeys).length > 0 ? { portalKeys } : {}),
+      groupResumes,
+      profileDocuments: profileDocuments.map((doc) => ({
+        ...doc,
+        category: isProfileDocumentCategory(doc.category) ? doc.category : "other",
+        mimeType: doc.mimeType as (typeof ALLOWED_DOCUMENT_MIME_TYPES)[number],
+      })),
+      recruiterContacts,
       applications,
       postings,
       searches,

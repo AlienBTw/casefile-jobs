@@ -6,7 +6,7 @@ import { summaryText, tailoringSummary } from "@/lib/ai/tailoring-summary";
 import { calendarDay } from "@/lib/application-documents";
 import type { Extracted, Match } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
-import { documentLanguage } from "@/lib/document-language";
+import { documentLanguage, resolveDocumentLanguage } from "@/lib/document-language";
 import type { WriteDocumentsResult } from "@/lib/jobs/write-documents";
 import { newFrame, withFrame } from "@/lib/letter-frame";
 import { prisma } from "@/lib/prisma";
@@ -63,16 +63,22 @@ export type CreateApplicationInput = {
   claim: ApplicationClaim;
   /** The profile it's made from (E24-6), which it remembers; the first when it's not given. */
   profileId?: string | null;
+  /** Explicit language when the caller already wrote the documents (e.g. MCP connector). */
+  language?: string;
 };
 
 const CLAIMED = "application:";
 
 /** Creates the application once; creating again with the same claim returns the one that exists. */
-export async function createApplicationFromDocuments({ reading, documents, match, details, postingUrl, tone, note, claim, profileId: asked }: CreateApplicationInput): Promise<string> {
+export async function createApplicationFromDocuments({ reading, documents, match, details, postingUrl, tone, note, claim, profileId: asked, language: explicitLanguage }: CreateApplicationInput): Promise<string> {
   const profileId = await profileIdOr(asked);
   const [settings, profile, own] = await Promise.all([loadSettings(), loadProfile(profileId), loadProfileSettings(profileId)]);
   const { extracted, extractedWith, matchedWith } = reading;
-  const language = settings.docLanguage ?? extracted.language ?? "English";
+  const language = resolveDocumentLanguage({
+    override: explicitLanguage,
+    setting: settings.docLanguage,
+    postingLanguage: extracted.language,
+  });
   // E8-11: every part of the letter is a unit. The AI wrote the recipient
   // and greeting; the sender and signature come from the profile, and the
   // date is written now, in the letter's language.
@@ -80,6 +86,7 @@ export async function createApplicationFromDocuments({ reading, documents, match
     documents.letter,
     newFrame({
       basics: profile.basics,
+      links: profile.links,
       company: details.company,
       location: details.location,
       date: calendarDay(),
@@ -97,7 +104,7 @@ export async function createApplicationFromDocuments({ reading, documents, match
     letter: documents.letter,
     tone,
     note,
-    references: !settings.includeRefs ? "setting-off" : extracted.asksForReferences ? "included" : "not-asked",
+    references: settings.includeRefs && !own.resumeSections.off.includes("references") ? "included" : "setting-off",
     strict: settings.strict,
     showChanges: settings.showDiff,
   });
@@ -215,6 +222,7 @@ export type DraftApplicationInput = {
   postingId: string | null;
   startupId: string | null;
   profileId?: string | null;
+  groupResumeId?: string | null;
 };
 
 /**
@@ -228,7 +236,11 @@ export async function createDraftApplication(input: DraftApplicationInput): Prom
   const profileId = await profileIdOr(input.profileId);
   const settings = await loadSettings();
   const { details, reading } = input;
-  const language = input.language.trim() || settings.docLanguage || reading.extracted.language || "English";
+  const language = resolveDocumentLanguage({
+    override: input.language,
+    setting: settings.docLanguage,
+    postingLanguage: reading.extracted.language,
+  });
   return prisma.$transaction(async (tx) => {
     // Claim the reading first: a second click waits here, then finds it taken.
     const { count } = await tx.job.updateMany({ where: { id: input.readJobId, key: null }, data: { key: `${CLAIMED}pending` } });
@@ -237,9 +249,17 @@ export async function createDraftApplication(input: DraftApplicationInput): Prom
       if (claimed.key?.startsWith(CLAIMED) && claimed.key !== `${CLAIMED}pending`) return { id: claimed.key.slice(CLAIMED.length), isNew: false };
       throw new ActionError("This application is already being created.");
     }
+    const groupResume = input.groupResumeId
+      ? await tx.groupResume.findUnique({ where: { id: input.groupResumeId }, select: { id: true, profileId: true } })
+      : null;
+    if (input.groupResumeId && !groupResume) throw new ActionError("That group resume no longer exists.");
+    if (groupResume?.profileId && groupResume.profileId !== profileId) {
+      throw new ActionError("That group resume belongs to a different profile.");
+    }
     const application = await tx.application.create({
       data: {
         profileId,
+        ...(groupResume ? { groupResumeId: groupResume.id } : {}),
         title: details.title || [details.role, details.company].filter(Boolean).join(" · ") || "Untitled application",
         company: details.company,
         role: details.role,

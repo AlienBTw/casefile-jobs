@@ -24,9 +24,9 @@ export const listingScreen = "flex flex-col lg:h-panel lg:min-h-[560px]";
 /** The list beside the preview: it takes the rest of the screen's height, at least 360 px, so a tall header (an open search form) scrolls the page instead of hiding the list. */
 export const listingSplit = "flex flex-wrap items-start pb-16 lg:min-h-[360px] lg:flex-1 lg:flex-nowrap lg:items-stretch lg:pb-0";
 /** The 600 px list (E32-1), scrolling on its own from `lg`. */
-export const listingList = "flex w-full min-w-0 flex-col border-line lg:w-[min(600px,48%)] lg:flex-none lg:overflow-y-auto lg:border-r lg:pb-16";
+export const listingList = "relative flex w-full min-w-0 flex-col border-line lg:w-[min(600px,48%)] lg:flex-none lg:overflow-y-auto lg:border-r lg:pb-16";
 /** The preview, scrolling on its own from `lg`. */
-export const listingPreview = "flex w-full min-w-0 flex-col gap-5 px-10 py-7 max-lg:order-first lg:w-auto lg:flex-1 lg:overflow-y-auto";
+export const listingPreview = "relative flex w-full min-w-0 flex-col gap-5 px-10 py-7 max-lg:order-first lg:w-auto lg:flex-1 lg:overflow-y-auto";
 
 /** Where the list comes from: an icon, its query as chips, a note, Edit and the main action; Edit opens `editor` in place. */
 export function SourceBar({
@@ -53,7 +53,7 @@ export function SourceBar({
         <span aria-hidden="true" className="flex-none text-muted">
           {icon}
         </span>
-        <ul aria-label="What it looks for" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        <ul aria-label="What it looks for" className="flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-1.5">
           {chips.map((chip, index) => (
             <li key={index} className="rounded-[7px] bg-track px-2.5 py-1 text-[13px] text-ink">
               {chip}
@@ -161,6 +161,31 @@ export function FilterChip<T extends string>({
   );
 }
 
+/** A round toggle chip for boolean library filters (e.g. "Show duplicates"). */
+export function FilterToggle({
+  label,
+  pressed,
+  onChange,
+}: {
+  label: string;
+  pressed: boolean;
+  onChange: (pressed: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={() => onChange(!pressed)}
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[13px]",
+        pressed ? "border-line-strong bg-selected font-medium text-ink" : "border-line-control text-muted hover:text-ink",
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
 /**
  * A row of the list: what leads it (the coverage ring), the title, a tag,
  * the facts and a meta line. The selected row has `bg-selected` and a 3 px
@@ -191,7 +216,7 @@ export function ListingRow({
       type="button"
       aria-pressed={selected}
       className={cn(
-        "flex w-full items-start gap-3.5 border-b border-line px-5 py-3.5 text-left hover:bg-hover",
+        "flex w-full min-w-0 items-start gap-3.5 border-b border-line px-5 py-3.5 text-left hover:bg-hover",
         selected && "bg-selected shadow-[inset_3px_0_0_var(--color-primary)] hover:bg-selected",
         dimmed && "opacity-60",
         className,
@@ -199,12 +224,12 @@ export function ListingRow({
       {...button}
     >
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex items-start justify-between gap-3">
-          <span className="truncate text-[14.5px] font-medium text-ink">{title}</span>
+        <span className="flex min-w-0 items-start justify-between gap-3">
+          <span className="min-w-0 truncate text-[14.5px] font-medium text-ink">{title}</span>
           {tag}
         </span>
-        <span className="truncate text-[13px] text-ink/85">{sub}</span>
-        {meta && <span className="truncate text-[12.5px] text-muted">{meta}</span>}
+        <span className="min-w-0 truncate text-[13px] text-ink/85">{sub}</span>
+        {meta && <span className="min-w-0 truncate text-[12.5px] text-muted">{meta}</span>}
       </span>
       {/* First on screen, last in the button's name: the title is what it's called. */}
       {lead !== undefined && <span className="order-first flex w-12 flex-none justify-center pt-0.5">{lead}</span>}

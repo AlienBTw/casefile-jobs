@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,9 +10,11 @@ import { BUILT_IN_THEMES } from "@/lib/themes";
 
 import { themeFile } from "@/lib/theme-file";
 
+import { setAtsMode } from "@/app/(app)/actions";
 import { deleteTheme, duplicateTheme, importTheme, saveResumeSections, saveTheme, setBaseResumeLanguage, setBaseTheme, setFitBaseResume } from "./actions";
 import { ResumeWorkspace, type ResumeWorkspaceProps } from "./resume-workspace";
 
+vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
 vi.mock("./actions", () => ({ setBaseTheme: vi.fn(), saveTheme: vi.fn(), duplicateTheme: vi.fn(), deleteTheme: vi.fn(), importTheme: vi.fn(), saveResumeSections: vi.fn(), setFitBaseResume: vi.fn(), setBaseResumeLanguage: vi.fn() }));
 vi.mock("../profile/profiles-actions", () => ({ newProfile: vi.fn(), renameProfileAction: vi.fn(), deleteProfileAction: vi.fn() }));
 vi.mock("next/navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/navigation")>()), useRouter: () => ({ push: vi.fn() }) }));
@@ -175,17 +177,17 @@ describe("ResumeWorkspace", () => {
   });
 
   it("saves the draft as your base theme (RES-4)", async () => {
+    const user = userEvent.setup();
     vi.mocked(saveTheme).mockImplementation(async ({ id, ...draft }) => ({
       ok: true,
       data: { ...draft, id: id ?? "c1", builtIn: false },
       toast: `Saved “${draft.name}”. It's now your base resume theme.`,
     }));
     render(<ResumeWorkspace {...props} />);
-    await userEvent.click(screen.getByRole("button", { name: /Make your own theme/ }));
-    await userEvent.clear(screen.getByLabelText("Theme name"));
-    await userEvent.type(screen.getByLabelText("Theme name"), "Blue airy");
-    await userEvent.click(within(screen.getByRole("radiogroup", { name: "Spacing" })).getByRole("radio", { name: "Airy" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save theme" }));
+    await user.click(screen.getByRole("button", { name: /Make your own theme/ }));
+    fireEvent.change(screen.getByLabelText("Theme name"), { target: { value: "Blue airy" } });
+    await user.click(within(screen.getByRole("radiogroup", { name: "Spacing" })).getByRole("radio", { name: "Airy" }));
+    await user.click(screen.getByRole("button", { name: "Save theme" }));
 
     expect(saveTheme).toHaveBeenCalledWith(
       expect.objectContaining({ id: null, name: "Blue airy", headFont: "GEIST", density: "AIRY" }),
@@ -285,5 +287,56 @@ describe("Fit to one page (public issue 69)", () => {
     render(<ResumeWorkspace {...props} />);
     await user.click(screen.getByRole("switch", { name: "Fit to one page" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "Fit to one page" })).toHaveAttribute("aria-checked", "false"));
+  });
+});
+
+describe("ATS readiness & single-column mode on Base resume", () => {
+  it("shows ATS findings on the ATS tab and resolves layout warning when ATS-safe mode is toggled on", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setAtsMode).mockResolvedValue({ ok: true, data: null });
+    render(<ResumeWorkspace {...props} initialPanel="ats" />);
+
+    expect(screen.getByText("Multi-column sidebar layout")).toBeInTheDocument();
+    const sidebarHeadings = within(screen.getByRole("article", { name: "Resume" }))
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    expect(sidebarHeadings[0]).toBe("Contact");
+
+    const toggle = screen.getAllByRole("switch", { name: "ATS-safe single-column mode" })[0];
+    await user.click(toggle);
+    expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
+
+    expect(screen.getByText("Linear single-column layout")).toBeInTheDocument();
+    expect(screen.queryByText("Multi-column sidebar layout")).not.toBeInTheDocument();
+    const linearHeadings = within(screen.getByRole("article", { name: "Resume" }))
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    expect(linearHeadings[0]).toBe("Profile");
+  });
+
+  it("shows inline ATS heading warning in Sections tab with keyboard-accessible reset, and layout hint in Themes tab", async () => {
+    const user = userEvent.setup();
+    render(
+      <ResumeWorkspace
+        {...props}
+        sections={{ ...DEFAULT_SECTION_LAYOUT, titles: { experience: "My Journey" } }}
+        initialPanel="sections"
+      />,
+    );
+
+    const headingBanner = screen.getByRole("region", { name: "ATS suggestions for Section headings" });
+    expect(headingBanner).toHaveTextContent("Non-standard heading “My Journey”");
+
+    const resetBtn = within(headingBanner).getByRole("button", { name: "Reset headings" });
+    resetBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(saveResumeSections).toHaveBeenCalledWith(expect.objectContaining({ profileId: "p1", titles: {} }));
+    expect(screen.queryByRole("region", { name: "ATS suggestions for Section headings" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Themes" }));
+    const layoutBanner = screen.getByRole("region", { name: "ATS suggestions for Theme layout" });
+    expect(layoutBanner).toHaveTextContent("Multi-column sidebar layout");
+    await user.click(within(layoutBanner).getByRole("button", { name: "ATS summary" }));
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
   });
 });

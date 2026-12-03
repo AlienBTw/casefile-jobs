@@ -93,10 +93,13 @@ export function tailoringSummary({
     list.push(dropped.length <= 3 ? `Left out ${listOf(dropped)}, which this job isn't about` : `Left out ${dropped.length} skills that don't help here`);
   }
 
-  if (profile.references.length > 0 && resume.length > 0) {
+  const hasReferences = profile.references.some((reference) =>
+    [reference.name, reference.relation, reference.company, reference.email, reference.phone].some((part) => part.trim()),
+  );
+  if (hasReferences && resume.length > 0) {
     list.push(
       references === "included"
-        ? "Included your references, since the posting asks for them"
+        ? "Included your references from your profile"
         : references === "not-asked"
           ? "Left out references, since the posting doesn't ask for them"
           : "Left out references, as set in Settings",

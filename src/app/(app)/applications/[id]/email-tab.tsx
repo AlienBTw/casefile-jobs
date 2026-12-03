@@ -1,22 +1,35 @@
 "use client";
 
-import { FileText } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { FileText, Paperclip } from "lucide-react";
+import Link from "next/link";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import type { UnitRenderer } from "@/components/documents/document-page";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
-import { toast } from "@/components/toast";
+import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import type { Unit } from "@/lib/application-data";
 import { emailParts, mailtoHref } from "@/lib/application-email";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";
+import { setApplicationAttachments } from "@/lib/profile-documents/actions";
+import {
+  documentDownloadFileName,
+  formatDocumentBytes,
+  GMAIL_MAX_MESSAGE_BYTES,
+  PROFILE_DOCUMENT_CATEGORY_LABELS,
+} from "@/lib/profile-documents/constants";
+import type { ApplicationDocumentAttachment } from "@/lib/profile-documents/data";
+import { fetchAndSaveProfileDocument } from "@/lib/profile-documents/download";
 
 import { SendWithGmail, type GmailSender } from "./send-with-gmail";
 import { aboutWords } from "./tabs";
 
 /** The PDFs to attach, by their file names; null when the application doesn't have one. */
 export type Attachments = { resume: string | null; letter: string | null };
+
+const EMPTY_PROFILE_DOCUMENTS: ApplicationDocumentAttachment[] = [];
 
 /**
  * The Email tab: the email to send the application with, to whoever the
@@ -36,6 +49,7 @@ export function EmailTab({
   writing,
   onWrite,
   attachments,
+  profileDocuments = EMPTY_PROFILE_DOCUMENTS,
   gmail,
   markAsSent,
   before,
@@ -55,6 +69,8 @@ export function EmailTab({
   /** "Write the email" and "Rewrite". */
   onWrite: () => void;
   attachments: Attachments;
+  /** Supporting documents from the user's profile that can be attached. */
+  profileDocuments?: ApplicationDocumentAttachment[];
   /** Sending with Gmail (E15-2): who it sends from, and whether it went out that way before. */
   gmail?: { sender: GmailSender; sentBefore: boolean };
   /** "Mark as sent" while it's a draft (E30-2): for an application sent some other way. */
@@ -62,6 +78,52 @@ export function EmailTab({
   /** Above it, e.g. a follow-up drafted on a click (E30-8). */
   before?: ReactNode;
 }) {
+  const [docs, setDocs] = useState(profileDocuments);
+  const [prevProfileDocuments, setPrevProfileDocuments] = useState(profileDocuments);
+  if (prevProfileDocuments !== profileDocuments) {
+    setPrevProfileDocuments(profileDocuments);
+    setDocs(profileDocuments);
+  }
+  const [savingDocs, setSavingDocs] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+
+  const selectedDocs = docs.filter((doc) => doc.attached);
+  const selectedRawBytes = selectedDocs.reduce((sum, doc) => sum + doc.sizeBytes, 0);
+  // Base64 MIME encoding adds ~33% overhead; warn before hitting Gmail's 25 MB cap.
+  const estimatedEncodedBytes = Math.ceil((selectedRawBytes * 4) / 3);
+  const overGmailLimit = estimatedEncodedBytes > GMAIL_MAX_MESSAGE_BYTES;
+
+  const toggleDoc = async (docId: string, checked: boolean) => {
+    const previous = docs;
+    const target = docs.find((doc) => doc.id === docId);
+    const next = docs.map((doc) => (doc.id === docId ? { ...doc, attached: checked } : doc));
+    setDocs(next);
+    setSavingDocs(true);
+    const result = await setApplicationAttachments({
+      applicationId,
+      documentIds: next.filter((doc) => doc.attached).map((doc) => doc.id),
+    });
+    setSavingDocs(false);
+    const checkedResult = toastResult(result);
+    if (!checkedResult.ok) {
+      setDocs(previous);
+      setStatusMessage(checkedResult.error);
+    } else if (target) {
+      setStatusMessage(checked ? `Attached ${target.title}.` : `Removed ${target.title}.`);
+    }
+  };
+
+  const handleDownloadDoc = async (doc: ApplicationDocumentAttachment) => {
+    if (downloadingId === doc.id) return;
+    setDownloadingId(doc.id);
+    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc));
+    setDownloadingId(null);
+    if (!result.ok) {
+      toast(result.error);
+      setStatusMessage(result.error);
+    }
+  };
   if (!units) {
     return (
       <div className="flex flex-1 flex-col items-center gap-4 overflow-auto bg-canvas px-10 pt-11 pb-[var(--composer-space,4rem)]">
@@ -93,6 +155,9 @@ export function EmailTab({
   const fromGmail = gmail?.sender.from ?? null;
   return (
     <div className="flex flex-1 flex-col items-center gap-4 overflow-auto bg-canvas px-10 pt-11 pb-[var(--composer-space,4rem)]">
+      <div className="sr-only" aria-live="polite" role="status">
+        {statusMessage}
+      </div>
       {before}
       <div className="flex w-full max-w-[820px] flex-wrap items-center justify-between gap-x-3 gap-y-1 text-meta text-muted">
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -130,9 +195,64 @@ export function EmailTab({
           {renderUnit({ id: "body", className: "text-field leading-[1.6] break-words whitespace-pre-wrap", children: body })}
         </div>
 
+        <div className="border-t border-line px-7 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-meta font-medium text-ink">
+              <Paperclip size={14} aria-hidden="true" className="text-muted" />
+              Supporting documents
+            </span>
+            <Link href="/profile?section=documents" className="text-meta text-muted underline-offset-2 hover:text-ink hover:underline">
+              Manage on profile
+            </Link>
+          </div>
+          {docs.length === 0 ? (
+            <p className="mt-1.5 text-meta text-muted">
+              No supporting documents uploaded yet.{" "}
+              <Link href="/profile?section=documents" className="underline underline-offset-2 hover:text-ink">
+                Upload referral letters, certificates, or diplomas
+              </Link>{" "}
+              to attach them here.
+            </p>
+          ) : (
+            <div className="mt-2.5 flex flex-col gap-2">
+              {docs.map((doc) => (
+                <Checkbox
+                  key={doc.id}
+                  checked={doc.attached}
+                  disabled={savingDocs}
+                  onChange={(event) => void toggleDoc(doc.id, event.target.checked)}
+                  label={`${doc.title} (${PROFILE_DOCUMENT_CATEGORY_LABELS[doc.category]} · ${formatDocumentBytes(doc.sizeBytes)})`}
+                />
+              ))}
+              {overGmailLimit && (
+                <p role="alert" className="mt-1 rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+                  The selected supporting documents are too large for Gmail&apos;s 25 MB message limit (with PDFs and email encoding). Uncheck one or more documents before sending.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2.5 border-t border-line px-7 py-4">
           {attachments.resume && <Attachment name={attachments.resume} href={`/api/pdf?doc=resume&application=${applicationId}`} what="tailored resume" />}
           {attachments.letter && <Attachment name={attachments.letter} href={`/api/pdf?doc=letter&application=${applicationId}`} what="cover letter" />}
+          {selectedDocs.map((doc) => (
+            <a
+              key={doc.id}
+              href={`/api/profile/documents/${doc.id}`}
+              download
+              aria-label={`Download ${doc.title}`}
+              aria-disabled={downloadingId === doc.id || undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDownloadDoc(doc);
+              }}
+              className={buttonClassName("secondary", "sm", "max-w-[260px] gap-2 font-normal")}
+            >
+              <FileText size={14} aria-hidden="true" className="flex-none text-muted" />
+              <span className="sr-only">Download</span> <span className="truncate">{doc.title}</span>
+            </a>
+          ))}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Button variant={fromGmail ? "text" : "primary"} size="sm" onClick={() => void copy(body, "message")}>
               Copy <span className="sr-only">message</span>
@@ -147,7 +267,10 @@ export function EmailTab({
                 sender={gmail.sender}
                 to={to}
                 subject={subject}
-                attachments={[attachments.resume, attachments.letter].filter((name): name is string => name !== null)}
+                attachments={[
+                  ...[attachments.resume, attachments.letter].filter((name): name is string => name !== null),
+                  ...selectedDocs.map((doc) => documentDownloadFileName(doc)),
+                ]}
                 sentBefore={gmail.sentBefore}
               />
             )}

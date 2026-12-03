@@ -3,6 +3,7 @@ import {
   Density,
   HeaderStyle,
   HeadingStyle,
+  LinkStyle,
   PaperSize,
   PhotoPosition,
   PhotoShape,
@@ -36,6 +37,8 @@ export type ThemeData = {
   /** The profile photo's shape and place (#224). */
   photoShape: PhotoShape;
   photoPosition: PhotoPosition;
+  /** How labelled profile links are shown (#87): their label, or short address for ATS parsers. */
+  linkStyle: LinkStyle;
 };
 
 /** What a theme that doesn't say otherwise has: the look of the first six built-ins. */
@@ -45,6 +48,7 @@ export const THEME_STYLE_DEFAULTS = {
   dateStyle: DateStyle.INLINE,
   photoShape: PhotoShape.CIRCLE,
   photoPosition: PhotoPosition.HEADER_END,
+  linkStyle: LinkStyle.LABEL,
 } satisfies Partial<ThemeData>;
 type StyleField = keyof typeof THEME_STYLE_DEFAULTS;
 
@@ -228,6 +232,20 @@ export const hasSidebar = (layout: ThemeLayout) => layout === ThemeLayout.SPLIT 
  */
 export const withoutSidebar = (layout: ThemeLayout) => (hasSidebar(layout) ? ThemeLayout.SINGLE : layout);
 
+/**
+ * Resolves the effective layout for rendering or ATS evaluation.
+ * When ATS-safe single-column mode is enabled, every layout (including
+ * sidebars and side headings) renders linearly as a single column while
+ * preserving the theme's fonts, spacing, Fit-to-one-page squeeze, and @page margins.
+ */
+export function effectiveResumeLayout(
+  themeLayout: ThemeLayout,
+  { atsMode = false, followThemeLayout = true }: { atsMode?: boolean; followThemeLayout?: boolean } = {},
+): ThemeLayout {
+  if (atsMode) return ThemeLayout.SINGLE;
+  return followThemeLayout ? themeLayout : withoutSidebar(themeLayout);
+}
+
 export const ALIGNMENTS: Record<ThemeAlign, { label: string }> = {
   [ThemeAlign.LEFT]: { label: "Left" },
   [ThemeAlign.CENTER]: { label: "Centered" },
@@ -266,6 +284,11 @@ export const PHOTO_POSITIONS: Record<PhotoPosition, { label: string }> = {
   [PhotoPosition.SIDEBAR]: { label: "Top of the sidebar" },
 };
 
+export const LINK_STYLES: Record<LinkStyle, { label: string }> = {
+  [LinkStyle.LABEL]: { label: "Labels (GitHub)" },
+  [LinkStyle.ADDRESS]: { label: "Short addresses (github.com/name)" },
+};
+
 /** The sidebar layout's column width and the gap next to it. */
 export const SIDEBAR = { width: 150, gap: 28 };
 
@@ -302,6 +325,7 @@ export function resolveTheme(theme: ThemeData, layout: ThemeLayout = theme.layou
       // Only a sidebar layout has a sidebar to put it in.
       position: !split && theme.photoPosition === PhotoPosition.SIDEBAR ? PhotoPosition.HEADER_END : theme.photoPosition,
     },
+    linkStyle: theme.linkStyle,
     headFamily: documentFamily(theme.headFont),
     bodyFamily: documentFamily(theme.bodyFont),
     accent: theme.accent,

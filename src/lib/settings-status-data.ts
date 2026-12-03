@@ -3,13 +3,14 @@ import "server-only";
 import { AiProvider } from "@/generated/prisma/enums";
 import { isAiConfigured, loadAiSettingsView } from "@/lib/ai/config";
 import { providerOption } from "@/lib/ai/provider-options";
-import { agentSetupProblem } from "@/lib/agent/run";
-import { interruptedRunMessage } from "@/lib/agent/runs";
-import { nextAgentRun } from "@/lib/agent/schedule";
+import { agentSetupProblem, agentSlots } from "@/lib/agent/run";
+import { batchExceedsPortalCap, interruptedRunMessage, runLimitProblem } from "@/lib/agent/runs";
+import { nextAgentRun, scheduleConfigOf } from "@/lib/agent/schedule";
 import { listAgentSearches } from "@/lib/agent/searches";
 import { listBackups } from "@/lib/backups";
 import { isSqliteUrl } from "@/lib/database";
 import { formatDateTime } from "@/lib/dates";
+import { documentLanguageSettingLabel } from "@/lib/document-language";
 import { env } from "@/lib/env";
 import { credentialsFor, loadJobSearchConfig } from "@/lib/job-search/config";
 import { JobSearchError } from "@/lib/job-search/errors";
@@ -18,6 +19,8 @@ import { portalsOf } from "@/lib/library";
 import { listChannels, listDeliveries } from "@/lib/notifications/store";
 import { prisma } from "@/lib/prisma";
 import { isPrivateAddress } from "@/lib/private-host";
+import { countRecruiterContacts } from "@/lib/recruiter/contacts-data";
+import { recruiterKeysView } from "@/lib/recruiter/keys-view";
 import { scoringProblem } from "@/lib/scoring";
 import { loadScoringConfig } from "@/lib/scoring/config";
 import { SCORER_INFO } from "@/lib/scoring/scorers";
@@ -93,17 +96,42 @@ async function jobsInputs(): Promise<StatusInputs["jobs"]> {
 }
 
 async function agentInputs(settings: SettingsData, now: Date): Promise<StatusInputs["agent"]> {
-  if (!settings.agentEnabled) return { enabled: false, searches: 0, hour: settings.agentHour, maxDrafts: settings.agentMaxDrafts, nextRun: null, lastRun: null, setupProblem: null };
-  const [searches, timeZone, setupProblem] = await Promise.all([listAgentSearches(), lastKnownTimeZone(), agentSetupProblem()]);
+  if (!settings.agentEnabled) {
+    return {
+      enabled: false,
+      searches: 0,
+      scheduleMode: settings.agentScheduleMode,
+      hour: settings.agentHour,
+      intervalMinutes: settings.agentIntervalMinutes,
+      maxDrafts: settings.agentMaxDrafts,
+      nextRun: null,
+      lastRun: null,
+      setupProblem: null,
+      capProblem: null,
+    };
+  }
+  const [searches, timeZone, setupProblem, slots] = await Promise.all([listAgentSearches(), lastKnownTimeZone(), agentSetupProblem(), agentSlots()]);
   const last = settings.agentRuns.findLast((run) => run.message !== null);
+  const capExceeded = batchExceedsPortalCap(slots, settings.agentMaxRequestsPerPortalPerDay);
+  const nextAt = nextAgentRun(now, scheduleConfigOf(settings), timeZone, settings.agentRuns, slots);
   return {
     enabled: true,
     searches: searches.filter((search) => search.enabled).length,
+    scheduleMode: settings.agentScheduleMode,
     hour: settings.agentHour,
+    intervalMinutes: settings.agentIntervalMinutes,
     maxDrafts: settings.agentMaxDrafts,
-    nextRun: formatDateTime(nextAgentRun(now, settings.agentHour, timeZone, settings.agentRuns), timeZone, now),
+    nextRun: nextAt ? formatDateTime(nextAt, timeZone, now) : null,
     lastRun: last ? { at: new Date(last.at), failed: runFailed(last), message: last.message } : null,
     setupProblem,
+    capProblem: capExceeded
+      ? runLimitProblem(settings.agentRuns, now, {
+          manual: false,
+          slots,
+          timeZone,
+          maxRequestsPerDay: settings.agentMaxRequestsPerPortalPerDay,
+        })
+      : null,
   };
 }
 
@@ -117,7 +145,7 @@ async function googleInputs(): Promise<StatusInputs["google"]> {
 export async function loadSettingsStatus(now = new Date()): Promise<SettingsStatus> {
   const settings = await loadSettings();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const [ai, jobs, agent, google, scoringConfig, scoredThisMonth, channels, deliveries, backups, applications] = await Promise.all([
+  const [ai, jobs, agent, google, scoringConfig, scoredThisMonth, channels, deliveries, backups, applications, savedContacts] = await Promise.all([
     aiInputs(settings),
     jobsInputs(),
     agentInputs(settings, now),
@@ -128,15 +156,18 @@ export async function loadSettingsStatus(now = new Date()): Promise<SettingsStat
     listDeliveries(),
     listBackups(),
     prisma.application.count({ where: { awaitingReview: false } }),
+    countRecruiterContacts(),
   ]);
+  const recruiterKeys = recruiterKeysView(settings);
   const update = availableUpdate(settings);
   return settingsStatus({
     now,
     ai,
-    documents: { paper: settings.paper === "LETTER" ? "Letter" : "A4", language: settings.docLanguage ?? "The posting's language", tone: TONES[settings.defaultTone].label },
+    documents: { paper: settings.paper === "LETTER" ? "Letter" : "A4", language: documentLanguageSettingLabel(settings.docLanguage), tone: TONES[settings.defaultTone].label },
     scoring: { name: SCORER_INFO[scoringConfig.scorer].name, problem: await scoringProblem(scoringConfig), scoredThisMonth },
     jobs,
     agent,
+    recruiter: { hunter: recruiterKeys.hunter === "set", apollo: recruiterKeys.apollo === "set", savedCount: savedContacts },
     google,
     notifications: { channels: channels.map((channel) => ({ name: channel.name, summary: channel.summary, paused: channel.pausedAt !== null })), lastSent: deliveries[0] ? `${deliveries[0].event}, ${deliveries[0].when}` : null },
     connector: { on: settings.connectorEnabledAt !== null },

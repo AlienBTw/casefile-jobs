@@ -10,9 +10,10 @@
     "address": "Westersingel 42",
     "city": "Rotterdam",
     "country": "Netherlands",
-    "website": "example.com",
-    "linkedin": "linkedin.com/in/janedoe-example",
-    "github": "",
+    "links": [
+      { "label": "Website", "url": "https://example.com" },
+      { "label": "LinkedIn", "url": "https://linkedin.com/in/janedoe-example" }
+    ],
     "summary": "Product designer with nine years of experience turning complicated operational tools into calm, usable software. I like working close to engineering and closer to the people who use what we build.",
     "experience": [
       {

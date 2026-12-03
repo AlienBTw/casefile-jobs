@@ -8,7 +8,7 @@ import { seedBuiltIns } from "../../prisma/seed/built-ins";
 import { seedDemo } from "../../prisma/seed/demo";
 
 import { buildExport, EXPORT_SCHEMA_VERSION, exportSchema } from "./data-export";
-import { currentSummary, importExport, parseExport } from "./data-import";
+import { currentSummary, importExport, parseExport, summarizeExport } from "./data-import";
 
 vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "s".repeat(32) } }));
 
@@ -101,7 +101,7 @@ describe("importExport (E10-6)", () => {
     await prisma().agentSearch.create({ data: { id: "go-search", name: "Go", query: { keywords: "Go", place: "", country: "nl", radiusKm: 50, remoteOnly: false, postedWithin: "any" }, profileId: "backend" } });
     await prisma().startup.create({ data: { id: "go-startup", source: "HN", externalId: "go", company: "Gopher", roles: [], emails: [], links: [], reasons: [], profileId: "backend" } });
     const file = await asFile();
-    expect(file.schemaVersion).toBe(16);
+    expect(file.schemaVersion).toBe(EXPORT_SCHEMA_VERSION);
     expect(file.profiles?.map((profile) => profile.name)).toEqual(["Senior Product Designer", "Backend"]);
     await prisma().profile.deleteMany({ where: { id: "backend" } });
 
@@ -159,6 +159,58 @@ describe("importExport (E10-6)", () => {
     ]);
     expect(decryptSecret(NOTIFICATION_SECRET, rows[1].secretEnc!)).toBe("whsec_kept");
     expect(decryptSecret(NOTIFICATION_SECRET, rows[2].secretEnc!)).not.toBe("whsec_kept");
+  });
+
+  it("keeps labelled profile links and theme linkStyle, and migrates legacy exports (<= 16) (#87, #140)", async () => {
+    await prisma().profileLink.create({ data: { label: "GitHub", url: "https://github.com/janedoe", sort: 2 } });
+    await prisma().theme.update({ where: { id: "mine" }, data: { linkStyle: "ADDRESS" } });
+    const file = await asFile();
+    expect(file.profile.links.map((link) => ({ label: link.label, url: link.url }))).toEqual([
+      { label: "Website", url: "https://example.com" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/janedoe-example" },
+      { label: "GitHub", url: "https://github.com/janedoe" },
+    ]);
+    expect(file.themes.find((theme) => theme.id === "mine")?.linkStyle).toBe("ADDRESS");
+
+    await prisma().profileLink.deleteMany();
+    await importExport(prisma(), file);
+    expect(await prisma().profileLink.findMany({ orderBy: { sort: "asc" }, select: { label: true, url: true } })).toEqual([
+      { label: "Website", url: "https://example.com" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/janedoe-example" },
+      { label: "GitHub", url: "https://github.com/janedoe" },
+    ]);
+    expect((await prisma().theme.findUniqueOrThrow({ where: { id: "mine" } })).linkStyle).toBe("ADDRESS");
+
+    // A schema 16 export with legacy website/linkedin/github in ProfileField migrates them cleanly.
+    const legacyJson = JSON.parse(JSON.stringify(file));
+    legacyJson.schemaVersion = 16;
+    delete legacyJson.profile.links;
+    legacyJson.profile.fields = [
+      ...legacyJson.profile.fields,
+      { key: "website", value: "example.org" },
+      { key: "linkedin", value: "https://linkedin.com/in/old" },
+      { key: "github", value: "https://github.com/old" },
+    ];
+    delete legacyJson.themes[0].linkStyle;
+    const parsedLegacy = parseExport(JSON.stringify(legacyJson));
+    if (!parsedLegacy.ok) throw new Error(parsedLegacy.error);
+    await importExport(prisma(), parsedLegacy.data);
+    expect(await prisma().profileLink.findMany({ orderBy: { sort: "asc" }, select: { label: true, url: true } })).toEqual([
+      { label: "Website", url: "example.org" },
+      { label: "LinkedIn", url: "https://linkedin.com/in/old" },
+      { label: "GitHub", url: "https://github.com/old" },
+    ]);
+    expect(await prisma().profileField.findMany({ where: { key: { in: ["website", "linkedin", "github"] } } })).toEqual([]);
+    expect((await prisma().theme.findUniqueOrThrow({ where: { id: "mine" } })).linkStyle).toBe("LABEL");
+
+    // Tampered exports with unsafe URLs are rejected before deleting any existing rows.
+    await expect(
+      importExport(prisma(), {
+        ...file,
+        profile: { ...file.profile, links: [{ id: "bad", label: "Evil", url: "javascript:alert(1)", sort: 0, createdAt: now, updatedAt: now }] },
+      }),
+    ).rejects.toThrow("invalid link address");
+    expect(await prisma().profileLink.count()).toBe(3);
   });
 
   it("reads a file from before profiles as one, named after its headline, with the Base resume's settings (E24-1)", async () => {
@@ -613,7 +665,154 @@ describe("importExport (E10-6)", () => {
   });
 
   it("counts what's there", async () => {
-    expect(await currentSummary(prisma())).toEqual({ applications: 9, roles: 3, skills: 7, themes: 1, notes: 1 });
+    expect(await currentSummary(prisma())).toEqual({ applications: 9, roles: 3, skills: 7, themes: 1, notes: 1, profileDocuments: 0 });
+  });
+
+  it("includes profileDocuments in currentSummary and summarizeExport for v21 vs v20", async () => {
+    await prisma().profileDocument.create({
+      data: {
+        id: "pd-1",
+        title: "Reference Letter",
+        category: "referral",
+        originalName: "ref.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 512,
+        sha256: "0".repeat(64),
+        storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+      },
+    });
+    expect(await currentSummary(prisma())).toMatchObject({ profileDocuments: 1 });
+    const v21 = await asFile();
+    expect(summarizeExport(v21).profileDocuments).toBe(1);
+    const v20 = parseExport(JSON.stringify({ ...v21, schemaVersion: 20, profileDocuments: undefined }));
+    if (!v20.ok) throw new Error(v20.error);
+    expect(summarizeExport(v20.data).profileDocuments).toBe(0);
+  });
+
+  it("imports v19 recruiterContacts without provenance fields, downgrades pattern guesses, and round-trips v20 provenance", async () => {
+    const base = JSON.parse(JSON.stringify(await buildExport(prisma(), { now })));
+    const v19File = {
+      ...base,
+      schemaVersion: 19,
+      recruiterContacts: [
+        {
+          id: "rc-v19-found",
+          company: "Acme GmbH",
+          name: "Jane Doe",
+          role: "Recruiter",
+          email: "jane@acme.de",
+          source: "hunter",
+          confidence: "found",
+          domain: "acme.de",
+          foundAt: now.toISOString(),
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+        {
+          id: "rc-v19-pattern",
+          company: "Acme GmbH",
+          name: "",
+          role: "",
+          email: "guess@acme.de",
+          source: "pattern",
+          confidence: "found",
+          domain: "acme.de",
+          foundAt: now.toISOString(),
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+      ],
+    };
+
+    const parsedV19 = parseExport(JSON.stringify(v19File));
+    expect(parsedV19.ok).toBe(true);
+    if (!parsedV19.ok) throw new Error(parsedV19.error);
+    await importExport(prisma(), parsedV19.data);
+
+    const afterV19 = await prisma().recruiterContact.findMany({ orderBy: { email: "asc" } });
+    expect(afterV19.find((c) => c.id === "rc-v19-found")).toMatchObject({
+      confidence: "found",
+      sourceUrl: "",
+      mxStatus: "",
+    });
+    expect(afterV19.find((c) => c.id === "rc-v19-pattern")).toMatchObject({
+      confidence: "guess",
+      source: "pattern",
+    });
+
+    await prisma().recruiterContact.update({
+      where: { id: "rc-v19-found" },
+      data: { source: "site", sourceUrl: "https://acme.de/contact", mxStatus: "valid" },
+    });
+
+    const v20Parsed = parseExport(JSON.stringify(await buildExport(prisma(), { now })));
+    expect(v20Parsed.ok).toBe(true);
+    if (!v20Parsed.ok) throw new Error(v20Parsed.error);
+    expect(v20Parsed.data.schemaVersion).toBe(EXPORT_SCHEMA_VERSION);
+    await importExport(prisma(), v20Parsed.data);
+
+    const roundTripped = await prisma().recruiterContact.findUniqueOrThrow({ where: { id: "rc-v19-found" } });
+    expect(roundTripped).toMatchObject({
+      source: "site",
+      sourceUrl: "https://acme.de/contact",
+      mxStatus: "valid",
+    });
+  });
+
+  it("restores profileDocuments and application attachments (v21), deduplicates attachments, and imports v20 exports with applications", async () => {
+    const application = await prisma().application.findFirstOrThrow();
+    const doc = await prisma().profileDocument.create({
+      data: {
+        id: "pdoc-1",
+        title: "University Diploma",
+        category: "diploma",
+        originalName: "diploma.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1234,
+        sha256: "abc123",
+        storageKey: "11111111-1111-4111-8111-111111111111.pdf",
+      },
+    });
+    await prisma().applicationAttachment.create({
+      data: { applicationId: application.id, documentId: doc.id },
+    });
+
+    const exported = JSON.parse(JSON.stringify(await buildExport(prisma(), { now })));
+    expect(exported.schemaVersion).toBe(21);
+    expect(exported.profileDocuments).toHaveLength(1);
+
+    // Duplicate attachment entry in export file should be deduplicated cleanly.
+    const appWithDup = exported.applications.map((a: { id: string; attachments?: { documentId: string; createdAt: string }[] }) =>
+      a.id === application.id
+        ? { ...a, attachments: [...(a.attachments ?? []), ...(a.attachments ?? [])] }
+        : a,
+    );
+    const parsedV21 = parseExport(JSON.stringify({ ...exported, applications: appWithDup }));
+    expect(parsedV21.ok).toBe(true);
+    if (!parsedV21.ok) throw new Error(parsedV21.error);
+    await importExport(prisma(), parsedV21.data);
+    expect(await prisma().profileDocument.count()).toBe(1);
+    expect(await prisma().applicationAttachment.count({ where: { applicationId: application.id } })).toBe(1);
+
+    // Legacy v20 export containing applications (without profileDocuments or attachments) imports without error.
+    const v20Apps = exported.applications.map((app: Record<string, unknown>) => {
+      const copy = { ...app };
+      delete copy.attachments;
+      return copy;
+    });
+    const parsedV20 = parseExport(
+      JSON.stringify({
+        ...exported,
+        schemaVersion: 20,
+        profileDocuments: undefined,
+        applications: v20Apps,
+      }),
+    );
+    expect(parsedV20.ok).toBe(true);
+    if (!parsedV20.ok) throw new Error(parsedV20.error);
+    await importExport(prisma(), parsedV20.data);
+    expect(await prisma().profileDocument.count()).toBe(0);
+    expect(await prisma().application.count()).toBe(exported.applications.length);
   });
 });
 

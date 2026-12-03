@@ -163,7 +163,7 @@ describe("tailorResume", () => {
     expect(text).toContain('"skillsUsed"');
     expect(text).toContain('"name": "Tidewater design tokens"');
     expect(text).toMatch(/Never invent or embellish an employer/);
-    expect(text).toMatch(/same language as the job posting/);
+    expect(text).toMatch(/Write everything in English, even if the candidate's profile or the job posting is in another language/);
     expect(text).toContain("What the candidate tells you for this application:\n- Mention my interest in fintech.");
     expect(text).toContain(`"factsAboutMe": [\n    "${profile.facts[0].text}"`);
     expect(text).toMatch(/The candidate's facts \(factsAboutMe in the profile/);
@@ -212,7 +212,7 @@ describe("tailorResume", () => {
 
   it("returns units, keeping only real roles and the profile's own skills (APP-4)", async () => {
     const { data, promptVersion } = await tailorResume(model(answer), { profile, extracted, match: null, facts: [], posting }, options);
-    expect(promptVersion).toBe("tailor-resume@10");
+    expect(promptVersion).toBe("tailor-resume@13");
     expect(data.map((unit) => unit.id)).toEqual([
       "summary",
       "experience:e1",
@@ -304,13 +304,29 @@ describe("tailorResume", () => {
     expect(prompt(provider).match(/"volunteering": true/g)).toHaveLength(1);
   });
 
-  it("names language levels in the resume's language: the chosen one, or the posting's", async () => {
+  it("defaults to English even when profile and posting are non-English, and uses the selected language when changed", async () => {
+    const nonEnglishProfile = {
+      ...profile,
+      basics: { ...profile.basics, summary: "Senior productontwerper met negen jaar ervaring in Nederland." },
+      experience: profile.experience.map((entry, i) => (i === 0 ? { ...entry, bullets: "Leidde het ontwerp van het portaal." } : entry)),
+    };
+    const defaultProvider = model(answer);
+    const defaultRes = await tailorResume(defaultProvider, { profile: nonEnglishProfile, extracted: { ...extracted, language: "German" }, match: null, facts: [], posting }, options);
+    expect(sent(defaultProvider).system).toMatch(/Write everything in English, even if the candidate's profile or the job posting is in another language/);
+    expect(sent(defaultProvider).system).toMatch(/Never invent or embellish/);
+    expect(defaultRes.data.find((unit) => unit.id === "languages")?.text).toBe("Dutch: Native · English: Fluent (C2) · German: Intermediate (B1)");
+
     const levels = async (language: string | null, postingLanguage: string) => {
       const { data } = await tailorResume(model(answer), { profile, extracted: { ...extracted, language: postingLanguage }, match: null, facts: [], posting }, { ...options, language });
       return data.find((unit) => unit.id === "languages")?.text;
     };
-    expect(await levels(null, "German")).toBe("Dutch: Muttersprache · English: Fließend (C2) · German: Mittelstufe (B1)");
+    expect(await levels("__posting", "German")).toBe("Dutch: Muttersprache · English: Fließend (C2) · German: Mittelstufe (B1)");
     expect(await levels("French", "German")).toBe("Dutch: Langue maternelle · English: Courant (C2) · German: Intermédiaire (B1)");
+    // Unsupported/custom language falls back to English labels while instructing the model to write in that language.
+    const hebrewProvider = model(answer);
+    const hebrew = await tailorResume(hebrewProvider, { profile, extracted, match: null, facts: [], posting }, { ...options, language: "Hebrew" });
+    expect(sent(hebrewProvider).system).toMatch(/Write everything in Hebrew/);
+    expect(hebrew.data.find((unit) => unit.id === "languages")?.text).toBe("Dutch: Native · English: Fluent (C2) · German: Intermediate (B1)");
   });
 
   it("words creativity for every provider, and relaxes the rules when strict mode is off", async () => {
@@ -318,7 +334,7 @@ describe("tailorResume", () => {
     await tailorResume(provider, { profile, extracted, match: null, facts: [], posting }, { ...options, creativity: "EXPRESSIVE", strict: false, language: "Dutch" });
     expect(sent(provider).system).toMatch(/Write with personality/);
     expect(sent(provider).system).toMatch(/reasonable conclusions/);
-    expect(sent(provider).system).toMatch(/Write everything in Dutch\./);
+    expect(sent(provider).system).toMatch(/Write everything in Dutch/);
   });
 });
 
@@ -359,7 +375,7 @@ describe("writeCoverLetter", () => {
   it("returns the recipient, greeting, paragraphs and the tone's sign-off for an English letter (APP-10, E8-11)", async () => {
     const provider = model(answer);
     const { data, promptVersion } = await writeCoverLetter(provider, { profile, extracted, match, tone: "FORMAL", facts: [], posting }, options);
-    expect(promptVersion).toBe("write-cover-letter@7");
+    expect(promptVersion).toBe("write-cover-letter@10");
     expect(data).toEqual([
       { id: "recipient", label: "Recipient", text: "Ledgerly · Hiring team\nAmsterdam" },
       { id: "greeting", label: "Greeting", text: "Dear Ledgerly team," },
@@ -410,8 +426,14 @@ describe("writeCoverLetter", () => {
     expect(withoutFrame([{ text: "It was the best, really." }], "Best,")[0].text).toBe("It was the best, really.");
   });
 
-  it("keeps the model's sign-off in another language", async () => {
-    const { data } = await writeCoverLetter(model({ ...answer, signOff: "Met vriendelijke groet," }), { profile, extracted, match: null, tone: "WARM", facts: [], posting }, { ...options, language: "Dutch" });
+  it("keeps the model's sign-off in another language, and defaults to English even for a non-English posting", async () => {
+    const defaultProvider = model(answer);
+    await writeCoverLetter(defaultProvider, { profile, extracted: { ...extracted, language: "German" }, match: null, tone: "WARM", facts: [], posting }, options);
+    expect(sent(defaultProvider).system).toMatch(/Write everything in English/);
+
+    const dutchProvider = model({ ...answer, signOff: "Met vriendelijke groet," });
+    const { data } = await writeCoverLetter(dutchProvider, { profile, extracted, match: null, tone: "WARM", facts: [], posting }, { ...options, language: "Dutch" });
+    expect(sent(dutchProvider).system).toMatch(/Write everything in Dutch/);
     expect(data.at(-1)).toEqual({ id: "sign-off", label: "Sign-off", text: "Met vriendelijke groet," });
   });
 });
@@ -431,7 +453,7 @@ describe("writeEmail", () => {
   it("writes the recipient, subject and message, ending with the sign-off and name", async () => {
     const provider = model(answer);
     const { data, promptVersion } = await writeEmail(provider, input, options);
-    expect(promptVersion).toBe("write-email@2");
+    expect(promptVersion).toBe("write-email@3");
     expect(data).toEqual([
       { id: "to", label: "Recipient", text: "John Doe <john.doe@example.com>" },
       { id: "subject", label: "Subject", text: "Application: Senior Product Designer, Jane Doe" },
@@ -477,8 +499,9 @@ describe("regenerateUnit", () => {
     const resume = demoResumeUnits();
     const unit = resume.find((entry) => entry.id === "experience:e1")!;
     const provider = model({ text: "- Rebuilt the carrier portal\n• Grew the design system\n" });
-    const { data, promptVersion } = await regenerateUnit(provider, { kind: "RESUME", unit, document: resume, profile, extracted, tone: "WARM", facts: [], posting }, options);
-    expect(promptVersion).toBe("regenerate-unit@6");
+    const { data, promptVersion } = await regenerateUnit(provider, { kind: "RESUME", unit, document: resume, profile, extracted: { ...extracted, language: "German" }, tone: "WARM", facts: [], posting }, options);
+    expect(promptVersion).toBe("regenerate-unit@8");
+    expect(sent(provider).system).toMatch(/Write everything in English/);
     expect(data).toMatchObject({ id: "experience:e1", text: "Rebuilt the carrier portal\nGrew the design system" });
     expect(prompt(provider)).toContain(`Write a new version of "${unit.label}" (experience:e1)`);
     expect(sent(provider).system).not.toContain(COVER_LETTER_APPROACH);
@@ -529,7 +552,7 @@ describe("refineChat", () => {
       declined: false,
     };
     const { data, promptVersion } = await refineChat(model(answer), input, options);
-    expect(promptVersion).toBe("refine-chat@10");
+    expect(promptVersion).toBe("refine-chat@12");
     expect(data).toEqual({
       reply: "I made the letter more formal.",
       tone: "FORMAL",
@@ -687,7 +710,7 @@ describe("prepareInterview (E30-6)", () => {
       { profile, extracted, match: null, interview: { round: 2, minutes: 45, place: "Google Meet", people: "Lotte de Vries\nRuben Kok" }, facts: [] },
       options,
     );
-    expect(promptVersion).toBe("prepare-interview@1");
+    expect(promptVersion).toBe("prepare-interview@2");
     expect(data).toHaveLength(6);
     expect(data[0]).toEqual({ text: "Item 1", why: "From the posting" });
     expect(prompt(provider)).toContain("The interview: round 2, 45 minutes, Google Meet, with Lotte de Vries, Ruben Kok.");

@@ -17,6 +17,11 @@ import { importCounts } from "@/lib/profile-import";
 import { applyImportedProfile } from "@/lib/profile-import-apply";
 import { levelRangeSchema } from "@/lib/profile-levels";
 import { loadProfileLevels, loadProfileSettings, profileIdOr, saveProfileLevels, saveProfileSettings } from "@/lib/profiles";
+import {
+  MAX_PROFILE_LINKS,
+  validateProfileLinkLabel,
+  validateProfileLinkUrl,
+} from "@/lib/web-link";
 
 // Every profile change saves through these actions; they all check the
 // session (action()) and validate their input. One that adds to a list,
@@ -41,12 +46,9 @@ export const saveBasics = action(
     email: text(320),
     phone: text(60),
     dob: z.union([z.literal(""), z.iso.date()]),
-    website: text(500),
     address: text(300),
     city: text(120),
     country: text(120),
-    linkedin: text(500),
-    github: text(500),
     summary: text(5000),
     showAge: z.boolean(),
   }),
@@ -66,6 +68,89 @@ export const saveBasics = action(
     return null;
   },
 );
+
+// ─── Profile links (#87, #140) ───────────────────────────────────────────────
+
+const profileLinkFields = {
+  label: z
+    .string()
+    .superRefine((raw, ctx) => {
+      const check = validateProfileLinkLabel(raw);
+      if (!check.ok) ctx.addIssue({ code: "custom", message: check.error });
+    })
+    .transform((raw) => raw.trim()),
+  url: z
+    .string()
+    .superRefine((raw, ctx) => {
+      const check = validateProfileLinkUrl(raw);
+      if (!check.ok) ctx.addIssue({ code: "custom", message: check.error });
+    })
+    .transform((raw) => raw.trim()),
+};
+
+async function checkProfileLinkRoom() {
+  if ((await prisma.profileLink.count()) >= MAX_PROFILE_LINKS) {
+    throw new ActionError(`That's ${MAX_PROFILE_LINKS} links already. Remove one you no longer need first.`);
+  }
+}
+
+export const createProfileLink = action(
+  z.object(profileLinkFields),
+  async ({ label, url }) => {
+    await checkProfileLinkRoom();
+    const created = await prisma.profileLink.create({
+      data: { label, url, sort: await nextSort(prisma.profileLink) },
+      select: { id: true, label: true, url: true },
+    });
+    revalidatePath("/resume");
+    return created;
+  },
+);
+
+export const saveProfileLink = action(
+  z.object({ id: z.string().min(1), ...profileLinkFields }),
+  async ({ id: linkId, label, url }) => {
+    await prisma.profileLink.updateMany({ where: { id: linkId }, data: { label, url } });
+    revalidatePath("/resume");
+    return null;
+  },
+);
+
+export const removeProfileLink = action(z.object({ id: z.string().min(1) }), async ({ id: linkId }) => {
+  const existing = await prisma.profileLink.findUnique({ where: { id: linkId }, select: { sort: true } });
+  await prisma.profileLink.deleteMany({ where: { id: linkId } });
+  revalidatePath("/resume");
+  return { sort: existing?.sort ?? null };
+});
+
+export const restoreProfileLink = action(
+  z.object({ id: z.string().min(1), ...profileLinkFields, sort: z.number().int().nullable() }),
+  async ({ id: linkId, label, url, sort }) => {
+    await checkProfileLinkRoom();
+    const restored = await prisma.profileLink.upsert({
+      where: { id: linkId },
+      create: { id: linkId, label, url, sort: sort ?? (await nextSort(prisma.profileLink)) },
+      update: {},
+      select: { id: true, label: true, url: true },
+    });
+    revalidatePath("/resume");
+    return restored;
+  },
+);
+
+export const reorderProfileLinks = action(z.object({ ids: z.array(z.string().min(1)) }), async ({ ids }) => {
+  await prisma.$transaction(async (tx) => {
+    const known = new Set((await tx.profileLink.findMany({ select: { id: true } })).map((entry) => entry.id));
+    if (ids.length !== known.size || new Set(ids).size !== ids.length || !ids.every((entryId) => known.has(entryId))) {
+      throw new ActionError("The list changed in the meantime. Reload the page and try again.");
+    }
+    for (const [sort, entryId] of ids.entries()) {
+      await tx.profileLink.update({ where: { id: entryId }, data: { sort } });
+    }
+  });
+  revalidatePath("/resume");
+  return null;
+});
 
 // ─── Photo (#224) ────────────────────────────────────────────────────────────
 

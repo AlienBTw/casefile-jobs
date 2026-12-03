@@ -87,6 +87,16 @@ describe("toasts", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("keeps a persistent toast until it's dismissed", () => {
+    render(<Toaster />);
+    act(() => toast("Headless Chromium is missing.", { persist: true }));
+    act(() => vi.runAllTimers());
+    expect(screen.getByRole("status")).toHaveTextContent("Headless Chromium is missing.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
   it("pauses while hovered or focused, and never pauses the next toast", () => {
     render(<Toaster />);
     act(() => toast("Saved."));

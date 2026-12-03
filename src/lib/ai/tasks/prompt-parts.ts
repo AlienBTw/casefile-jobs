@@ -1,9 +1,25 @@
 import type { Creativity } from "@/generated/prisma/enums";
 import type { Extracted, Match } from "@/lib/application-data";
+import { atsRulesForPrompt, extractSupportedTargetTerms, stripUnsafeAtsMarkup, type AtsTarget } from "@/lib/ats-readiness";
 import { citationText } from "@/lib/citation";
+import { DEFAULT_DOCUMENT_LANGUAGE, POSTING_LANGUAGE_SETTING, resolveDocumentLanguage } from "@/lib/document-language";
 import { factTexts, formatDateRange, formatMonthYear, languageLevelLabel, resumeCertifications, resumeCustomSections, resumePublications, type ProfileData } from "@/lib/profile";
 
 import type { AIProvider } from "../provider";
+
+export { atsRulesForPrompt, extractSupportedTargetTerms, stripUnsafeAtsMarkup };
+
+/** Builds a deterministic ATS keyword target from extracted posting data and match items. */
+export function atsTargetForTask(extracted: Extracted, match: Match | null): AtsTarget | null {
+  const hasRequirements = extracted.requirements.length > 0;
+  const hasMatch = Boolean(match && match.items.length > 0);
+  if (!hasRequirements && !hasMatch) return null;
+  return {
+    label: extracted.role?.trim() || extracted.title?.trim() || "Target role",
+    requirements: extracted.requirements,
+    match,
+  };
+}
 
 /** A bullets field as lines, without its **bold** marks (#368). */
 const bulletLines = (bullets: string) =>
@@ -20,7 +36,7 @@ export type TaskOptions = {
   creativity: "FAITHFUL" | "BALANCED" | "EXPRESSIVE";
   /** SET-4 "Never invent experience", on by default. */
   strict: boolean;
-  /** SET-7: the language to write in, e.g. "Dutch"; the posting's language decides when null. */
+  /** SET-7: the language to write in, e.g. "Dutch"; defaults to English when null. */
   language: string | null;
   signal?: AbortSignal;
 };
@@ -175,6 +191,15 @@ export function truthfulness(strict: boolean): string {
     : "Stay truthful to the candidate's profile and what they tell you. You may draw reasonable conclusions from it, but never invent employers, job titles, dates or credentials.";
 }
 
+/** Truthful ATS terminology alignment without fabrication, keyword stuffing, or hidden text. */
+export const ATS_TERMINOLOGY_RULE =
+  "Mirror the job posting's exact terminology (skill names, tools, standard phrases, and acronym/long-form pairs) only where the candidate's profile genuinely supports that skill or experience. Never fabricate skills, roles, credentials, or numbers; never repeat or stuff keywords unnaturally; and never emit hidden text, invisible tags, zero-width characters, or keyword-dump blocks.";
+
+/** Strips invisible zero-width stealth characters that must never appear in tailored output. */
+export function stripHiddenCharacters(text: string): string {
+  return text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
+}
+
 /** House style for everything the model writes. */
 export const NO_EM_DASHES = "Never use em-dashes (\u2014). Use a comma, colon, full stop or parentheses instead.";
 
@@ -185,11 +210,21 @@ export const CREATIVITY: Record<Creativity, string> = {
   EXPRESSIVE: "Write with personality and varied phrasing. Only the wording is free: the facts stay exactly as they are.",
 };
 
-/** SET-7: which language to write in. */
-export function languageRule(language: string | null): string {
-  return language
-    ? `Write everything in ${language}.`
-    : "Write everything in the same language as the job posting.";
+/** Resolves the concrete target language (defaulting to English) and prompt language token. */
+export function taskLanguage(setting: string | null | undefined, postingLanguage?: string | null): { targetLanguage: string; promptLanguage: string } {
+  const targetLanguage = resolveDocumentLanguage({ setting, postingLanguage });
+  const promptLanguage = setting?.trim() === POSTING_LANGUAGE_SETTING && !postingLanguage?.trim() ? POSTING_LANGUAGE_SETTING : targetLanguage;
+  return { targetLanguage, promptLanguage };
+}
+
+/** SET-7: which language to write in (defaults to English regardless of profile or posting language). */
+export function languageRule(language: string | null | undefined): string {
+  const chosen = language?.trim();
+  if (chosen === POSTING_LANGUAGE_SETTING) {
+    return "Write everything in the same language as the job posting, using only facts from the candidate's profile.";
+  }
+  const target = chosen || DEFAULT_DOCUMENT_LANGUAGE;
+  return `Write everything in ${target}, even if the candidate's profile or the job posting is in another language. Translate or adapt only facts already in the profile; never invent new facts.`;
 }
 
 /**

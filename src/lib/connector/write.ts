@@ -2,13 +2,15 @@ import "server-only";
 
 import { z } from "zod";
 
+import { Prisma } from "@/generated/prisma/client";
 import { ApplicationStatus, DocumentKind, VersionCause, type Tone } from "@/generated/prisma/enums";
 import { guardSources, guardUnits, type FactSources } from "@/lib/ai/fact-guard";
 import { resumeUnits } from "@/lib/ai/tasks/tailor-resume";
 import { withoutFrame } from "@/lib/ai/tasks/write-cover-letter";
 import { createApplicationFromDocuments } from "@/lib/application-create";
-import { extractedOf, SIGN_OFF_UNIT, unitsSchema, type Extracted, type Match, type Unit } from "@/lib/application-data";
+import { extractedOf, SIGN_OFF_UNIT, trimmedSchema, unitsSchema, type Extracted, type Match, type Trimmed, type Unit } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
+import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
 import { FRAME_LABELS, isFrameUnit, withFrame, type Frame } from "@/lib/letter-frame";
 import { prisma } from "@/lib/prisma";
@@ -171,6 +173,7 @@ export async function saveWrittenApplication(input: WrittenApplication): Promise
     note: input.note,
     claim: { kind: "connector", postingId: input.postingId },
     profileId: input.profileId,
+    language: details.language.trim() || DEFAULT_DOCUMENT_LANGUAGE,
   });
   return { applicationId, unverified: unverifiedOf([...resume, ...letter]) };
 }
@@ -209,13 +212,19 @@ export async function reviseWrittenApplication(
       mode: true,
       salary: true,
       profileId: true,
+      groupResumeId: true,
+      frozenGroupResume: true,
+      groupResume: { select: { id: true } },
       documents: { select: { kind: true } },
     },
   });
   if (!application) return { error: "That application no longer exists." };
   if (application.status !== ApplicationStatus.DRAFT) return { error: "Only a Draft can be changed: this application was sent, and keeps what it was sent with." };
   const has = (kind: DocumentKind) => application.documents.some((document) => document.kind === kind);
-  if (revision.resume && !has(DocumentKind.RESUME)) return { error: "This application has no tailored resume. The user can write one from the application in Casefile Jobs." };
+  const liveGroupId = application.frozenGroupResume === null && application.groupResume ? application.groupResume.id : null;
+  if (revision.resume && !has(DocumentKind.RESUME) && !liveGroupId) {
+    return { error: "This application has no tailored resume. The user can write one from the application in Casefile Jobs." };
+  }
   if (revision.letter && !has(DocumentKind.COVER_LETTER)) return { error: "This application has no cover letter. The user can write one from the application in Casefile Jobs." };
 
   // The application's own profile (E24), with its own sections when it has them, or its base resume's (#297).
@@ -236,10 +245,29 @@ export async function reviseWrittenApplication(
     if (letter) letter = checked(letter, sources);
   }
 
+  let leftOut: Trimmed | null = null;
   await updateDocuments(
     applicationId,
     async (documents, tx) => {
-      if (resume) documents.RESUME = resume;
+      if (resume) {
+        // What's left out stays out (#217). The revision holds every part of the profile, so the parts
+        // left out come off it again, and Put back brings the revised part rather than the old one.
+        const rawTrimmed = liveGroupId
+          ? (await tx.groupResume.findUniqueOrThrow({ where: { id: liveGroupId }, select: { trimmed: true } })).trimmed
+          : (await tx.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, select: { trimmed: true } })).trimmed;
+        const trimmed = trimmedSchema.safeParse(rawTrimmed);
+        const cuts = trimmed.success ? trimmed.data : [];
+        const units = resume;
+        const out = new Set(cuts.flatMap((cut) => (cut.kind === "unit" ? [cut.unit.id] : [])));
+        // Bullets taken off to fit the page that the revision has again are no longer left out, as after restoring a version.
+        leftOut = cuts.flatMap((cut): Trimmed => {
+          if (cut.kind === "bullets") return cut.lines.every((line) => units.find((unit) => unit.id === cut.unitId)?.text.includes(line)) ? [] : [cut];
+          const revised = units.find((unit) => unit.id === cut.unit.id);
+          return [revised ? { ...cut, unit: revised } : cut];
+        });
+        if (cuts.length === 0) leftOut = null;
+        documents.RESUME = units.filter((unit) => !out.has(unit.id));
+      }
       if (letter && documents.COVER_LETTER) {
         // The sender, date and signature stay, and the recipient and greeting when none was written.
         const frame: Partial<Frame> = Object.fromEntries(documents.COVER_LETTER.filter((unit) => isFrameUnit(unit.id)).map((unit) => [unit.id, unit.text]));
@@ -249,5 +277,14 @@ export async function reviseWrittenApplication(
     },
     { version: { cause: VersionCause.REFINED, detail: revision.change } },
   );
+  // Written after the document itself: updateDocuments checks it wasn't changed meanwhile.
+  const cuts = leftOut as Trimmed | null;
+  if (cuts) {
+    if (liveGroupId) {
+      await prisma.groupResume.update({ where: { id: liveGroupId }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
+    } else {
+      await prisma.document.update({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
+    }
+  }
   return { unverified: unverifiedOf([...(resume ?? []), ...(letter ?? [])]) };
 }

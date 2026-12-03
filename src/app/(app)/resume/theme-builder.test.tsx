@@ -48,6 +48,11 @@ describe("ThemeBuilder", () => {
       "Tinted band",
     ]);
     expect(within(group("Dates")).getByRole("radio", { name: "Beside the title" })).toBeChecked();
+    expect(within(group("Links")).getByRole("radio", { name: "Labels (GitHub)" })).toBeChecked();
+    expect(within(group("Links")).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+      "Labels (GitHub)",
+      "Short addresses (github.com/name)",
+    ]);
     expect(within(group("Spacing")).getByRole("radio", { name: "Regular" })).toBeChecked();
   });
 

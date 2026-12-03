@@ -280,11 +280,17 @@
 
 .references {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: calc(var(--u) * 10);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: calc(var(--u) * var(--item-gap)) calc(var(--u) * 12);
+}
+
+.referencesSingle {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .references > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
   break-inside: avoid;
 }
 

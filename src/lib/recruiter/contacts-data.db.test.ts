@@ -1,0 +1,107 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createTestClient, resetDatabase } from "@/test/db";
+
+import {
+  countRecruiterContacts,
+  deleteAllRecruiterContacts,
+  deleteRecruiterContacts,
+  loadSavedRecruiterContacts,
+  saveRecruiterContacts,
+} from "./contacts-data";
+
+const db = vi.hoisted(() => ({ client: undefined as ReturnType<typeof createTestClient> | undefined }));
+vi.mock("@/lib/prisma", async () => {
+  const { createTestClient } = await import("@/test/db");
+  db.client = createTestClient();
+  return { prisma: db.client };
+});
+
+const prisma = () => db.client!;
+
+beforeEach(async () => {
+  await resetDatabase(prisma());
+});
+
+afterAll(() => prisma().$disconnect());
+
+describe("contacts-data", () => {
+  it("saves contacts idempotently by (company, email) and upgrades guess to found", async () => {
+    await saveRecruiterContacts([
+      { company: "Acme GmbH", name: "", email: "Jane.Doe@acme.de", source: "pattern", confidence: "guess", domain: "acme.de" },
+    ]);
+    await saveRecruiterContacts([
+      {
+        company: "Acme GmbH",
+        name: "Jane Doe",
+        role: "Recruiter",
+        email: "jane.doe@acme.de",
+        source: "hunter",
+        sourceUrl: "https://hunter.io",
+        confidence: "found",
+        domain: "acme.de",
+        mxStatus: "valid",
+      },
+    ]);
+
+    const saved = await loadSavedRecruiterContacts("Acme GmbH");
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      company: "Acme GmbH",
+      name: "Jane Doe",
+      role: "Recruiter",
+      email: "jane.doe@acme.de",
+      source: "hunter",
+      sourceUrl: "https://hunter.io",
+      confidence: "found",
+      domain: "acme.de",
+      mxStatus: "valid",
+    });
+    expect(await countRecruiterContacts()).toBe(1);
+  });
+
+  it("never returns legacy source='pattern' rows as found even if stored with confidence='found'", async () => {
+    await prisma().recruiterContact.create({
+      data: {
+        company: "Legacy Co",
+        email: "guess@legacy.de",
+        source: "pattern",
+        confidence: "found",
+        domain: "legacy.de",
+      },
+    });
+    await saveRecruiterContacts([
+      {
+        company: "Legacy Co",
+        name: "Pattern Attempt",
+        email: "other@legacy.de",
+        source: "pattern",
+        confidence: "found",
+        domain: "legacy.de",
+      },
+    ]);
+
+    const loaded = await loadSavedRecruiterContacts("Legacy Co");
+    expect(loaded).toHaveLength(2);
+    expect(loaded.every((c) => c.confidence === "guess")).toBe(true);
+  });
+
+  it("deletes individual contacts and forgets all contacts", async () => {
+    await saveRecruiterContacts([
+      { company: "Acme", name: "A", email: "a@acme.de", source: "text", confidence: "found", domain: "acme.de" },
+      { company: "Acme", name: "B", email: "b@acme.de", source: "pattern", confidence: "guess", domain: "acme.de" },
+      { company: "Beta", name: "C", email: "c@beta.de", source: "apollo", confidence: "found", domain: "beta.de" },
+    ]);
+
+    const acme = await loadSavedRecruiterContacts("Acme");
+    expect(acme).toHaveLength(2);
+
+    const removedOne = await deleteRecruiterContacts([acme[0].id]);
+    expect(removedOne).toBe(1);
+    expect(await countRecruiterContacts()).toBe(2);
+
+    const removedAll = await deleteAllRecruiterContacts();
+    expect(removedAll).toBe(2);
+    expect(await countRecruiterContacts()).toBe(0);
+  });
+});

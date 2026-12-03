@@ -29,6 +29,7 @@ let latest: ProfileData;
 function Harness() {
   const [state, setState] = useState<ProfileData>({
     basics: {} as ProfileData["basics"],
+    links: [],
     skills: [],
     languages: [],
     experience: [],

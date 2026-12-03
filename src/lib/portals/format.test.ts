@@ -58,6 +58,14 @@ describe("portal configs", () => {
     expect(problems({ ...boardsSample, maxMegabytes: 100 })).toEqual([expect.stringMatching(/^maxMegabytes: /)]);
   });
 
+  it("validates optional query-time exclude parameter specs and conditions", () => {
+    const withExclude = (exclude: object) => ({ ...jsonSample, search: { ...jsonSample.search, exclude } });
+    expect(problems(withExclude({ name: "not", join: "comma", prefix: "-", when: "keywords" }))).toEqual([]);
+    expect(problems(withExclude({ name: "not", join: "repeat" }))).toEqual([]);
+    expect(problems(withExclude({ name: "not", join: "semicolon" }))).toEqual([expect.stringContaining("search.exclude.join")]);
+    expect(problems(withExclude({ name: "not", join: "comma", when: "salary" }))).toEqual([expect.stringContaining("reads salary")]);
+  });
+
   it("keeps ids to the shape rows store", () => {
     expect(problems({ ...jsonSample, id: "sample" })).toEqual([expect.stringMatching(/^id: /)]);
   });

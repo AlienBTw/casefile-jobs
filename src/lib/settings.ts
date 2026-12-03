@@ -1,13 +1,23 @@
 import { z } from "zod";
 
 import { AiProvider, Creativity, DateFormat, PaperSize, Tone } from "@/generated/prisma/enums";
+import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { announcementFeedSchema } from "@/lib/announcements/contract";
 import { JOB_SOURCES, JSEARCH_HOSTS } from "@/lib/job-search/search";
 import { setupGuideSchema } from "@/lib/setup-guide";
 import { SCORERS } from "@/lib/scoring/scorers";
 import { startupsRefreshSchema } from "@/lib/startups/types";
-import { AGENT_MAX_SLOTS_PER_RUN } from "@/lib/agent/limits";
-import { AI_TIMEOUT_LIMITS } from "@/lib/ai/provider-options";
+import {
+  AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY,
+  AGENT_INTERVAL_DEFAULT_MINUTES,
+  AGENT_INTERVAL_MAX_MINUTES,
+  AGENT_INTERVAL_MIN_MINUTES,
+  AGENT_MAX_SLOTS_PER_RUN,
+  AGENT_PORTAL_DAILY_CAP_MAX,
+  AGENT_PORTAL_DAILY_CAP_MIN,
+  AGENT_SCHEDULE_MODES,
+} from "@/lib/agent/limits";
+import { AI_BATCH_CONCURRENCY_LIMITS, AI_BATCH_MODES, AI_TIMEOUT_LIMITS } from "@/lib/ai/provider-options";
 import { COVERS, coversFromScore, type Covers } from "@/lib/posting-coverage";
 
 /** Date styles for documents (SET-6), labelled with an example as in the prototype. */
@@ -106,6 +116,8 @@ const agentSearchRunSchema = z.object({
   searchName: z.string(),
   found: z.number().int().min(0),
   fresh: z.number().int().min(0),
+  skippedSeen: z.number().int().min(0).optional(),
+  skippedOld: z.number().int().min(0).optional(),
   error: z.string().nullable(),
   /** Since E22-8: the search it ran as, with what it found (Positions → Found by the agent). */
   postingSearchId: z.string().optional(),
@@ -127,8 +139,8 @@ const agentRunSchema = z.object({
   searches: z.array(agentSearchRunSchema).optional(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
-/** How many runs are kept: more than a day's worth, for the limit and the screen. */
-export const AGENT_RUNS_KEPT = 10;
+/** How many runs are kept: enough for 30-min intervals over 24h, for the limit and the screen. */
+export const AGENT_RUNS_KEPT = 100;
 
 /** The dashboard's daily note (E28-6, DB2): today's only, replaced the next day. */
 const dailyNoteSchema = z.object({
@@ -152,6 +164,22 @@ const settingsSchema = z.object({
   apiKeyEnc: z.string().nullable().catch(null),
   /** How long one AI request may take, in seconds (public issue 118); null for DOSSIER_AI_TIMEOUT_SECONDS's, or the provider's own. */
   aiTimeoutSeconds: z.coerce.number().int().min(AI_TIMEOUT_LIMITS.min).max(AI_TIMEOUT_LIMITS.max).nullable().catch(null),
+  /** Batch processing mode for multi-item AI tasks (JH-5 F5). */
+  aiBatchMode: z.enum(AI_BATCH_MODES).catch("auto"),
+  /** Concurrent requests for local Ollama / LM Studio in batch queue mode (1–4, default 1). */
+  aiBatchLocalConcurrency: z.coerce
+    .number()
+    .int()
+    .min(AI_BATCH_CONCURRENCY_LIMITS.local.min)
+    .max(AI_BATCH_CONCURRENCY_LIMITS.local.max)
+    .catch(AI_BATCH_CONCURRENCY_LIMITS.local.default),
+  /** Concurrent requests for hosted cloud providers in batch queue mode (1–5, default 3). */
+  aiBatchHostedConcurrency: z.coerce
+    .number()
+    .int()
+    .min(AI_BATCH_CONCURRENCY_LIMITS.hosted.min)
+    .max(AI_BATCH_CONCURRENCY_LIMITS.hosted.max)
+    .catch(AI_BATCH_CONCURRENCY_LIMITS.hosted.default),
   creativity: z.enum(Creativity).catch(Creativity.BALANCED),
   /** "Never invent experience" (SET-4). */
   strict: flag(true),
@@ -160,12 +188,14 @@ const settingsSchema = z.object({
   paper: z.enum(PaperSize).catch(PaperSize.A4),
   dateFormat: z.enum(DateFormat).catch(DateFormat.DAY_MONTH_YEAR),
   defaultTone: z.enum(Tone).catch(Tone.WARM),
-  /** Language for generated documents; null means "the posting's language" (SET-7). */
-  docLanguage: z.string().nullable().catch(null),
+  /** Language for generated documents; defaults to English (SET-7). */
+  docLanguage: z.string().trim().min(1).catch(DEFAULT_DOCUMENT_LANGUAGE),
   /** Languages added with "Other language…", kept in the list. */
   customLanguages: stringList.catch([]),
   fileNamePattern: z.string().catch("{name} – {company} – {doc}"),
-  includeRefs: flag(false),
+  includeRefs: flag(true),
+  /** Opt-in ATS-safe single-column mode for resumes and exported PDFs; preserves theme margins and Fit to one page. */
+  atsMode: flag(false),
   /** What New application writes unless chosen there (#367). */
   documentsToWrite: z.enum(DOCUMENTS_TO_WRITE).catch("both"),
   nightlyBackup: flag(true),
@@ -227,11 +257,22 @@ const settingsSchema = z.object({
   openrouterScoringKeyEnc: z.string().nullable().catch(null),
   /** The OpenRouter model that scores; null for the default (OPENROUTER_SCORING_MODEL). */
   openrouterScoringModel: z.string().trim().min(1).max(200).nullable().catch(null),
-  // Job agent (E16): recurring searches, run once a day. Off until turned on.
+  // Job agent (E16): recurring searches, daily or on an interval. Off until turned on.
   // It asks the source in Settings → Job search, with its key.
   agentEnabled: flag(false),
-  /** The hour of the day it runs, in the user's time zone. */
+  /** Whether the agent runs once a day at `agentHour` or every `agentIntervalMinutes`. */
+  agentScheduleMode: z.enum(AGENT_SCHEDULE_MODES).catch("daily"),
+  /** The hour of the day it runs in daily mode, in the user's time zone. */
   agentHour: z.coerce.number().int().min(0).max(23).catch(7),
+  /** Minutes between scheduled runs in interval mode (30–1440). */
+  agentIntervalMinutes: z.coerce.number().int().min(AGENT_INTERVAL_MIN_MINUTES).max(AGENT_INTERVAL_MAX_MINUTES).catch(AGENT_INTERVAL_DEFAULT_MINUTES),
+  /** Rolling 24-hour request cap per portal (1–144, default 24). */
+  agentMaxRequestsPerPortalPerDay: z.coerce
+    .number()
+    .int()
+    .min(AGENT_PORTAL_DAILY_CAP_MIN)
+    .max(AGENT_PORTAL_DAILY_CAP_MAX)
+    .catch(AGENT_DEFAULT_SOURCE_REQUESTS_PER_DAY),
   /** The 0–100 minimum from before coverage (E32-2); it gives agentCovers until that's set. */
   agentMinScore: z.coerce.number().int().min(0).max(100).catch(70),
   /** How much of a posting's requirements the profile must cover for the queue (E32-2); null follows agentMinScore. */
@@ -324,6 +365,11 @@ const settingsSchema = z.object({
   portalNotices: json(z.record(z.string(), z.string())).catch({}),
   notificationsDay: z.string().nullable().catch(null),
   notifiedVersion: z.string().nullable().catch(null),
+  /** Pairs of posting keys ("SOURCE:externalId") manually split with "Not the same job", so scans and backfills never re-merge them. */
+  splitPostingPairs: json(z.array(z.tuple([z.string(), z.string()]))).catch([]),
+  // Recruiter contact finder BYOK keys (Feature 5); encrypted like API keys and never exported.
+  hunterKeyEnc: z.string().nullable().catch(null),
+  apolloKeyEnc: z.string().nullable().catch(null),
 });
 export type SettingsData = z.output<typeof settingsSchema>;
 

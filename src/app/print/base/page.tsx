@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { ResumeDocument } from "@/components/documents/resume-document";
-import { DocumentKind } from "@/generated/prisma/enums";
+import { DocumentKind, ThemeLayout } from "@/generated/prisma/enums";
 import { printBasePath } from "@/lib/pdf/pages";
 import { verifyPrintAccess } from "@/lib/pdf/print-access";
 import { printMetadata } from "@/lib/pdf/print-title";
@@ -34,7 +34,17 @@ export default async function PrintBaseResumePage({ searchParams }: PageProps<"/
   return (
     <>
       <style>{printCss(theme, settings.paper, fit)}</style>
-      <ResumeDocument theme={theme} profile={profile} paper={settings.paper} includeReferences={settings.includeRefs} sections={own.resumeSections} language={own.resumeLanguage} fit={fit} />
+      <ResumeDocument
+        theme={theme}
+        profile={profile}
+        paper={settings.paper}
+        layout={settings.atsMode ? ThemeLayout.SINGLE : undefined}
+        atsMode={settings.atsMode}
+        includeReferences={settings.includeRefs}
+        sections={own.resumeSections}
+        language={own.resumeLanguage}
+        fit={fit}
+      />
     </>
   );
 }

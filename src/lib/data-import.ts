@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { LinkStyle } from "@/generated/prisma/enums";
 import { encryptApiKey } from "@/lib/ai/api-key";
 import { agentSearchInputSchema, legacyAgentQuery, MAX_AGENT_SEARCHES } from "@/lib/agent/search";
 import { lockAgentSearches } from "@/lib/agent/searches";
@@ -11,18 +12,26 @@ import { moveAgentFinds } from "@/lib/agent/move-in";
 import { builtInPortal } from "@/lib/portals/built-in";
 import { parsePortalConfig } from "@/lib/portals/format";
 import { loadInstalledPortals } from "@/lib/portals/installed";
-import { fillMatchKeys, movePastSearches } from "@/lib/library";
+import { fillMatchKeys, movePastSearches, rescanMerges } from "@/lib/library";
 import { isOwnBasic } from "@/lib/profile";
 import { PROFILE_SETTING_KEYS } from "@/lib/profile-settings";
 import { DEFAULT_PROFILE_NAME } from "@/lib/profiles";
 import { encryptSecret, JOB_SOURCE_KEY, NOTIFICATION_SECRET } from "@/lib/secrets";
 import { newWebhookSecret } from "@/lib/notifications/store";
+import { MAX_PROFILE_LINKS, validateProfileLinkLabel, validateProfileLinkUrl } from "@/lib/web-link";
 
 // Restoring from an export file (E10-6, SET-10): everything is replaced in
 // one transaction, so a failure changes nothing. The caller backs up the
 // current data first.
 
-export type ImportSummary = { applications: number; roles: number; skills: number; themes: number; notes: number };
+export type ImportSummary = {
+  applications: number;
+  roles: number;
+  skills: number;
+  themes: number;
+  notes: number;
+  profileDocuments: number;
+};
 
 /** Reads an export file, or says in plain words why it can't be used. */
 export function parseExport(text: string): { ok: true; data: DossierExport } | { ok: false; error: string } {
@@ -59,19 +68,21 @@ export function summarizeExport(data: DossierExport): ImportSummary {
     skills: data.profile.skills.length,
     themes: data.themes.length,
     notes: data.applications.reduce((count, application) => count + application.notes.length, 0),
+    profileDocuments: data.profileDocuments.length,
   };
 }
 
 /** What the database holds now, the same way. */
 export async function currentSummary(db: PrismaClient): Promise<ImportSummary> {
-  const [applications, roles, skills, themes, notes] = await Promise.all([
+  const [applications, roles, skills, themes, notes, profileDocuments] = await Promise.all([
     db.application.count(),
     db.experience.count(),
     db.skill.count(),
     db.theme.count({ where: { builtIn: false } }),
     db.note.count(),
+    db.profileDocument.count(),
   ]);
-  return { applications, roles, skills, themes, notes };
+  return { applications, roles, skills, themes, notes, profileDocuments };
 }
 
 /** A copy of `value` without `keys`. */
@@ -116,12 +127,43 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
     if (!parsed.success) throw new ActionError(`That export has an invalid Agent search: ${parsed.error.issues[0].message}`);
     return { ...search, ...parsed.data };
   });
+  const LEGACY_LINK_FIELDS = [
+    ["website", "Website"],
+    ["linkedin", "LinkedIn"],
+    ["github", "GitHub"],
+  ] as const;
+  const legacyLinkKeys = new Set<string>(LEGACY_LINK_FIELDS.map(([key]) => key));
+
+  // Validate profile links before deleting anything. Schema <= 16 exports migrate non-empty website/linkedin/github fields.
+  const rawLinks =
+    profile.links.length > 0 || data.schemaVersion >= 17
+      ? profile.links
+      : LEGACY_LINK_FIELDS.flatMap(([key, label]) => {
+          const url = profile.fields.find((entry) => entry.key === key)?.value.trim() ?? "";
+          if (!url) return [];
+          const check = validateProfileLinkUrl(url);
+          if (!check.ok) return [];
+          return [{ id: `migrated-${key}`, label, url: check.value, sort: 0, createdAt: data.exportedAt, updatedAt: data.exportedAt }];
+        }).map((entry, sort) => ({ ...entry, sort }));
+
+  if (rawLinks.length > MAX_PROFILE_LINKS) {
+    throw new ActionError(`Keep at most ${MAX_PROFILE_LINKS} links in your profile.`);
+  }
+  const importedLinks = rawLinks.map((entry) => {
+    const labelCheck = validateProfileLinkLabel(entry.label);
+    if (!labelCheck.ok) throw new ActionError(`That export has an invalid link label: ${labelCheck.error}`);
+    const urlCheck = validateProfileLinkUrl(entry.url);
+    if (!urlCheck.ok) throw new ActionError(`That export has an invalid link address: ${urlCheck.error}`);
+    return { ...entry, label: labelCheck.value, url: urlCheck.value };
+  });
+
   await db.$transaction(
     async (tx) => {
       await lockAgentSearches(tx);
       // Out with the old. Applications take their history, documents, chat,
       // notes and jobs along; the other jobs (a resume import, postings read
       // for applications never created) hold the old data too.
+      await tx.aiBatch.deleteMany();
       await tx.job.deleteMany();
       await tx.posting.deleteMany();
       await tx.postingSearch.deleteMany();
@@ -138,6 +180,9 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       // Mail from Gmail belongs to the applications being replaced; the next check fetches what's still relevant.
       await tx.emailMessage.deleteMany();
       await tx.application.deleteMany();
+      await tx.groupResume.deleteMany();
+      await tx.profileDocument.deleteMany();
+      await tx.recruiterContact.deleteMany();
       // Every profile, and with it its own rows (E24-1).
       await tx.profile.deleteMany();
       await tx.experience.deleteMany();
@@ -145,6 +190,7 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.skill.deleteMany();
       await Promise.all([
         tx.profileField.deleteMany(),
+        tx.profileLink.deleteMany(),
         tx.language.deleteMany(),
         tx.education.deleteMany(),
         tx.certification.deleteMany(),
@@ -165,7 +211,8 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       const first = [...profiles].sort((a, b) => a.sort - b.sort || a.createdAt.getTime() - b.createdAt.getTime())[0].id;
       const own = <T extends { profileId?: string }>(row: T) => ({ ...row, profileId: row.profileId && known.has(row.profileId) ? row.profileId : first });
 
-      await tx.profileField.createMany({ data: profile.fields.filter((field) => !isOwnBasic(field.key)) });
+      await tx.profileField.createMany({ data: profile.fields.filter((field) => !isOwnBasic(field.key) && !legacyLinkKeys.has(field.key)) });
+      if (importedLinks.length > 0) await tx.profileLink.createMany({ data: importedLinks });
       await tx.skill.createMany({ data: profile.skills.map(own) });
       await tx.language.createMany({ data: profile.languages });
       await tx.experience.createMany({ data: profile.experience.map((entry) => own(omit(entry, "skillIds"))) });
@@ -183,7 +230,10 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.publication.createMany({ data: profile.publications.map(own) });
       await tx.reference.createMany({ data: profile.references.map(own) });
       await tx.fact.createMany({ data: profile.facts });
-      await tx.theme.createMany({ data: themes.map((theme) => ({ ...theme, builtIn: false })) });
+      if (data.profileDocuments.length > 0) {
+        await tx.profileDocument.createMany({ data: data.profileDocuments });
+      }
+      await tx.theme.createMany({ data: themes.map((theme) => ({ ...theme, linkStyle: theme.linkStyle ?? LinkStyle.LABEL, builtIn: false })) });
       await tx.setting.createMany({
         data: settings.filter(
           (setting) => setting.key !== "agentQuery" && !SECRET_SETTINGS.includes(setting.key) && !INSTALL_SETTINGS.includes(setting.key) && !isProfileSetting(setting.key),
@@ -194,11 +244,40 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await moveJobSettings(tx);
 
       const themeIds = new Set((await tx.theme.findMany({ select: { id: true } })).map((theme) => theme.id));
+      const groupResumes = data.groupResumes ?? [];
+      await tx.groupResume.createMany({
+        data: groupResumes.map((group) => ({
+          ...omit(group, "versions"),
+          profileId: group.profileId && known.has(group.profileId) ? group.profileId : null,
+          themeId: group.themeId && themeIds.has(group.themeId) ? group.themeId : null,
+          units: (group.units ?? []) as Prisma.InputJsonValue,
+          trimmed: json(group.trimmed),
+          sections: json(group.sections),
+        })),
+      });
+      await tx.groupResumeVersion.createMany({
+        data: groupResumes.flatMap((group) =>
+          (group.versions ?? []).map((version) => ({
+            ...version,
+            groupResumeId: group.id,
+            units: (version.units ?? []) as Prisma.InputJsonValue,
+          })),
+        ),
+      });
+      const groupIds = new Set(groupResumes.map((group) => group.id));
+      await tx.recruiterContact.createMany({
+        data: (data.recruiterContacts ?? []).map((c) => ({
+          ...c,
+          confidence: c.source === "pattern" ? "guess" : c.confidence,
+        })),
+      });
       await tx.application.createMany({
         data: applications.map((application) => ({
-          ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote"),
+          ...omit(application, "events", "documents", "messages", "notes", "facts", "knownGaps", "interviews", "offer", "userNote", "attachments"),
           // Its profile is one of the file's, or the first (E24-6).
           profileId: application.profileId && known.has(application.profileId) ? application.profileId : null,
+          groupResumeId: application.groupResumeId && groupIds.has(application.groupResumeId) ? application.groupResumeId : null,
+          frozenGroupResume: json(application.frozenGroupResume),
           extracted: json(application.extracted),
           match: json(application.match),
           sections: json(application.sections),
@@ -255,6 +334,21 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       await tx.knownGap.createMany({
         data: applications.flatMap((application) => application.knownGaps.map((gap) => ({ ...gap, applicationId: application.id }))),
       });
+      const importedDocIds = new Set(data.profileDocuments.map((doc) => doc.id));
+      const seenAttachments = new Set<string>();
+      await tx.applicationAttachment.createMany({
+        data: applications.flatMap((application) =>
+          (application.attachments ?? [])
+            .filter((att) => {
+              if (!importedDocIds.has(att.documentId)) return false;
+              const key = `${application.id}:${att.documentId}`;
+              if (seenAttachments.has(key)) return false;
+              seenAttachments.add(key);
+              return true;
+            })
+            .map((att) => ({ ...att, applicationId: application.id })),
+        ),
+      });
       // A posting's application that isn't in the file leaves it unlinked.
       const applicationIds = new Set(applications.map((application) => application.id));
       await tx.posting.createMany({
@@ -309,6 +403,8 @@ export async function importExport(db: PrismaClient, data: DossierExport): Promi
       });
       // A file from before E22-8 kept what the agent found apart from Positions: into the library, once.
       await moveAgentFinds(tx);
+      // Merge any unmerged duplicate postings in the imported data, respecting splitPostingPairs.
+      await rescanMerges(tx);
       // Startups (#222) with what the user did with them; an application that isn't in the file leaves one unlinked.
       await tx.startup.createMany({
         data: startups.map((startup) => ({

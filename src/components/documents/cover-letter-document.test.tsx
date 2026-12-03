@@ -7,11 +7,12 @@ import { BUILT_IN_THEMES } from "@/lib/themes";
 import { CoverLetterDocument } from "./cover-letter-document";
 
 const editorial = BUILT_IN_THEMES[0];
-const { basics } = demoProfile();
+const { basics, links } = demoProfile();
 const letter = {
   theme: editorial,
   paper: "A4",
   basics,
+  links,
   units: demoLetterUnits(),
   company: "Ledgerly",
   location: "Amsterdam",
@@ -30,11 +31,19 @@ describe("CoverLetterDocument", () => {
     render(<CoverLetterDocument {...letter} dateFormat="MONTH_DAY_YEAR" tone="FORMAL" />);
     const page = screen.getByRole("article", { name: "Cover letter" });
     expect(page).toHaveTextContent(/^Jane Doejane\.doe@example\.com/);
+    expect(screen.getByRole("link", { name: "Website" })).toHaveAttribute("href", "https://example.com/");
+    expect(screen.getByRole("link", { name: "LinkedIn" })).toHaveAttribute("href", "https://linkedin.com/in/janedoe-example");
     expect(screen.getByText("September 27, 2026")).toBeInTheDocument();
     expect(screen.getByText("Ledgerly · Hiring team")).toBeInTheDocument();
     expect(screen.getByText("Dear Ledgerly team,")).toBeInTheDocument();
     expect(page.querySelectorAll("[data-unit^='paragraph:']")).toHaveLength(4);
     expect(page).toHaveTextContent(/Kind regards,Jane Doe$/);
+  });
+
+  it("shows short addresses on cover letters when linkStyle is ADDRESS", () => {
+    render(<CoverLetterDocument {...letter} theme={{ ...editorial, linkStyle: "ADDRESS" }} />);
+    expect(screen.getByRole("link", { name: "example.com" })).toHaveAttribute("href", "https://example.com/");
+    expect(screen.getByRole("link", { name: "linkedin.com/in/janedoe-example" })).toHaveAttribute("href", "https://linkedin.com/in/janedoe-example");
   });
 
   it("puts the sender on the banner of a banner theme, in a single column whatever the theme's layout", () => {

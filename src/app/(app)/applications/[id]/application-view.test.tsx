@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setAtsMode } from "@/app/(app)/actions";
 import { toast } from "@/components/toast";
 import { copyText } from "@/lib/copy-text";
 import { demoLetterUnits, demoProfile, demoResumeUnits } from "@/lib/demo-profile";
@@ -13,6 +14,8 @@ import type { JobView } from "@/lib/jobs/runner";
 
 import {
   addMatchSkill,
+  assignGroup,
+  leaveGroup,
   markKnownGap,
   addNote,
   deleteNote,
@@ -42,6 +45,7 @@ import {
 } from "./actions";
 import { ApplicationView, letterPlaces, type ApplicationViewProps } from "./application-view";
 
+vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
 vi.mock("./actions", () => ({
   setApplicationTheme: vi.fn(async () => ({ ok: true, data: null })),
   setFollowThemeLayout: vi.fn(async () => ({ ok: true, data: null })),
@@ -76,6 +80,10 @@ vi.mock("./actions", () => ({
   startCheckingRequirements: vi.fn(async () => ({ ok: true, data: "check-1" })),
   undoEmailRewrite: vi.fn(async () => ({ ok: true, data: null })),
   stopWritingApplication: vi.fn(async () => ({ ok: true, data: null })),
+  leaveGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: "grp-1", groupName: "Junior AI Engineer" } })),
+  assignGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: null } })),
+  createGroupFromApplication: vi.fn(async () => ({ ok: true, data: { id: "grp-new" } })),
+  setApplicationFitToPage: vi.fn(async () => ({ ok: true, data: null })),
 }));
 vi.mock("@/lib/copy-text", () => ({ copyText: vi.fn(async () => true) }));
 vi.mock("@/lib/jobs/actions", () => ({ retry: vi.fn(async () => ({ ok: true, data: null })) }));
@@ -1508,5 +1516,129 @@ describe("writing a new application's documents (E31-5)", () => {
     render(<ApplicationView {...props} resume={null} letter={null} writingApplication={writing} />);
     report({ id: "write-1", type: "write-application", status: "FAILED", error: "The model took too long to answer." });
     expect(toast).toHaveBeenCalledWith("The model took too long to answer. What's written stays: write the rest from here.");
+  });
+});
+
+describe("group resume indicators on ApplicationView", () => {
+  it("shows live group banner and allows leaving the group with Undo", async () => {
+    const user = userEvent.setup();
+    render(
+      <ApplicationView
+        {...props}
+        resumeSource={{ kind: "group-live", groupResumeId: "grp-1", groupName: "Junior AI Engineer", liveMemberCount: 3 }}
+      />,
+    );
+    expect(screen.getByText(/Shared resume:/)).toBeInTheDocument();
+    expect(screen.getByText(/live across 3 unsent drafts/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+    expect(leaveGroup).toHaveBeenCalledWith({ id: "app-1" });
+    expect(assignGroup).not.toHaveBeenCalled();
+  });
+
+  it("shows frozen snapshot banner and keeps submitted resume read-only", () => {
+    render(
+      <ApplicationView
+        {...props}
+        sent={true}
+        resumeSource={{ kind: "group-frozen", groupResumeId: "grp-1", groupName: "Junior AI Engineer", frozenAt: "2026-11-24T10:00:00.000Z" }}
+      />,
+    );
+    expect(screen.getByText("Tailored resume · Frozen snapshot")).toBeInTheDocument();
+    expect(screen.getByText(/captured 2026-11-24/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Edit/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("ATS readiness panel on ApplicationView", () => {
+  it("opens the ATS readiness panel with keyword coverage and toggles ATS-safe single-column mode", async () => {
+    const user = userEvent.setup();
+    const match: ApplicationViewProps["match"] = {
+      items: [
+        { requirement: "Figma", result: "covered", skill: "Figma", experienceIds: ["e2"], note: "Used at Fieldnote" },
+        { requirement: "Kubernetes", result: "gap", skill: null, experienceIds: [], note: null, addable: "Kubernetes" },
+      ],
+    };
+    const requirements: ApplicationViewProps["requirements"] = [
+      { text: "Strong Figma skills", kind: "skill", skill: "Figma", years: null, language: null },
+      { text: "Kubernetes", kind: "skill", skill: "Kubernetes", years: null, language: null },
+    ];
+    render(
+      <ApplicationView
+        {...props}
+        application={{ ...props.application, followThemeLayout: true }}
+        resume={{ ...props.resume!, theme: theme("modern") }}
+        match={match}
+        requirements={requirements}
+      />,
+    );
+
+    const atsBtn = screen.getByRole("button", { name: /ATS ·/ });
+    expect(atsBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(atsBtn);
+    expect(atsBtn).toHaveAttribute("aria-expanded", "true");
+
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
+    expect(screen.getByText(/Keyword coverage/)).toBeInTheDocument();
+    expect(screen.getByText("Matched in resume (1)")).toBeInTheDocument();
+    expect(screen.getByText("Not in your profile (1 gap)")).toBeInTheDocument();
+
+    const toggle = screen.getByRole("switch", { name: "ATS-safe single-column mode" });
+    await user.click(toggle);
+    expect(setAtsMode).toHaveBeenCalledWith({ enabled: true });
+    expect(screen.getByText("Linear single-column layout")).toBeInTheDocument();
+  });
+
+  it("docks the ATS summary panel outside the composer container so the dock cannot overlap it, and closes via button or Escape", async () => {
+    const user = userEvent.setup();
+    render(<ApplicationView {...props} initialAtsOpen={true} />);
+
+    const atsHeading = screen.getByRole("heading", { name: "ATS readiness" });
+    const atsAside = atsHeading.closest("[data-ats-panel]");
+    expect(atsAside).not.toBeNull();
+
+    const composerSection = screen.getByRole("region", { name: "Composer" });
+    // Composer's floating wrapper is `position: absolute` inside `[--composer-space:15rem]`;
+    // the ATS summary aside must be a sibling outside that container so they never overlap.
+    const composerCanvasWrapper = composerSection.closest('[class*="--composer-space"]');
+    expect(composerCanvasWrapper).not.toBeNull();
+    expect(composerCanvasWrapper!.contains(atsAside)).toBe(false);
+    expect(atsAside!.contains(composerSection)).toBe(false);
+
+    const closeBtn = within(atsAside as HTMLElement).getByRole("button", { name: "Close ATS readiness summary" });
+    closeBtn.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("heading", { name: "ATS readiness" })).not.toBeInTheDocument();
+
+    const atsTrigger = screen.getByRole("button", { name: /ATS ·/ });
+    expect(atsTrigger).toHaveFocus();
+    await user.click(atsTrigger);
+    expect(screen.getByRole("heading", { name: "ATS readiness" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close ATS readiness summary" }));
+    expect(screen.queryByRole("heading", { name: "ATS readiness" })).not.toBeInTheDocument();
+  });
+
+  it("shows inline ATS indicator on affected units and updates ATS suggestions live while editing", async () => {
+    const user = userEvent.setup();
+    const unitsWithAtsIssue = demoResumeUnits().map((u) =>
+      u.id === "summary" ? { ...u, text: "<b>Calm\u200B designer</b>" } : u,
+    );
+    render(<ApplicationView {...props} resume={{ ...props.resume!, units: unitsWithAtsIssue }} />);
+
+    const badge = screen.getByRole("button", { name: /ATS .* for Summary/ });
+    await user.click(badge);
+    expect(screen.getByText("ATS check · Summary")).toBeInTheDocument();
+    expect(screen.getByText("Hidden zero-width characters detected")).toBeInTheDocument();
+
+    const summaryUnit = screen.getByRole("group", { name: "Summary" });
+    await user.click(within(summaryUnit).getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "Edit Summary" });
+    const inlineBanner = screen.getByRole("region", { name: "ATS suggestions for Summary" });
+    expect(inlineBanner).toHaveTextContent("Hidden zero-width characters detected");
+    expect(inlineBanner).toHaveTextContent("ATS-unsafe HTML, table, or multi-tab formatting");
+
+    await user.clear(editor);
+    await user.type(editor, "Senior product designer focused on usable workflows.");
+    expect(screen.queryByRole("region", { name: "ATS suggestions for Summary" })).not.toBeInTheDocument();
   });
 });

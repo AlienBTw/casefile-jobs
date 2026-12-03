@@ -7,9 +7,11 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import type { z } from "zod";
 
+import { Prisma } from "@/generated/prisma/client";
 import { DocumentKind } from "@/generated/prisma/enums";
 import { extractedSchema, trimmedSchema, unitsSchema, type Trimmed, type Unit } from "@/lib/application-data";
 import { frozenProfile, readFrozenCopy } from "@/lib/frozen-copy";
+import { readFrozenGroupResume } from "@/lib/group-resumes";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
 import { sectionLayoutSchema } from "@/lib/resume-sections";
@@ -28,6 +30,7 @@ export const loadApplication = cache(async (id: string) => {
     where: { id },
     include: {
       documents: { include: { theme: { select: THEME_FIELDS }, _count: { select: { versions: true } } } },
+      groupResume: { include: { theme: { select: THEME_FIELDS }, _count: { select: { versions: true } } } },
       messages: { orderBy: { createdAt: "asc" } },
       notes: true,
       events: { select: { id: true, to: true, at: true } },
@@ -56,7 +59,13 @@ export function calendarDay(date = new Date()): Date {
 }
 
 /** A tailored document's units and the theme it's shown in, with what was left out to fit its page limit. */
-export type DocumentData = { units: Unit[]; theme: ThemeData; trimmed?: Trimmed };
+export type DocumentData = { units: Unit[]; theme: ThemeData; trimmed?: Trimmed; fitToPage?: boolean };
+
+/** Where an application's resume comes from: its own copy, a live group resume, or a frozen snapshot captured on send. */
+export type ResumeSource =
+  | { kind: "own" }
+  | { kind: "group-live"; groupResumeId: string; groupName: string; liveMemberCount: number }
+  | { kind: "group-frozen"; groupResumeId: string | null; groupName: string; frozenAt: string };
 
 /**
  * An application's tailored documents with everything needed to draw them,
@@ -78,6 +87,47 @@ export async function loadDocuments(id: string) {
     const frozenTheme = kind === DocumentKind.EMAIL ? null : copy?.themes[kind];
     return document && units ? { units, theme: frozenTheme ?? document.theme ?? baseTheme, ...(trimmed?.length ? { trimmed } : {}) } : null;
   };
+  const frozenGroup = readFrozenGroupResume(application.frozenGroupResume);
+  let resume: DocumentData | null;
+  let resumeSource: ResumeSource = { kind: "own" };
+  if (frozenGroup) {
+    const frozenGroupTheme = copy?.themes.RESUME ?? (frozenGroup.themeId ? await loadTheme(frozenGroup.themeId) : null) ?? baseTheme;
+    resume = {
+      units: frozenGroup.units,
+      theme: frozenGroupTheme,
+      ...(frozenGroup.trimmed?.length ? { trimmed: frozenGroup.trimmed } : {}),
+      fitToPage: frozenGroup.fitToPage,
+    };
+    resumeSource = {
+      kind: "group-frozen",
+      groupResumeId: application.groupResumeId,
+      groupName: frozenGroup.groupName,
+      frozenAt: frozenGroup.frozenAt,
+    };
+  } else if (application.groupResume && application.sentAt === null) {
+    const group = application.groupResume;
+    const units = readJson(unitsSchema, group.units);
+    const trimmed = readJson(trimmedSchema, group.trimmed);
+    const liveMemberCount = await prisma.application.count({
+      where: { groupResumeId: group.id, sentAt: null, frozenGroupResume: { equals: Prisma.DbNull } },
+    });
+    resume = units
+      ? {
+          units,
+          theme: copy?.themes.RESUME ?? group.theme ?? baseTheme,
+          ...(trimmed?.length ? { trimmed } : {}),
+          fitToPage: group.fitToPage,
+        }
+      : null;
+    resumeSource = {
+      kind: "group-live",
+      groupResumeId: group.id,
+      groupName: group.name,
+      liveMemberCount,
+    };
+  } else {
+    resume = documentData(DocumentKind.RESUME);
+  }
   const extracted = readJson(extractedSchema, application.extracted);
   const ownSections = readJson(sectionLayoutSchema, application.sections);
   const sections = ownSections ?? own.resumeSections;
@@ -92,12 +142,13 @@ export async function loadDocuments(id: string) {
     /** The Base resume's theme, which a document without its own uses. */
     baseThemeId: own.baseThemeId,
     extracted,
-    resume: documentData(DocumentKind.RESUME),
+    resume,
+    resumeSource,
     letter: documentData(DocumentKind.COVER_LETTER),
     /** The email's units, once it's been written (Email tab). */
     email: documentData(DocumentKind.EMAIL)?.units ?? null,
-    /** Settings → "Include references", when the posting asks for them (SET-9). */
-    includeReferences: (copy ? copy.includeReferences : settings.includeRefs && extracted?.asksForReferences === true) || sections.withReferences === true,
+    /** Settings → "Include references" (SET-9), or added by hand via Sections. */
+    includeReferences: (copy ? copy.includeReferences : settings.includeRefs) || sections.withReferences === true,
     /** Its sections' order and which are off: its own, or the base resume's (#297). */
     sections,
     ownSections: ownSections !== null,

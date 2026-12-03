@@ -25,17 +25,16 @@ export const BASICS_LABELS: Record<BasicsField, string> = {
   email: "Email",
   phone: "Phone",
   dob: "Date of birth",
-  website: "Website",
   address: "Street address",
   city: "City",
   country: "Country",
-  linkedin: "LinkedIn",
-  github: "GitHub",
   summary: "About you",
 };
 
 export const importedProfileSchema = z.object({
   basics: z.partialRecord(z.enum(BASICS_FIELDS), z.string()),
+  /** Personal links extracted from the resume (#87, #140). Absent in earlier readings. */
+  links: z.array(z.object({ label: z.string(), url: z.string() })).default([]),
   skills: z.array(z.object({ name: z.string(), found: z.boolean() })),
   languages: z.array(z.object({ name: z.string(), level: z.enum(LanguageLevel), levelGiven: z.boolean() })),
   experience: z.array(

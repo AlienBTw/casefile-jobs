@@ -8,8 +8,19 @@ vi.mock("@/lib/profiles", () => ({
   listProfiles: async () => [{ id: "first", name: "My profile" }],
   profileNamed: async () => ({ id: "first", name: "My profile" }),
 }));
-const db = vi.hoisted(() => ({ postingSearch: { findUnique: vi.fn() }, postingFind: { findMany: vi.fn() }, postingScore: { upsert: vi.fn() } }));
-vi.mock("@/lib/prisma", () => ({ prisma: db }));
+const db = vi.hoisted(() => ({
+  posting: { findUnique: vi.fn() },
+  postingSearch: { findUnique: vi.fn() },
+  postingFind: { findMany: vi.fn() },
+  postingScore: { upsert: vi.fn() },
+  resetOauth: () => {},
+}));
+vi.mock("@/lib/prisma", async () => {
+  const { memoryConnectorOauth } = await import("@/test/memory-connector-oauth");
+  const oauth = memoryConnectorOauth();
+  db.resetOauth = () => oauth.reset();
+  return { prisma: { ...db, ...oauth } };
+});
 vi.mock("@/lib/ai/config", () => ({ isAiUsable: async () => false }));
 vi.mock("@/lib/profile-data", async () => {
   const { demoProfile } = await import("@/lib/demo-profile");
@@ -29,11 +40,15 @@ import { GET, POST } from "./route";
 
 const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
 
-async function accessToken(): Promise<string> {
+async function tokenPair() {
   const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
   const verifier = "v".repeat(50);
   const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(verifier), resource: "" });
-  return (await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier })).access_token;
+  return exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier });
+}
+
+async function accessToken(): Promise<string> {
+  return (await tokenPair()).access_token;
 }
 
 const call = (body: unknown, token?: string) =>
@@ -51,7 +66,9 @@ const call = (body: unknown, token?: string) =>
   );
 
 /** The answer to one JSON-RPC call, whether it came as JSON or as one server-sent event. */
-async function answer(response: Response): Promise<{ result?: { content?: { text: string }[]; isError?: boolean; tools?: { name: string }[]; serverInfo?: unknown }; error?: unknown }> {
+async function answer(
+  response: Response,
+): Promise<{ result?: { content?: { text: string }[]; isError?: boolean; tools?: { name: string; annotations?: { readOnlyHint?: boolean } }[]; serverInfo?: unknown }; error?: unknown }> {
   const body = await response.text();
   const data = body.trimStart().startsWith("{") ? body : body.split("\n").find((line) => line.startsWith("data: "))!.slice("data: ".length);
   return JSON.parse(data);
@@ -65,6 +82,7 @@ const tool = async (name: string, args: Record<string, unknown>) => {
 beforeEach(() => {
   settings.connectorEnabledAt = "2026-10-23T09:00:00.000Z";
   searches.ran = [];
+  db.resetOauth();
 });
 
 describe("the Claude connector at /api/mcp (#221)", () => {
@@ -72,6 +90,7 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     const token = await accessToken();
     settings.connectorEnabledAt = null;
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, token)).status).toBe(404);
+    expect((await call({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } }, token)).status).toBe(404);
     expect((await GET(new Request("https://dossier.example/api/mcp"))).status).toBe(404);
   });
 
@@ -79,9 +98,13 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     const response = await call({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(response.status).toBe(401);
     expect(response.headers.get("www-authenticate")).toBe(
-      'Bearer resource_metadata="https://dossier.example/.well-known/oauth-protected-resource/api/mcp", scope="dossier"',
+      'Bearer resource_metadata="https://dossier.example/.well-known/oauth-protected-resource/api/mcp", scope="dossier dossier:read dossier:write"',
     );
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "not-a-token")).status).toBe(401);
+    expect((await call({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } })).status).toBe(401);
+    expect((await call({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } }, "not-a-token")).status).toBe(401);
+    const { refresh_token } = await tokenPair();
+    expect((await call({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "list_agent_candidates", arguments: {} } }, refresh_token)).status).toBe(401);
   });
 
   it("answers MCP with Casefile Jobs' tools once signed in, and none that delete, archive or send", async () => {
@@ -109,6 +132,7 @@ describe("the Claude connector at /api/mcp (#221)", () => {
       "set_application_status",
       "update_application",
     ]);
+    expect(result?.tools?.find((entry) => entry.name === "list_agent_candidates")?.annotations).toMatchObject({ readOnlyHint: true });
   });
 
   it("gives Claude the profile without contact details", async () => {
@@ -138,6 +162,32 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     expect(searches.ran.at(-1)).toMatchObject({ keywords: "data analyst", experience: "junior" });
     expect(JSON.parse(text)).toMatchObject({ searched: "data analyst in Netherlands (remote only, entry level)" });
     expect((await tool("search_jobs", { keywords: "data analyst", experience: "principal" })).isError).toBe(true);
+  });
+
+  it("passes exclude_keywords to runSearch, updates searchedLine, and rejects invalid excludes", async () => {
+    const { isError, text } = await tool("search_jobs", {
+      keywords: "software engineer",
+      country: "de",
+      exclude_keywords: [" senior manager ", "Senior Manager", "C++"],
+    });
+    expect(isError).toBe(false);
+    expect(searches.ran.at(-1)).toMatchObject({
+      keywords: "software engineer",
+      country: "de",
+      excludeKeywords: ["senior manager", "C++"],
+    });
+    expect(JSON.parse(text)).toMatchObject({
+      searched: `software engineer in ${demoProfile().basics.city} (minus senior manager, C++)`,
+    });
+
+    expect(await tool("search_jobs", { keywords: "engineer", exclude_keywords: ["   "] })).toMatchObject({ isError: true });
+    expect(await tool("search_jobs", { keywords: "engineer", exclude_keywords: ["x".repeat(51)] })).toMatchObject({ isError: true });
+    expect(
+      await tool("search_jobs", {
+        keywords: "engineer",
+        exclude_keywords: Array.from({ length: 26 }, (_, i) => `term${i}`),
+      }),
+    ).toMatchObject({ isError: true });
   });
 
   it("asks Claude to write the application itself when Casefile Jobs has no AI model", async () => {

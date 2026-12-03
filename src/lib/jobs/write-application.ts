@@ -11,7 +11,7 @@ import { tailorResume, writeCoverLetter } from "@/lib/ai/tasks";
 import { calendarDay } from "@/lib/application-documents";
 import { extractedOf, matchSchema, unitsSchema, type Extracted, type Unit } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
-import { documentLanguage } from "@/lib/document-language";
+import { documentLanguage, resolveDocumentLanguage } from "@/lib/document-language";
 import { saveVersion } from "@/lib/document-versions";
 import { newFrame, withFrame } from "@/lib/letter-frame";
 import { emit } from "@/lib/notifications/notify";
@@ -73,7 +73,10 @@ export const writeApplicationJob = defineJob({
   result: z.object({ applicationId: z.string() }),
   async run({ applicationId, write }, { step, signal }) {
     await step(WRITE_APPLICATION_STEPS[0]);
-    const application = await prisma.application.findUniqueOrThrow({ where: { id: applicationId }, include: { documents: { select: { kind: true, units: true } } } });
+    const application = await prisma.application.findUniqueOrThrow({
+      where: { id: applicationId },
+      include: { documents: { select: { kind: true, units: true } }, groupResume: { select: { id: true, units: true } } },
+    });
     const [provider, options, settings, fullProfile, own, facts] = await Promise.all([
       getAiProvider(),
       loadTaskOptions(),
@@ -90,7 +93,12 @@ export const writeApplicationJob = defineJob({
     const parsed = matchSchema.safeParse(application.match);
     const match = parsed.success ? parsed.data : { items: [] };
     const posting = application.postingText;
-    const taskOptions = { ...options, language: application.language || options.language, signal };
+    const resolvedLanguage = resolveDocumentLanguage({
+      override: application.language,
+      setting: options.language,
+      postingLanguage: extracted.language,
+    });
+    const taskOptions = { ...options, language: resolvedLanguage, signal };
     // On a retry, what was written before stays.
     const before = (kind: DocumentKind) => {
       const document = application.documents.find((entry) => entry.kind === kind);
@@ -98,10 +106,11 @@ export const writeApplicationJob = defineJob({
       return units?.success ? units.data : null;
     };
     const has = (kind: DocumentKind) => application.documents.some((document) => document.kind === kind);
-    let resume: Unit[] = before(DocumentKind.RESUME) ?? [];
+    const groupUnits = application.groupResume ? unitsSchema.safeParse(application.groupResume.units) : null;
+    let resume: Unit[] = (groupUnits?.success ? groupUnits.data : null) ?? before(DocumentKind.RESUME) ?? [];
     let letter: Unit[] = before(DocumentKind.COVER_LETTER) ?? [];
 
-    if (write !== "letter") {
+    if (write !== "letter" && !application.groupResumeId) {
       await step(WRITE_APPLICATION_STEPS[2]);
       if (!has(DocumentKind.RESUME)) {
         // Skills in the user's own order once they set one (public issue 62).
@@ -120,12 +129,13 @@ export const writeApplicationJob = defineJob({
           written.data,
           newFrame({
             basics: profile.basics,
+            links: profile.links,
             company: application.company,
             location: application.location,
             date: calendarDay(),
             dateFormat: settings.dateFormat,
-            lang: documentLanguage(application.language, written.data.map((unit) => unit.text).join(" ")).lang,
-            labels: documentLabels(application.language),
+            lang: documentLanguage(resolvedLanguage, written.data.map((unit) => unit.text).join(" ")).lang,
+            labels: documentLabels(resolvedLanguage),
           }),
         );
         await saveDocument(applicationId, DocumentKind.COVER_LETTER, letter, written.promptVersion, own.baseThemeId);
@@ -143,7 +153,7 @@ export const writeApplicationJob = defineJob({
       letter,
       tone: application.tone,
       note: facts[0] ?? "",
-      references: !settings.includeRefs ? "setting-off" : extracted.asksForReferences ? "included" : "not-asked",
+      references: settings.includeRefs && !own.resumeSections.off.includes("references") ? "included" : "setting-off",
       strict: settings.strict,
       showChanges: settings.showDiff,
     });

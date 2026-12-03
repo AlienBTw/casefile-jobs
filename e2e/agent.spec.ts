@@ -49,7 +49,7 @@ test("finds, scores, drafts and dismisses, and never brings a posting back", asy
   await expect(list.locator("button[data-posting]").last()).toContainText("UX Designer");
 
   // Prepare a draft there: it waits for review on the Agent screen, out of Applications.
-  await page.getByRole("button", { name: "Prepare draft" }).click();
+  await page.getByRole("button", { name: "Prepare draft", exact: true }).click();
   await expect(page.getByText("The draft is ready for your review on the Agent screen.")).toBeVisible({ timeout: 60_000 });
   await page.goto("/agent");
   const drafts = page.getByRole("list", { name: "Drafts to review" });
@@ -84,7 +84,7 @@ test("finds, scores, drafts and dismisses, and never brings a posting back", asy
   await page.getByRole("button", { name: "Run all now" }).click();
   await expect(page.getByText("No new postings this time.").first()).toBeVisible({ timeout: 30_000 });
 
-  // …and Run now waits an hour after it.
+  // …and Run now waits 5 minutes after it.
   await page.getByRole("button", { name: "Run all now" }).click();
-  await expect(page.getByText(/^The agent ran less than an hour ago\. Try again in (\d+ minutes|1 hour)\.$/)).toBeVisible();
+  await expect(page.getByText(/^The agent ran less than 5 minutes ago\. Try again in \d+ minutes?\.$/)).toBeVisible();
 });
