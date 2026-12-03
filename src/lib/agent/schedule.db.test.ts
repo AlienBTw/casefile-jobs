@@ -180,8 +180,14 @@ describe("the schedule (E16-4)", () => {
     await prisma().agentSearch.create({ data: { name: "Two", query: { ...EMPTY_QUERY, keywords: "Writer", country: "nl" }, sort: 1, enabled: true } });
     const { startJob } = await import("@/lib/jobs/runner");
     vi.mocked(startJob).mockClear();
+    // 08:00 in Berlin, after the daily hour, so the cap branch runs at any wall-clock time. Only Date is faked; the driver still uses real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(due);
     const timer = watchSchedulerWakeups();
     try {
+      expect(scheduledRunDue(new Date(), blocked, "Europe/Berlin", [])).toBe(true);
+      expect(nextSourceBudgetAt([], new Date(), over, 1)).toBeNull();
+      expect(nextAgentRun(new Date(), blocked, "Europe/Berlin", [], over)).toBeNull();
       expect(await startDueRun(due)).toBeNull();
       await checkAgentSchedule();
       expect(startJob).not.toHaveBeenCalled();
@@ -189,6 +195,7 @@ describe("the schedule (E16-4)", () => {
       expect(timer.delays()).toEqual([]);
     } finally {
       timer.stop();
+      vi.useRealTimers();
     }
   });
 

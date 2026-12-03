@@ -5,7 +5,7 @@ import { createTestClient, resetDatabase } from "@/test/db";
 import { watchSchedulerWakeups } from "@/test/scheduler-timers";
 
 import { nextSourceBudgetAt, recordRunEnd, recordSourceRequest, reserveRun, runLimitProblem, sourceRequestsInPastDay } from "./runs";
-import { checkAgentSchedule, nextAgentRun, startDueRun } from "./schedule";
+import { checkAgentSchedule, nextAgentRun, scheduledRunDue, startDueRun } from "./schedule";
 import { saveAgentSearch } from "./searches";
 import { EMPTY_QUERY } from "@/lib/job-search/search";
 
@@ -162,14 +162,21 @@ describe("durable source-request budget", () => {
     expect(await startDueRun(now)).toBeNull();
     const { startJob } = await import("@/lib/jobs/runner");
     vi.mocked(startJob).mockClear();
+    // 07:00 UTC is the daily hour, so the cap branch runs at any wall-clock time. Only Date is faked; the driver still uses real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
     const timer = watchSchedulerWakeups();
     try {
+      expect(scheduledRunDue(new Date(), blocked, "UTC", runs)).toBe(true);
+      expect(nextSourceBudgetAt(runs, new Date(), over, 1)).toBeNull();
+      expect(nextAgentRun(new Date(), blocked, "UTC", runs, over)).toBeNull();
       await checkAgentSchedule();
       expect(startJob).not.toHaveBeenCalled();
       // The driver's 10s idle timers still fire; the scheduler must not arm its own wake-up.
       expect(timer.delays()).toEqual([]);
     } finally {
       timer.stop();
+      vi.useRealTimers();
     }
     expect(await reserveRun(now, false, over, "UTC", 1)).toContain("exceeds your daily cap of 1 per portal");
   });
