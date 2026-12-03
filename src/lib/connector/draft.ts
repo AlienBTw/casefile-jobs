@@ -7,8 +7,11 @@ import type { Extracted } from "@/lib/application-data";
 import { readPostingJob } from "@/lib/jobs/read-posting";
 import { defineJob } from "@/lib/jobs/runner";
 import { writeDocumentsJob } from "@/lib/jobs/write-documents";
-import { profileIdOr } from "@/lib/profiles";
+import { prisma } from "@/lib/prisma";
 import { loadSettings } from "@/lib/settings-data";
+
+import { ConnectorProfileError, requireLiveProfile } from "./grant";
+import { currentFamilyGrant } from "./oauth";
 
 // A draft application asked for from Claude chat (#221, draft_application),
 // written by Casefile Jobs' own AI model: read the posting, write the resume and
@@ -28,6 +31,16 @@ function detailsFrom(extracted: Extracted): ApplicationDetails {
   };
 }
 
+/** The stored profile, still in the current grant. A missing family row or a removed profile fails the draft. */
+async function guardDraft(familyId: string | null, profileId: string): Promise<string> {
+  if (familyId) {
+    const grant = await currentFamilyGrant(familyId);
+    if (!grant) throw new ConnectorProfileError("disconnected");
+    if (grant.profileIds !== "all" && !grant.profileIds.includes(profileId)) throw new ConnectorProfileError("narrowed");
+  }
+  return requireLiveProfile(profileId, prisma);
+}
+
 export const connectorDraftJob = defineJob({
   type: "connector-draft",
   input: z.object({
@@ -37,18 +50,22 @@ export const connectorDraftJob = defineJob({
     note: z.string().max(2000),
     /** The posting from Find jobs it came from, so it shows as applied for. */
     postingId: z.string().nullable(),
-    /** The profile it's written from (E24-6); the first when it's missing. */
-    profileId: z.string().min(1).nullable().default(null),
+    /** The profile it's written from. Resolved before the job starts; this job does not substitute another. */
+    profileId: z.string().min(1),
+    /** The refresh family to re-read. Null for a legacy token with no family, which stays all profiles. */
+    familyId: z.string().min(1).nullable().default(null),
   }),
   result: z.object({ applicationId: z.string().min(1) }),
-  async run({ posting, postingUrl, note, postingId, profileId: asked }, context) {
-    const profileId = await profileIdOr(asked);
-    const reading = await readPostingJob.run({ posting, profileId }, context);
+  async run({ posting, postingUrl, note, postingId, profileId: asked, familyId }, context) {
+    const profileId = await guardDraft(familyId, asked);
+    const reading = await readPostingJob.run({ posting, profileId, strict: true }, context);
     const settings = await loadSettings();
+    const still = await guardDraft(familyId, asked);
     const documents = await writeDocumentsJob.run(
-      { readJobId: context.id, posting, extracted: reading.extracted, match: reading.match, tone: settings.defaultTone, note, write: "both", profileId },
+      { readJobId: context.id, posting, extracted: reading.extracted, match: reading.match, tone: settings.defaultTone, note, write: "both", profileId: still, strict: true },
       context,
     );
+    const profileForApplication = await guardDraft(familyId, asked);
     const applicationId = await createApplicationFromDocuments({
       reading: { posting, ...reading },
       documents,
@@ -59,7 +76,8 @@ export const connectorDraftJob = defineJob({
       note,
       // This job claims it, as New application's write job does, so a retry can't make two.
       claim: { kind: "manual", writeJobId: context.id, readJobId: context.id, postingId },
-      profileId,
+      profileId: profileForApplication,
+      strict: true,
     });
     return { applicationId };
   },
