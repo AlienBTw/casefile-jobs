@@ -1,47 +1,105 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { ConnectorGrantFieldset, type GrantMode, type GrantProfile } from "@/components/connector-grant-fieldset";
 import { useTrackSave } from "@/components/save-tracker";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Toggle } from "@/components/ui/toggle";
+import type { ConnectedApp } from "@/lib/connector/oauth";
 import { copyText } from "@/lib/copy-text";
 
-import { addConnectorRedirect, disconnectApps, removeConnectorRedirect, setConnector } from "./actions";
+import {
+  addConnectorRedirect,
+  disconnectApps,
+  disconnectConnectorApp,
+  dismissConnectorAllProfilesNote,
+  editConnectorAppProfiles,
+  removeConnectorRedirect,
+  setConnector,
+} from "./actions";
 import { SettingsSectionIntro } from "./settings-screen";
 
 const LINK = "font-medium text-ink underline underline-offset-2";
 
+const SCOPE_LABELS: Record<string, string> = {
+  dossier: "Full access",
+  "dossier:read": "Read only",
+  "dossier:write": "Read and change",
+};
+
+function scopeLabel(scope: string): string {
+  return SCOPE_LABELS[scope] ?? scope;
+}
+
 /**
- * Settings → MCP connector (#221, #281): Casefile Jobs as a connector for Claude
- * and other MCP apps, off until it's turned on here. Then it shows the
- * address to add in an app, Claude's steps, the other apps allowed to sign
- * in, and Disconnect all apps, which signs every one of them out.
+ * Settings → MCP connector (#221, #281, JH-14): Casefile Jobs as a connector for
+ * Claude and other MCP apps, off until it's turned on here. Shows the address,
+ * Connected apps (with per-app profile grants and disconnect), other apps'
+ * callback addresses, and Disconnect all apps.
  */
 export function ConnectorSection({
   initial,
   address,
   inDesktopApp = false,
+  apps: initialApps = [],
+  profiles = [],
+  upgradeNote: initialUpgradeNote = false,
 }: {
   initial: { on: boolean; redirects: string[] };
   address: string;
   /** On this computer, in the desktop app: an app's approval page opens in the browser, which the app signs in (#365). */
   inDesktopApp?: boolean;
+  apps?: ConnectedApp[];
+  profiles?: GrantProfile[];
+  upgradeNote?: boolean;
 }) {
   const track = useTrackSave();
   const [on, setOn] = useState(initial.on);
   const [redirects, setRedirects] = useState(initial.redirects);
   const [draft, setDraft] = useState("");
+  const [apps, setApps] = useState<ConnectedApp[]>(initialApps);
+  const [noteDismissed, setNoteDismissed] = useState(!initialUpgradeNote);
+
+  const [editingFamilyId, setEditingFamilyId] = useState<string | null>(null);
+  const [editMode, setEditMode] = useState<GrantMode>("chosen");
+  const [editSelectedIds, setEditSelectedIds] = useState<string[]>([]);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editPending, setEditPending] = useState(false);
+
+  const [confirmDisconnect, setConfirmDisconnect] = useState<ConnectedApp | null>(null);
+
+  const editButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const connectedHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const returnFocusFamilyRef = useRef<string | null>(null);
+
   const local = /^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(address);
   const publicHttps = address.startsWith("https://");
+
+  useEffect(() => {
+    if (editingFamilyId) {
+      const checkedRadio = editorRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked');
+      checkedRadio?.focus();
+    } else if (returnFocusFamilyRef.current) {
+      const target = editButtonRefs.current.get(returnFocusFamilyRef.current);
+      returnFocusFamilyRef.current = null;
+      target?.focus();
+    }
+  }, [editingFamilyId]);
 
   const turn = async (next: boolean) => {
     setOn(next);
     const result = toastResult(await track(setConnector({ on: next })));
     if (!result.ok) setOn(!next);
+    else if (!next) {
+      setApps([]);
+      setEditingFamilyId(null);
+    }
   };
 
   const copy = async () => toast((await copyText(address)) ? "Address copied." : "Couldn't copy it. Select the address and copy it instead.");
@@ -59,6 +117,75 @@ export function ConnectorSection({
     const result = toastResult(await track(removeConnectorRedirect({ uri })));
     if (result.ok) setRedirects(result.data.redirects);
   };
+
+  const openEdit = (app: ConnectedApp) => {
+    setEditingFamilyId(app.familyId);
+    setEditMode(app.grantMode);
+    setEditSelectedIds(app.grantMode === "all" ? [] : app.profileIds);
+    setEditError(null);
+  };
+
+  const closeEdit = () => {
+    if (editingFamilyId) returnFocusFamilyRef.current = editingFamilyId;
+    setEditingFamilyId(null);
+    setEditError(null);
+  };
+
+  const chooseEditMode = (nextMode: GrantMode) => {
+    setEditMode(nextMode);
+    if (nextMode === "all") setEditSelectedIds([]);
+  };
+
+  const toggleEditProfile = (id: string, checked: boolean) => {
+    setEditSelectedIds((prev) => (checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)));
+  };
+
+  const saveDisabled = editPending || (editMode === "chosen" && editSelectedIds.length === 0);
+
+  const saveEdit = async () => {
+    if (!editingFamilyId || saveDisabled) return;
+    const familyId = editingFamilyId;
+    setEditPending(true);
+    setEditError(null);
+    try {
+      const result = await track(
+        editConnectorAppProfiles({
+          familyId,
+          grantMode: editMode,
+          profileIds: editMode === "all" ? [] : editSelectedIds,
+        }),
+      );
+      if (!result.ok) {
+        setEditError(result.error);
+        return;
+      }
+      toastResult(result);
+      setApps(result.data.apps);
+      returnFocusFamilyRef.current = familyId;
+      setEditingFamilyId(null);
+    } finally {
+      setEditPending(false);
+    }
+  };
+
+  const disconnectOne = async (app: ConnectedApp) => {
+    setConfirmDisconnect(null);
+    const result = toastResult(await track(disconnectConnectorApp({ familyId: app.familyId })));
+    if (result.ok) {
+      setApps(result.data.apps);
+      if (editingFamilyId === app.familyId) setEditingFamilyId(null);
+      connectedHeadingRef.current?.focus();
+    }
+  };
+
+  const dismissNote = async () => {
+    setNoteDismissed(true);
+    const result = toastResult(await track(dismissConnectorAllProfilesNote({})));
+    if (!result.ok) setNoteDismissed(false);
+  };
+
+  const profileNameMap = new Map(profiles.map((profile) => [profile.id, profile.name]));
+  const showUpgradeNote = !noteDismissed && apps.some((app) => app.grantMode === "all");
 
   return (
     <>
@@ -128,6 +255,104 @@ export function ConnectorSection({
           </Card>
 
           <Card className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <h3 ref={connectedHeadingRef} tabIndex={-1} className="text-control font-medium outline-none">
+                Connected apps
+              </h3>
+              <p className="text-sm text-pretty text-muted">
+                Choose which profiles each connected app may use, or disconnect it immediately.
+              </p>
+            </div>
+
+            {showUpgradeNote && (
+              <div role="note" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-warning-surface px-4 py-3 text-meta text-warning">
+                <p className="min-w-0 flex-1">
+                  Apps you already allowed can still see every profile, including profiles you create later. Open Connected apps below to limit them to a fixed list.
+                </p>
+                <Button variant="secondary" size="sm" onClick={() => void dismissNote()}>
+                  Dismiss
+                </Button>
+              </div>
+            )}
+
+            {apps.length === 0 ? (
+              <p className="text-sm text-muted">No apps are connected right now.</p>
+            ) : (
+              <ul aria-label="Connected apps" className="flex flex-col divide-y divide-line">
+                {apps.map((app) => {
+                  const isEditing = editingFamilyId === app.familyId;
+                  const profileNames = profiles
+                    .filter((profile) => app.profileIds.includes(profile.id))
+                    .map((profile) => profileNameMap.get(profile.id) ?? profile.name);
+
+                  return (
+                    <li key={app.familyId} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-medium text-ink">{app.clientName}</span>
+                            <span className="text-meta text-muted">{scopeLabel(app.scope)}</span>
+                          </div>
+                          <p className="text-sm text-muted">
+                            {app.grantMode === "all"
+                              ? "All profiles, including ones you create later"
+                              : `Only the profiles I tick: ${profileNames.join(", ")}`}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            ref={(el) => {
+                              if (el) editButtonRefs.current.set(app.familyId, el);
+                              else editButtonRefs.current.delete(app.familyId);
+                            }}
+                            variant="secondary"
+                            size="sm"
+                            aria-expanded={isEditing}
+                            onClick={() => (isEditing ? closeEdit() : openEdit(app))}
+                          >
+                            Edit profiles
+                          </Button>
+                          <Button variant="secondary" size="sm" onClick={() => setConfirmDisconnect(app)}>
+                            Disconnect
+                          </Button>
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div ref={editorRef} className="flex flex-col gap-4 rounded-control border border-line bg-surface p-4">
+                          <ConnectorGrantFieldset
+                            profiles={profiles}
+                            grantMode={editMode}
+                            selectedIds={editSelectedIds}
+                            onModeChange={chooseEditMode}
+                            onToggleProfile={toggleEditProfile}
+                            disabled={editPending}
+                            radioName={`grantMode-${app.familyId}`}
+                            emptyMessage={"No profiles yet. Choose \u201cAll profiles, including ones I create later\u201d to save."}
+                          />
+                          {editError && (
+                            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+                              {editError}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="button" size="sm" disabled={saveDisabled} onClick={saveEdit}>
+                              {editPending ? "Saving…" : "Save"}
+                            </Button>
+                            <Button type="button" variant="secondary" size="sm" disabled={editPending} onClick={closeEdit}>
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+
+          <Card className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <h3 className="text-control font-medium">Other apps</h3>
               <p className="text-sm text-pretty text-muted">
@@ -185,7 +410,18 @@ export function ConnectorSection({
               connector.
             </p>
             <div>
-              <Button variant="secondary" onClick={() => void track(disconnectApps({})).then(toastResult)}>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void track(disconnectApps({})).then((res) => {
+                    const checked = toastResult(res);
+                    if (checked.ok) {
+                      setApps([]);
+                      setEditingFamilyId(null);
+                    }
+                  })
+                }
+              >
                 Disconnect all apps
               </Button>
               <p className="mt-2 text-meta text-muted">Signs Claude and every other app out. Changing your password or DOSSIER_SECRET does too.</p>
@@ -193,6 +429,19 @@ export function ConnectorSection({
           </Card>
         </>
       )}
+
+      <ConfirmDialog
+        open={confirmDisconnect !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDisconnect(null);
+        }}
+        title={confirmDisconnect ? `Disconnect ${confirmDisconnect.clientName}?` : "Disconnect app?"}
+        description="It will stop working immediately and will need to connect again to use Casefile Jobs."
+        confirmLabel="Disconnect"
+        onConfirm={() => {
+          if (confirmDisconnect) void disconnectOne(confirmDisconnect);
+        }}
+      />
     </>
   );
 }

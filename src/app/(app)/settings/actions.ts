@@ -25,7 +25,9 @@ import { fetchConfigText, installPortal, loadInstalledPortals, MAX_CONFIG_BYTES,
 import { listEntries } from "@/lib/portals/list-field";
 import { cancelJob, startJob } from "@/lib/jobs/runner";
 import { checkForUpdate } from "@/lib/update-check";
-import { redirectProblem } from "@/lib/connector/oauth";
+import { parseGrantChoice } from "@/lib/connector/grant";
+import { disconnectConnectorApp as revokeConnectorApp, limitConnectorProfiles, listConnectedApps, redirectProblem } from "@/lib/connector/oauth";
+import { listProfiles } from "@/lib/profiles";
 import { countTailoredDocuments, deleteAllDownloads, zipPdfsJob } from "@/lib/jobs/zip-pdfs";
 import { deleteAllProfileDocuments } from "@/lib/profile-documents/storage";
 import { disconnectGoogle } from "@/lib/google/account";
@@ -597,4 +599,40 @@ export const removeConnectorRedirect = action(z.object({ uri: z.string().max(200
   const redirects = (await loadSettings()).connectorRedirects.filter((entry) => entry !== uri);
   await saveSettings({ connectorRedirects: redirects });
   return { redirects };
+});
+
+/** Updates which profiles one connected app may use, under the family lock (JH-14). */
+export const editConnectorAppProfiles = action(
+  z.object({
+    familyId: z.string().trim().min(1).max(100),
+    grantMode: z.string().max(20).optional(),
+    profileIds: z.array(z.string().min(1).max(100)).max(100).default([]),
+  }),
+  async ({ familyId, grantMode, profileIds }, { toast }) => {
+    const mode = grantMode === "chosen" ? "fixed" : grantMode === "all" ? "all" : grantMode;
+    const existingIds = (await listProfiles()).map((profile) => profile.id);
+    const parsed = parseGrantChoice({ mode, profileIds }, existingIds);
+    if ("error" in parsed) throw new ActionError(parsed.error);
+    const updated = await limitConnectorProfiles(familyId, parsed.profileIds);
+    if (!updated.ok) throw new ActionError(updated.error);
+    toast("Updated profile access.");
+    return { apps: await listConnectedApps(existingIds) };
+  },
+);
+
+/** Disconnects one connected app immediately by revoking its refresh family under the family lock (JH-14). */
+export const disconnectConnectorApp = action(
+  z.object({ familyId: z.string().trim().min(1).max(100) }),
+  async ({ familyId }, { toast }) => {
+    const revoked = await revokeConnectorApp(familyId);
+    if (!revoked.ok) throw new ActionError(revoked.error);
+    toast("App disconnected. It will need to connect again to use Casefile Jobs.");
+    return { apps: await listConnectedApps() };
+  },
+);
+
+/** Dismisses the one-time note about existing all-profiles connector apps (JH-14). */
+export const dismissConnectorAllProfilesNote = action(z.object({}), async () => {
+  await saveSettings({ connectorAllProfilesNoteDismissed: true });
+  return null;
 });
