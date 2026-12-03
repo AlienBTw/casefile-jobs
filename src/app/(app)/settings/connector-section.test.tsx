@@ -117,22 +117,35 @@ describe("Settings → MCP connector (#221, #281)", () => {
       />,
     );
 
-    // Upgrade note is shown because fam-all is on all profiles
+    // Upgrade note is shown because fam-all is on all profiles, and never lists profile names
     const note = screen.getByRole("note");
     expect(note).toHaveTextContent(/Apps you already allowed can still see every profile, including profiles you create later/);
+    expect(note).not.toHaveTextContent("Designer");
+    expect(note).not.toHaveTextContent("Backend");
 
-    // Connected apps list renders both rows cleanly, in profile order, no raw ids
+    // Connected apps list renders both rows cleanly, in profile order, no raw ids, and SQL NULL never lists profile names
     const list = screen.getByRole("list", { name: "Connected apps" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent("Claude");
     expect(items[0]).toHaveTextContent("Read only");
-    expect(items[0]).toHaveTextContent("All profiles, including ones you create later");
+    expect(within(items[0]!).getByText("All profiles, including ones you create later", { exact: true })).toBeInTheDocument();
+    expect(items[0]).not.toHaveTextContent("Designer");
+    expect(items[0]).not.toHaveTextContent("Backend");
     expect(items[1]).toHaveTextContent("n8n");
     expect(items[1]).toHaveTextContent("Read and change");
     expect(items[1]).toHaveTextContent("Only the profiles I tick: Designer, Backend");
     expect(list).not.toHaveTextContent("prof-1");
     expect(list).not.toHaveTextContent("prof-2");
+
+    // Opening Edit profiles on an all-profiles app pre-fills "all" with all checkboxes unchecked and disabled
+    await user.click(within(items[0]!).getByRole("button", { name: "Edit profiles" }));
+    expect(screen.getByRole("radio", { name: "All profiles, including ones I create later" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Designer" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Designer" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Backend" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Backend" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Dismiss upgrade note
     await user.click(within(note).getByRole("button", { name: "Dismiss" }));

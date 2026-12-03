@@ -324,17 +324,24 @@ test("manages connected apps in Settings, edits grants, disconnects immediately,
   // Visit Settings → MCP connector: see both apps and the one-time upgrade note.
   await page.goto("/settings?section=connector");
   const appsList = page.getByRole("list", { name: "Connected apps" });
-  await expect(appsList).toContainText("Claude");
-  await expect(appsList).toContainText("Only the profiles I tick: Senior Product Designer");
-  await expect(appsList).toContainText("Cursor");
-  await expect(appsList).toContainText("All profiles, including ones you create later");
+  const initialClaudeRow = appsList.getByRole("listitem").filter({ hasText: "Claude" });
+  const initialCursorRow = appsList.getByRole("listitem").filter({ hasText: "Cursor" });
+  await expect(initialClaudeRow).toContainText("Only the profiles I tick: Senior Product Designer");
+  await expect(initialCursorRow.getByText("All profiles, including ones you create later", { exact: true })).toBeVisible();
+  await expect(initialCursorRow).not.toContainText("Senior Product Designer");
+  await expect(initialCursorRow).not.toContainText("Product Manager");
 
   const upgradeNote = page.getByRole("note").filter({ hasText: "Apps you already allowed can still see every profile" });
   await expect(upgradeNote).toBeVisible();
+  await expect(upgradeNote).not.toContainText("Senior Product Designer");
+  await expect(upgradeNote).not.toContainText("Product Manager");
   await expectAccessible(page);
 
   // Dismiss the upgrade note and verify it stays dismissed across reloads.
-  await upgradeNote.getByRole("button", { name: "Dismiss" }).click();
+  await Promise.all([
+    page.waitForResponse((res) => res.url().includes("/settings") && res.request().method() === "POST" && res.status() === 200),
+    upgradeNote.getByRole("button", { name: "Dismiss" }).click(),
+  ]);
   await expect(upgradeNote).not.toBeVisible();
   await page.reload();
   await expect(page.getByRole("note").filter({ hasText: "Apps you already allowed can still see every profile" })).not.toBeVisible();
@@ -348,7 +355,9 @@ test("manages connected apps in Settings, edits grants, disconnects immediately,
   await expect(claudeRow.getByRole("radio", { name: "All profiles, including ones I create later" })).toBeChecked();
   await claudeRow.getByRole("button", { name: "Save" }).focus();
   await page.keyboard.press("Enter");
-  await expect(claudeRow).toContainText("All profiles, including ones you create later");
+  await expect(claudeRow.getByText("All profiles, including ones you create later", { exact: true })).toBeVisible();
+  await expect(claudeRow).not.toContainText("Senior Product Designer");
+  await expect(claudeRow).not.toContainText("Product Manager");
 
   const pmViaClaude = await rpc(
     await callMcp(claudeTokens.access_token, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_profile", arguments: { profile: "Product Manager" } } }),
