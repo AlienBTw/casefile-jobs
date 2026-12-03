@@ -12,6 +12,8 @@ type RefreshRow = {
   rotatedAt: Date | null;
   revokedAt: Date | null;
   expiresAt: Date;
+  /** SQL NULL is JavaScript null. An array is a fixed grant. */
+  profileIds: unknown;
 };
 
 type MemoryDb = {
@@ -22,11 +24,12 @@ type MemoryDb = {
   connectorRefreshToken: {
     deleteMany: () => Promise<{ count: number }>;
     findUnique: (args: { where: { jti: string } }) => Promise<RefreshRow | null>;
+    findMany: (args: { where?: Record<string, unknown> }) => Promise<RefreshRow[]>;
     create: (args: { data: RefreshRow }) => Promise<RefreshRow>;
     createMany: (args: { data: RefreshRow[] }) => Promise<{ count: number }>;
     updateMany: (args: { where: Record<string, unknown>; data: Partial<RefreshRow> }) => Promise<{ count: number }>;
   };
-  $queryRaw: () => Promise<unknown[]>;
+  $queryRaw: (query?: { strings?: string[]; values?: unknown[] }) => Promise<unknown[]>;
   $executeRaw: (query: { strings?: string[]; values?: unknown[] }) => Promise<number>;
   $transaction: <T>(fn: (tx: MemoryDb) => Promise<T>) => Promise<T>;
   reset: () => void;
@@ -41,6 +44,7 @@ const stored = (data: RefreshRow): RefreshRow => ({
   rotatedAt: data.rotatedAt ?? null,
   revokedAt: data.revokedAt ?? null,
   expiresAt: data.expiresAt,
+  profileIds: data.profileIds === undefined ? null : data.profileIds,
 });
 
 export function memoryConnectorOauth() {
@@ -69,6 +73,7 @@ export function memoryConnectorOauth() {
     connectorRefreshToken: {
       deleteMany: async () => ({ count: 0 }),
       findUnique: async ({ where }: { where: { jti: string } }) => tokens.get(where.jti) ?? null,
+      findMany: async ({ where }: { where?: Record<string, unknown> } = {}) => [...tokens.values()].filter((row) => !where || matches(row, where)),
       create: async ({ data }: { data: RefreshRow }) => {
         const row = stored(data);
         tokens.set(row.jti, row);
@@ -93,7 +98,13 @@ export function memoryConnectorOauth() {
         return { count };
       },
     },
-    $queryRaw: async () => [],
+    $queryRaw: async (query?: { strings?: string[]; values?: unknown[] }) => {
+      const sql = (query?.strings ?? []).join(" ");
+      if (!sql.includes("profileIds")) return [];
+      const row = tokens.get(String(query?.values?.[0] ?? ""));
+      if (!row) return [];
+      return [{ sqlNull: row.profileIds == null ? 1 : 0 }];
+    },
     $executeRaw: async (query: { strings?: string[]; values?: unknown[] }) => {
       const sql = (query.strings ?? []).join(" ");
       const values = query.values ?? [];
@@ -115,6 +126,7 @@ export function memoryConnectorOauth() {
           rotatedAt: (values[5] as Date | null) ?? null,
           revokedAt: null,
           expiresAt: values[6] as Date,
+          profileIds: null,
         });
         return 1;
       }

@@ -101,12 +101,12 @@ describe("the Claude connector's sign-in (#221)", () => {
     const { clientId, code } = await signIn();
     const tokens = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
     expect(tokens).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "dossier" });
-    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId, scope: "dossier" });
+    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId, scope: "dossier", profileIds: "all", familyId: expect.any(String) });
     // A refresh token isn't an access token.
     expect(await verifyAccessToken(tokens.refresh_token)).toBeNull();
 
     const renewed = await refresh({ refreshToken: tokens.refresh_token, clientId });
-    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier" });
+    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier", profileIds: "all", familyId: expect.any(String) });
     await expect(refresh({ refreshToken: tokens.refresh_token, clientId: "someone else" })).rejects.toThrow("The refresh token is invalid or has expired.");
   });
 
@@ -172,9 +172,9 @@ describe("the Claude connector's sign-in (#221)", () => {
     const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(VERIFIER), resource: "https://dossier.example/api/mcp", scope: "dossier:read" });
     const tokens = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
     expect(tokens.scope).toBe("dossier:read");
-    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId, scope: "dossier:read" });
+    expect(await verifyAccessToken(tokens.access_token)).toEqual({ clientId, scope: "dossier:read", profileIds: "all", familyId: expect.any(String) });
     const renewed = await refresh({ refreshToken: tokens.refresh_token, clientId });
     expect(renewed.scope).toBe("dossier:read");
-    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier:read" });
+    expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier:read", profileIds: "all", familyId: expect.any(String) });
   });
 });

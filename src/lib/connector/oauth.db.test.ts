@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { SignJWT } from "jose";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Prisma } from "@/generated/prisma/client";
 import { passwordFingerprint } from "@/lib/auth/session";
 import { deriveKey } from "@/lib/keys";
 import { saveSettings } from "@/lib/settings-data";
-import { createTestClient, resetDatabase } from "@/test/db";
+import { createTestClient, resetDatabase, TEST_PROFILE_ID, testsUseSqlite } from "@/test/db";
 
-import { challengeOf, exchangeCode, issueCode, OAuthError, refresh, registerClient, verifyAccessToken } from "./oauth";
+import { challengeOf, connectorRefreshBarrier, currentFamilyGrant, exchangeCode, issueCode, limitConnectorProfiles, OAuthError, refresh, registerClient, verifyAccessToken } from "./oauth";
 
 // Authorization codes against the real database: the unique jti insert is what
 // makes a second exchange, including a concurrent one, lose.
@@ -32,6 +33,7 @@ async function signIn() {
 }
 
 beforeEach(async () => {
+  connectorRefreshBarrier.wait = null;
   await resetDatabase(prisma());
   await saveSettings({ connectorEnabledAt: "2026-10-23T09:00:00.000Z" });
 });
@@ -77,7 +79,7 @@ describe("connector refresh tokens", () => {
     const { clientId, code } = await signIn();
     const original = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
     const rotated = await refresh({ refreshToken: original.refresh_token, clientId });
-    expect(await verifyAccessToken(rotated.access_token)).toEqual({ clientId, scope: "dossier" });
+    expect(await verifyAccessToken(rotated.access_token)).toEqual({ clientId, scope: "dossier", profileIds: "all", familyId: expect.any(String) });
     await invalidGrant(refresh({ refreshToken: original.refresh_token, clientId }));
     // Reuse of the rotated token revokes the sign-in, so the replacement cannot be used either.
     await invalidGrant(refresh({ refreshToken: rotated.refresh_token, clientId }));
@@ -96,9 +98,9 @@ describe("connector refresh tokens", () => {
 
     const rotated = await refresh({ refreshToken: legacy, clientId });
     expect(rotated.scope).toBe("dossier");
-    expect(await verifyAccessToken(rotated.access_token)).toEqual({ clientId, scope: "dossier" });
+    expect(await verifyAccessToken(rotated.access_token)).toEqual({ clientId, scope: "dossier", profileIds: "all", familyId: expect.any(String) });
     const again = await refresh({ refreshToken: rotated.refresh_token, clientId });
-    expect(await verifyAccessToken(again.access_token)).toEqual({ clientId, scope: "dossier" });
+    expect(await verifyAccessToken(again.access_token)).toEqual({ clientId, scope: "dossier", profileIds: "all", familyId: expect.any(String) });
     await invalidGrant(refresh({ refreshToken: legacy, clientId }));
     await invalidGrant(refresh({ refreshToken: again.refresh_token, clientId }));
   });
@@ -112,4 +114,151 @@ describe("connector refresh tokens", () => {
     expect(fulfilled).toHaveLength(1);
     expect([first, second].filter((result) => result.status === "rejected")).toHaveLength(1);
   });
+});
+
+const sqlNull = (value: unknown) => value === true || value === 1 || value === "1" || (typeof value === "bigint" && value === BigInt(1));
+const json = (value: unknown) => (typeof value === "string" ? (JSON.parse(value) as unknown) : value);
+
+async function rowsOf(familyId: string) {
+  return prisma().$queryRaw<{ rotated: unknown; sqlNull: unknown; profileIds: unknown }[]>`
+    SELECT ("rotatedAt" IS NOT NULL) AS "rotated", CASE WHEN "profileIds" IS NULL THEN 1 ELSE 0 END AS "sqlNull", "profileIds"
+    FROM "ConnectorRefreshToken" WHERE "familyId" = ${familyId}`;
+}
+
+async function signInWith(profileIds?: string[]) {
+  const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
+  const code = await issueCode({
+    clientId,
+    redirectUri: CLAUDE,
+    codeChallenge: challengeOf(VERIFIER),
+    resource: "https://dossier.example/api/mcp",
+    ...(profileIds ? { profileIds } : {}),
+  });
+  const tokens = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
+  const familyId = (await prisma().connectorRefreshToken.findFirstOrThrow({ where: { clientId, rotatedAt: null } })).familyId;
+  return { clientId, tokens, familyId };
+}
+
+describe("connector profile grants on the refresh token", () => {
+  it("ignores a rotated row, and rejects a family that is missing, revoked, or ambiguous", async () => {
+    const { clientId, tokens, familyId } = await signInWith([TEST_PROFILE_ID]);
+    const rotated = await refresh({ refreshToken: tokens.refresh_token, clientId });
+    await prisma().connectorRefreshToken.updateMany({ where: { familyId, rotatedAt: { not: null } }, data: { profileIds: ["wider"] } });
+    expect(await verifyAccessToken(rotated.access_token)).toMatchObject({ profileIds: [TEST_PROFILE_ID], familyId });
+
+    await prisma().connectorRefreshToken.updateMany({ where: { familyId, rotatedAt: null }, data: { revokedAt: new Date() } });
+    expect(await verifyAccessToken(rotated.access_token)).toBeNull();
+
+    const second = await signInWith([TEST_PROFILE_ID]);
+    await prisma().connectorRefreshToken.create({
+      data: {
+        jti: randomUUID(),
+        familyId: second.familyId,
+        clientId: second.clientId,
+        scope: "dossier",
+        expiresAt: new Date(Date.now() + 60_000),
+        profileIds: [TEST_PROFILE_ID],
+      },
+    });
+    expect(await currentFamilyGrant(second.familyId)).toBeNull();
+    expect(await verifyAccessToken(second.tokens.access_token)).toBeNull();
+  });
+
+  it("keeps a legacy token with no family as every profile, and does not trust the access token's profile hint", async () => {
+    const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
+    const legacy = await new SignJWT({ cid: clientId, scope: "dossier:read", pids: [TEST_PROFILE_ID], pwd: passwordFingerprint(), gen: "2026-10-23T09:00:00.000Z" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setAudience("dossier-mcp")
+      .setIssuedAt()
+      .setExpirationTime("1h")
+      .sign(deriveKey("connector-access"));
+    expect(await verifyAccessToken(legacy)).toEqual({ clientId, scope: "dossier:read", profileIds: "all", familyId: null });
+
+    const { tokens, familyId } = await signInWith([TEST_PROFILE_ID]);
+    const other = await prisma().profile.create({ data: { name: "Backend", sort: 1 } });
+    expect(await limitConnectorProfiles(familyId, [other.id])).toEqual({ ok: true });
+    expect((await verifyAccessToken(tokens.access_token))?.profileIds).toEqual([other.id]);
+  });
+
+  it("rejects an empty, null, object, or unknown grant, and drops unknown ids that leave one real profile", async () => {
+    const { tokens, familyId } = await signInWith([TEST_PROFILE_ID]);
+    const current = () => prisma().connectorRefreshToken.findFirstOrThrow({ where: { familyId, rotatedAt: null } });
+    for (const profileIds of [[], { bad: true }] as unknown[]) {
+      await prisma().connectorRefreshToken.update({ where: { jti: (await current()).jti }, data: { profileIds: profileIds as never } });
+      expect(await verifyAccessToken(tokens.access_token)).toBeNull();
+    }
+    await prisma().connectorRefreshToken.update({ where: { jti: (await current()).jti }, data: { profileIds: Prisma.JsonNull } });
+    expect(await verifyAccessToken(tokens.access_token)).toBeNull();
+    await prisma().connectorRefreshToken.update({ where: { jti: (await current()).jti }, data: { profileIds: ["missing", TEST_PROFILE_ID] } });
+    expect((await verifyAccessToken(tokens.access_token))?.profileIds).toEqual([TEST_PROFILE_ID]);
+    await prisma().connectorRefreshToken.update({ where: { jti: (await current()).jti }, data: { profileIds: ["missing"] } });
+    expect(await verifyAccessToken(tokens.access_token)).toBeNull();
+    expect(await limitConnectorProfiles(familyId, [])).toEqual({ ok: false, error: "Tick at least one profile, or choose all profiles." });
+    expect(await limitConnectorProfiles("missing", null)).toEqual({ ok: false, error: "That app is not connected." });
+  });
+
+  it("copies the grant onto the replacement, including SQL NULL and JSON null", async () => {
+    const all = await signInWith();
+    const copiedAll = await refresh({ refreshToken: all.tokens.refresh_token, clientId: all.clientId });
+    for (const row of await rowsOf(all.familyId)) expect(sqlNull(row.sqlNull)).toBe(true);
+    expect((await verifyAccessToken(copiedAll.access_token))?.profileIds).toBe("all");
+
+    const fixed = await signInWith([TEST_PROFILE_ID]);
+    await refresh({ refreshToken: fixed.tokens.refresh_token, clientId: fixed.clientId });
+    for (const row of await rowsOf(fixed.familyId)) expect(json(row.profileIds)).toEqual([TEST_PROFILE_ID]);
+
+    const garbage = await signInWith([TEST_PROFILE_ID]);
+    await prisma().connectorRefreshToken.updateMany({ where: { familyId: garbage.familyId, rotatedAt: null }, data: { profileIds: Prisma.JsonNull } });
+    const narrowed = await refresh({ refreshToken: garbage.tokens.refresh_token, clientId: garbage.clientId });
+    const fresh = (await rowsOf(garbage.familyId)).find((row) => !sqlNull(row.rotated));
+    expect(sqlNull(fresh?.sqlNull)).toBe(false);
+    expect(await verifyAccessToken(narrowed.access_token)).toBeNull();
+  });
+
+  it("copies a limit taken before a refresh, and a limit after a refresh changes only the current row", async () => {
+    const first = await signInWith();
+    expect(await limitConnectorProfiles(first.familyId, [TEST_PROFILE_ID])).toEqual({ ok: true });
+    await refresh({ refreshToken: first.tokens.refresh_token, clientId: first.clientId });
+    for (const row of await rowsOf(first.familyId)) expect(json(row.profileIds)).toEqual([TEST_PROFILE_ID]);
+
+    const second = await signInWith();
+    await refresh({ refreshToken: second.tokens.refresh_token, clientId: second.clientId });
+    expect(await limitConnectorProfiles(second.familyId, [TEST_PROFILE_ID])).toEqual({ ok: true });
+    const after = await rowsOf(second.familyId);
+    expect(sqlNull(after.find((row) => sqlNull(row.rotated))?.sqlNull)).toBe(true);
+    expect(json(after.find((row) => !sqlNull(row.rotated))?.profileIds)).toEqual([TEST_PROFILE_ID]);
+  });
+
+  it("applies a limit that starts while a refresh holds the family lock to the new row only", async () => {
+    if (testsUseSqlite()) return;
+    const { clientId, tokens, familyId } = await signInWith();
+    let release: () => void = () => {};
+    let entered: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    connectorRefreshBarrier.wait = async () => {
+      entered();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    try {
+      const refreshing = refresh({ refreshToken: tokens.refresh_token, clientId });
+      await waiting;
+      const limiting = limitConnectorProfiles(familyId, [TEST_PROFILE_ID]);
+      await vi.waitFor(async () => {
+        const locks = await prisma().$queryRaw<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        expect(Number(locks[0]?.n)).toBeGreaterThan(0);
+      });
+      release();
+      await refreshing;
+      expect(await limiting).toEqual({ ok: true });
+      const after = await rowsOf(familyId);
+      expect(sqlNull(after.find((row) => sqlNull(row.rotated))?.sqlNull)).toBe(true);
+      expect(json(after.find((row) => !sqlNull(row.rotated))?.profileIds)).toEqual([TEST_PROFILE_ID]);
+    } finally {
+      connectorRefreshBarrier.wait = null;
+    }
+  }, 15_000);
 });
