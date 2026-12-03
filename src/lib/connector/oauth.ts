@@ -72,7 +72,7 @@ export const scopeList = (granted: string) => granted.split(/\s+/).filter(Boolea
 export function connectionSummary(scope: string): { lead: string; can: string[]; limit: string | null } {
   if (scopeAllows(scope, "write")) {
     return {
-      lead: scope === SCOPE ? "It didn't ask for a narrower permission, so Allow gives it full access." : "It asked to read and change your job search.",
+      lead: scope === SCOPE ? "It didn't ask for a narrower permission, so Allow lets it read and change your job search." : "It asked to read and change your job search.",
       can: [
         "search for jobs on the portals you've switched on, and score postings against your profile",
         "read your profile and your applications, with their resumes and cover letters, but not your contact details or notes",
@@ -236,7 +236,7 @@ export async function issueCode(grant: {
   codeChallenge: string;
   resource: string;
   scope?: string;
-  /** A fixed profile list. Omitted, null, or empty stays off the code, which is every profile. Nothing in the product UI passes a list yet. */
+  /** A fixed profile list. Omitted, null, or empty stays off the code, which is every profile. The Allow screen passes a fixed list when "Only the profiles I tick" is chosen. */
   profileIds?: string[] | null;
 }): Promise<string> {
   const current = await stamp();
@@ -508,6 +508,73 @@ export async function limitConnectorProfiles(familyId: string, profileIds: strin
     }
     if (kept.length === 0) return { ok: false, error: "Tick at least one profile, or choose all profiles." };
     await tx.connectorRefreshToken.update({ where: { jti }, data: { profileIds: kept } });
+    return { ok: true };
+  });
+}
+
+export type ConnectedApp = {
+  familyId: string;
+  clientName: string;
+  scope: string;
+  grantMode: "all" | "chosen";
+  profileIds: string[];
+};
+
+/**
+ * Live connected apps for Settings → MCP connector: one entry per refresh
+ * family with a single unrotated, non-revoked, unexpired row. Profile ids are
+ * returned in profile order and never include deleted profiles.
+ */
+export async function listConnectedApps(orderedProfileIds?: readonly string[]): Promise<ConnectedApp[]> {
+  const currentIds =
+    orderedProfileIds ??
+    (await prisma.profile.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }], select: { id: true } })).map((row) => row.id);
+  const now = new Date();
+  const rows = await prisma.connectorRefreshToken.findMany({
+    where: { rotatedAt: null, revokedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+  const byFamily = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = byFamily.get(row.familyId) ?? [];
+    group.push(row);
+    byFamily.set(row.familyId, group);
+  }
+  const apps: ConnectedApp[] = [];
+  for (const [familyId, group] of byFamily) {
+    if (group.length !== 1) continue;
+    const row = group[0]!;
+    if (row.expiresAt <= now) continue;
+    const scope = tokenScope(row.scope);
+    if (!scope) continue;
+    const stored = await interpretProfileIds(prisma, row.jti, row.profileIds);
+    if (!stored) continue;
+    let grantMode: "all" | "chosen" = "all";
+    let profileIds: string[] = [];
+    if (!stored.sqlNull) {
+      const parsed = parseStoredGrant(stored.value, false, currentIds);
+      if (!parsed.ok || parsed.profileIds === "all") continue;
+      const allowed = new Set(parsed.profileIds);
+      grantMode = "chosen";
+      profileIds = currentIds.filter((id) => allowed.has(id));
+    }
+    const client = await readClient(row.clientId);
+    const clientName = client?.name.trim() || "Connected app";
+    apps.push({ familyId, clientName, scope, grantMode, profileIds });
+  }
+  return apps;
+}
+
+/** Revokes one connected app's refresh family under the family lock so its access and refresh tokens stop working immediately. */
+export async function disconnectConnectorApp(familyId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  return prisma.$transaction(async (tx) => {
+    await lockForTransaction(tx, connectorFamilyLockKey(familyId));
+    const rows = await tx.connectorRefreshToken.findMany({
+      where: { familyId, rotatedAt: null, revokedAt: null },
+      select: { jti: true },
+    });
+    if (rows.length !== 1) return { ok: false, error: "That app is not connected." };
+    await revokeFamily(tx, familyId);
     return { ok: true };
   });
 }

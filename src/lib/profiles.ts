@@ -1,7 +1,9 @@
 import "server-only";
 
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { requireLiveProfile } from "@/lib/connector/grant";
+import { connectorFamilyLockKey } from "@/lib/connector/oauth";
+import { lockForTransaction } from "@/lib/db-lock";
 import { prisma } from "@/lib/prisma";
 import { countryCodeFor } from "@/lib/job-search/countries";
 import type { SearchQuery } from "@/lib/job-search/search";
@@ -265,6 +267,19 @@ export async function renameProfile(id: string, name: string, db: Db = prisma): 
   return (await db.profile.updateMany({ where: { id }, data: { name } })).count > 0;
 }
 
+function parseProfileIdArray(value: unknown): string[] | null {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed)) return null;
+  return parsed.filter((entry): entry is string => typeof entry === "string");
+}
+
 /**
  * Deletes a profile with everything that's its own; the last one stays,
  * since there's always one. Applications keep their own documents.
@@ -273,6 +288,36 @@ export async function deleteProfile(id: string, db: PrismaClient = prisma): Prom
   return db.$transaction(async (tx) => {
     if (!(await tx.profile.findUnique({ where: { id }, select: { id: true } }))) return "gone";
     if ((await tx.profile.count()) <= 1) return "last";
+    // Strip the deleted profile from every connector refresh family that names it, under the family lock.
+    const candidateRows = await tx.connectorRefreshToken.findMany({
+      select: { familyId: true, profileIds: true },
+    });
+    const familyIds = [
+      ...new Set(candidateRows.filter((row) => parseProfileIdArray(row.profileIds)?.includes(id)).map((row) => row.familyId)),
+    ].sort();
+    for (const familyId of familyIds) {
+      await lockForTransaction(tx, connectorFamilyLockKey(familyId));
+      const familyRows = await tx.connectorRefreshToken.findMany({
+        where: { familyId },
+        select: { jti: true, profileIds: true, rotatedAt: true, revokedAt: true },
+      });
+      let revokeFamily = false;
+      for (const row of familyRows) {
+        const current = parseProfileIdArray(row.profileIds);
+        if (!current || !current.includes(id)) continue;
+        const remaining = current.filter((entry) => entry !== id);
+        if (remaining.length > 0) {
+          await tx.connectorRefreshToken.update({ where: { jti: row.jti }, data: { profileIds: remaining } });
+        } else {
+          // Never store [] or SQL NULL for a fixed list that became empty; fail closed with JsonNull.
+          await tx.connectorRefreshToken.update({ where: { jti: row.jti }, data: { profileIds: Prisma.JsonNull } });
+          if (!row.rotatedAt && !row.revokedAt) revokeFamily = true;
+        }
+      }
+      if (revokeFamily) {
+        await tx.connectorRefreshToken.updateMany({ where: { familyId }, data: { revokedAt: new Date() } });
+      }
+    }
     // Its agent searches go on with the first of the others (E24-6); its applications keep their documents.
     const next = await tx.profile.findFirst({ where: { id: { not: id } }, orderBy: ORDER, select: { id: true } });
     await tx.agentSearch.updateMany({ where: { profileId: id }, data: { profileId: next!.id } });
