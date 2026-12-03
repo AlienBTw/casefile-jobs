@@ -120,3 +120,139 @@ test("connects Claude through Settings and the consent page, serves its tools, a
   await expect.poll(async () => (await mcp({ jsonrpc: "2.0", id: 5, method: "tools/list" })).status()).toBe(404);
   await claude.dispose();
 });
+
+test("chooses profile grants on the consent page, ignores authorize query tampering, and enforces Deny on empty selection", async ({ page, baseURL, playwright }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await resetData();
+  await sql(`INSERT INTO "Profile" (id, name, sort, "createdAt", "updatedAt") VALUES ('e2e-profile-2', 'Product Manager', 1, now(), now())`);
+
+  const claude = await playwright.request.newContext({ baseURL });
+  const address = `${baseURL}/api/mcp`;
+
+  await page.goto("/settings?section=connector");
+  const toggle = page.getByRole("switch", { name: "Let apps connect" });
+  if ((await toggle.getAttribute("aria-checked")) !== "true") {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText(address, { exact: true })).toBeVisible();
+  }
+
+  let registeredClientId = "";
+  await expect
+    .poll(async () => {
+      const response = await claude.post("/api/oauth/register", { data: { redirect_uris: [CALLBACK], client_name: "Claude" } });
+      if (response.status() !== 201) return false;
+      registeredClientId = ((await response.json()) as { client_id: string }).client_id;
+      return true;
+    })
+    .toBe(true);
+  const clientId = registeredClientId;
+  await page.route("https://claude.ai/**", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "Back in Claude" }));
+
+  const openAuthorize = async (extraParams: Record<string, string> = {}) => {
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "xyz",
+      resource: address,
+      ...extraParams,
+    });
+    await page.goto(`/oauth/authorize?${query}`);
+    await expect(page.getByRole("heading", { name: "Connect Claude to Casefile Jobs" })).toBeVisible();
+    return verifier;
+  };
+
+  // 1. Initial state, shared-data copy, radiogroup/checkbox accessibility, and query-param tamper resistance.
+  const verifier1 = await openAuthorize({ grantMode: "all", all: "true", profileIds: "e2e-profile-2" });
+  await expect(page.getByText("Either choice still lets this app see the shared name, city, country, facts, languages, and the posting library.")).toBeVisible();
+
+  const radiogroup = page.getByRole("radiogroup");
+  const chosenRadio = page.getByRole("radio", { name: "Only the profiles I tick" });
+  const allRadio = page.getByRole("radio", { name: "All profiles, including ones I create later" });
+  await expect(chosenRadio).toBeChecked();
+  await expect(allRadio).not.toBeChecked();
+  await expect(radiogroup).toHaveAccessibleDescription(
+    "Only the profiles you tick are included, and a profile you create later is not. All profiles includes profiles you create later.",
+  );
+
+  const designerBox = page.getByRole("checkbox", { name: "Senior Product Designer" });
+  const pmBox = page.getByRole("checkbox", { name: "Product Manager" });
+  await expect(designerBox).toBeChecked();
+  await expect(designerBox).toBeEnabled();
+  await expect(pmBox).toBeChecked();
+  await expect(pmBox).toBeEnabled();
+  await expectAccessible(page);
+
+  await pmBox.uncheck();
+  await page.getByRole("button", { name: "Allow" }).click();
+  await page.waitForURL((url) => url.href.startsWith(`${CALLBACK}?`));
+  const code1 = new URL(page.url()).searchParams.get("code")!;
+  const tokens1 = await (
+    await claude.post("/api/oauth/token", {
+      form: { grant_type: "authorization_code", code: code1, client_id: clientId, redirect_uri: CALLBACK, code_verifier: verifier1 },
+    })
+  ).json();
+
+  const callMcp = (token: string, body: unknown) =>
+    claude.post("/api/mcp", {
+      data: body,
+      headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
+    });
+
+  const allowedProfile = await rpc(await callMcp(tokens1.access_token, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_profile", arguments: {} } }));
+  expect(JSON.parse(allowedProfile.result.content![0].text)).toMatchObject({ name: "Jane Doe" });
+  const hiddenProfile = await rpc(
+    await callMcp(tokens1.access_token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_profile", arguments: { profile: "Product Manager" } } }),
+  );
+  expect(hiddenProfile.result.content![0].text).toBe('There\'s no profile called "Product Manager". The profiles are: "Senior Product Designer".');
+
+  // 2. Mutual exclusion, keyboard-only selection of All profiles, and verification that all profiles are accessible.
+  const verifier2 = await openAuthorize();
+  await allRadio.check();
+  await expect(designerBox).not.toBeChecked();
+  await expect(designerBox).toBeDisabled();
+  await expect(pmBox).not.toBeChecked();
+  await expect(pmBox).toBeDisabled();
+
+  await chosenRadio.check();
+  await expect(designerBox).toBeEnabled();
+  await expect(designerBox).not.toBeChecked();
+  await expect(pmBox).toBeEnabled();
+  await expect(pmBox).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Allow" })).toBeDisabled();
+
+  // Keyboard-only path: switch back to All profiles via ArrowDown, then Tab to Allow and press Enter.
+  await chosenRadio.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(allRadio).toBeChecked();
+  await expect(page.getByRole("button", { name: "Allow" })).toBeEnabled();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForURL((url) => url.href.startsWith(`${CALLBACK}?`));
+  const code2 = new URL(page.url()).searchParams.get("code")!;
+  const tokens2 = await (
+    await claude.post("/api/oauth/token", {
+      form: { grant_type: "authorization_code", code: code2, client_id: clientId, redirect_uri: CALLBACK, code_verifier: verifier2 },
+    })
+  ).json();
+  const pmProfile = await rpc(
+    await callMcp(tokens2.access_token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_profile", arguments: { profile: "Product Manager" } } }),
+  );
+  expect(JSON.parse(pmProfile.result.content![0].text)).toMatchObject({ profile: "Product Manager" });
+
+  // 3. Untick all -> Allow is disabled, Deny still works.
+  await openAuthorize();
+  await designerBox.uncheck();
+  await pmBox.uncheck();
+  await expect(page.getByRole("button", { name: "Allow" })).toBeDisabled();
+  await page.getByRole("button", { name: "Deny" }).click();
+  await page.waitForURL((url) => url.href.startsWith(`${CALLBACK}?`));
+  expect(new URL(page.url()).searchParams.get("error")).toBe("access_denied");
+
+  await claude.dispose();
+});
