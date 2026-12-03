@@ -1,11 +1,19 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "@/components/toast";
 import { copyText } from "@/lib/copy-text";
 
-import { addConnectorRedirect, disconnectApps, removeConnectorRedirect, setConnector } from "./actions";
+import {
+  addConnectorRedirect,
+  disconnectApps,
+  disconnectConnectorApp,
+  dismissConnectorAllProfilesNote,
+  editConnectorAppProfiles,
+  removeConnectorRedirect,
+  setConnector,
+} from "./actions";
 import { ConnectorSection } from "./connector-section";
 
 vi.mock("./actions", () => ({
@@ -13,6 +21,9 @@ vi.mock("./actions", () => ({
   disconnectApps: vi.fn(async () => ({ ok: true, data: null, toast: "Every app is disconnected." })),
   addConnectorRedirect: vi.fn(async ({ uri }: { uri: string }) => ({ ok: true, data: { redirects: [uri] } })),
   removeConnectorRedirect: vi.fn(async () => ({ ok: true, data: { redirects: [] } })),
+  editConnectorAppProfiles: vi.fn(async () => ({ ok: true, data: { apps: [] }, toast: "Updated profile access." })),
+  disconnectConnectorApp: vi.fn(async () => ({ ok: true, data: { apps: [] }, toast: "App disconnected." })),
+  dismissConnectorAllProfilesNote: vi.fn(async () => ({ ok: true, data: null })),
 }));
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (result: unknown) => result }));
 vi.mock("@/lib/copy-text", () => ({ copyText: vi.fn(async () => true) }));
@@ -76,5 +87,113 @@ describe("Settings → MCP connector (#221, #281)", () => {
     render(<ConnectorSection initial={{ on: true, redirects: [] }} address={ADDRESS} />);
     await user.click(screen.getByRole("button", { name: "Disconnect all apps" }));
     expect(disconnectApps).toHaveBeenCalledWith({});
+  });
+
+  it("shows an empty state when no apps are connected", () => {
+    render(<ConnectorSection initial={{ on: true, redirects: [] }} address={ADDRESS} apps={[]} profiles={[]} upgradeNote={false} />);
+    expect(screen.getByRole("heading", { name: "Connected apps" })).toBeInTheDocument();
+    expect(screen.getByText("No apps are connected right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Connected apps" })).not.toBeInTheDocument();
+  });
+
+  it("renders connected apps in profile order without raw ids, edits grants, confirms disconnect, and dismisses the upgrade note", async () => {
+    const user = userEvent.setup();
+    const profiles = [
+      { id: "prof-1", name: "Designer" },
+      { id: "prof-2", name: "Backend" },
+    ];
+    const initialApps = [
+      { familyId: "fam-all", clientName: "Claude", scope: "dossier:read", grantMode: "all" as const, profileIds: [] },
+      { familyId: "fam-fixed", clientName: "n8n", scope: "dossier:write", grantMode: "chosen" as const, profileIds: ["prof-2", "prof-1"] },
+    ];
+
+    render(
+      <ConnectorSection
+        initial={{ on: true, redirects: [] }}
+        address={ADDRESS}
+        apps={initialApps}
+        profiles={profiles}
+        upgradeNote={true}
+      />,
+    );
+
+    // Upgrade note is shown because fam-all is on all profiles
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent(/Apps you already allowed can still see every profile, including profiles you create later/);
+
+    // Connected apps list renders both rows cleanly, in profile order, no raw ids
+    const list = screen.getByRole("list", { name: "Connected apps" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Claude");
+    expect(items[0]).toHaveTextContent("Read only");
+    expect(items[0]).toHaveTextContent("All profiles, including ones you create later");
+    expect(items[1]).toHaveTextContent("n8n");
+    expect(items[1]).toHaveTextContent("Read and change");
+    expect(items[1]).toHaveTextContent("Only the profiles I tick: Designer, Backend");
+    expect(list).not.toHaveTextContent("prof-1");
+    expect(list).not.toHaveTextContent("prof-2");
+
+    // Dismiss upgrade note
+    await user.click(within(note).getByRole("button", { name: "Dismiss" }));
+    expect(dismissConnectorAllProfilesNote).toHaveBeenCalledWith({});
+    expect(screen.queryByText(/Apps you already allowed/)).not.toBeInTheDocument();
+
+    // Open Edit profiles for n8n (pre-filled with chosen + both boxes)
+    const editBtn = within(items[1]!).getByRole("button", { name: "Edit profiles" });
+    await user.click(editBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Only the profiles I tick" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Designer" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Backend" })).toBeChecked();
+
+    // Unticking all boxes disables Save
+    await user.click(screen.getByRole("checkbox", { name: "Designer" }));
+    await user.click(screen.getByRole("checkbox", { name: "Backend" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    // Re-tick Designer and save; mock an error first to verify role="alert"
+    await user.click(screen.getByRole("checkbox", { name: "Designer" }));
+    vi.mocked(editConnectorAppProfiles).mockResolvedValueOnce({ ok: false, error: "That app is not connected." });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("That app is not connected.");
+
+    // Save succeeds and updates list
+    vi.mocked(editConnectorAppProfiles).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        apps: [
+          initialApps[0]!,
+          { familyId: "fam-fixed", clientName: "n8n", scope: "dossier:write", grantMode: "chosen", profileIds: ["prof-1"] },
+        ],
+      },
+      toast: "Updated profile access.",
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(editConnectorAppProfiles).toHaveBeenLastCalledWith({
+      familyId: "fam-fixed",
+      grantMode: "chosen",
+      profileIds: ["prof-1"],
+    });
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+    // Disconnect flow with ConfirmDialog
+    await user.click(within(items[0]!).getByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Disconnect Claude?");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(disconnectConnectorApp).not.toHaveBeenCalled();
+
+    vi.mocked(disconnectConnectorApp).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        apps: [{ familyId: "fam-fixed", clientName: "n8n", scope: "dossier:write", grantMode: "chosen", profileIds: ["prof-1"] }],
+      },
+      toast: "App disconnected.",
+    });
+    await user.click(within(items[0]!).getByRole("button", { name: "Disconnect" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
+    expect(disconnectConnectorApp).toHaveBeenCalledWith({ familyId: "fam-all" });
+    expect(within(screen.getByRole("list", { name: "Connected apps" })).getAllByRole("listitem")).toHaveLength(1);
   });
 });

@@ -9,7 +9,7 @@ import { deriveKey } from "@/lib/keys";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID, testsUseSqlite } from "@/test/db";
 
-import { challengeOf, connectorRefreshBarrier, currentFamilyGrant, exchangeCode, issueCode, limitConnectorProfiles, OAuthError, refresh, registerClient, verifyAccessToken } from "./oauth";
+import { challengeOf, connectorRefreshBarrier, currentFamilyGrant, disconnectConnectorApp, exchangeCode, issueCode, limitConnectorProfiles, listConnectedApps, OAuthError, refresh, registerClient, verifyAccessToken } from "./oauth";
 
 // Authorization codes against the real database: the unique jti insert is what
 // makes a second exchange, including a concurrent one, lose.
@@ -261,4 +261,68 @@ describe("connector profile grants on the refresh token", () => {
       connectorRefreshBarrier.wait = null;
     }
   }, 15_000);
+
+  it("lists only live connected apps in profile order with neutral fallback for unreadable client ids", async () => {
+    const backend = await prisma().profile.create({ data: { name: "Backend", sort: 1 } });
+    const frontend = await prisma().profile.create({ data: { name: "Frontend", sort: 2 } });
+
+    const allApp = await signInWith();
+    await prisma().connectorRefreshToken.updateMany({ where: { familyId: allApp.familyId }, data: { scope: "dossier:read" } });
+    const fixedApp = await signInWith([frontend.id, "missing-id", TEST_PROFILE_ID]);
+    await prisma().connectorRefreshToken.updateMany({ where: { familyId: fixedApp.familyId }, data: { scope: "dossier:write" } });
+    const revokedApp = await signInWith([backend.id]);
+    await prisma().connectorRefreshToken.updateMany({ where: { familyId: revokedApp.familyId }, data: { revokedAt: new Date() } });
+
+    const expiredApp = await signInWith([backend.id]);
+    await prisma().connectorRefreshToken.updateMany({
+      where: { familyId: expiredApp.familyId },
+      data: { expiresAt: new Date(Date.now() - 10_000) },
+    });
+
+    const unreadableApp = await signInWith([TEST_PROFILE_ID]);
+    await prisma().connectorRefreshToken.updateMany({
+      where: { familyId: unreadableApp.familyId },
+      data: { clientId: "not-a-valid-client-jwt" },
+    });
+
+    const apps = await listConnectedApps();
+    expect(apps).toHaveLength(3);
+
+    const byFamily = new Map(apps.map((app) => [app.familyId, app]));
+    expect(byFamily.get(allApp.familyId)).toEqual({
+      familyId: allApp.familyId,
+      clientName: "Claude",
+      scope: "dossier:read",
+      grantMode: "all",
+      profileIds: [],
+    });
+    // Profile ids are returned in profile order (TEST_PROFILE_ID sort 0 before frontend sort 2), with deleted ids hidden.
+    expect(byFamily.get(fixedApp.familyId)).toEqual({
+      familyId: fixedApp.familyId,
+      clientName: "Claude",
+      scope: "dossier:write",
+      grantMode: "chosen",
+      profileIds: [TEST_PROFILE_ID, frontend.id],
+    });
+    expect(byFamily.get(unreadableApp.familyId)).toEqual({
+      familyId: unreadableApp.familyId,
+      clientName: "Connected app",
+      scope: "dossier",
+      grantMode: "chosen",
+      profileIds: [TEST_PROFILE_ID],
+    });
+  });
+
+  it("disconnectConnectorApp revokes the family immediately so its access token is refused", async () => {
+    const target = await signInWith([TEST_PROFILE_ID]);
+    const other = await signInWith();
+    expect(await verifyAccessToken(target.tokens.access_token)).not.toBeNull();
+    expect(await verifyAccessToken(other.tokens.access_token)).not.toBeNull();
+
+    expect(await disconnectConnectorApp(target.familyId)).toEqual({ ok: true });
+    expect(await verifyAccessToken(target.tokens.access_token)).toBeNull();
+    expect(await verifyAccessToken(other.tokens.access_token)).not.toBeNull();
+    expect(await disconnectConnectorApp(target.familyId)).toEqual({ ok: false, error: "That app is not connected." });
+    expect(await disconnectConnectorApp("missing-family")).toEqual({ ok: false, error: "That app is not connected." });
+  });
 });

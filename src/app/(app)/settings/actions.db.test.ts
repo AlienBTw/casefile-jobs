@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { decryptApiKey } from "@/lib/ai/api-key";
 import { MockProvider } from "@/lib/ai/providers/mock";
 import { loadSettings } from "@/lib/settings-data";
-import { createTestClient, resetDatabase } from "@/test/db";
+import { challengeOf, exchangeCode, issueCode, registerClient, verifyAccessToken } from "@/lib/connector/oauth";
+import { createTestClient, resetDatabase, TEST_PROFILE_ID } from "@/test/db";
 
 import { seedBuiltIns } from "../../../../prisma/seed/built-ins";
 
@@ -20,6 +21,9 @@ import {
   addDocumentLanguage,
   addConnectorRedirect,
   disconnectApps,
+  disconnectConnectorApp,
+  dismissConnectorAllProfilesNote,
+  editConnectorAppProfiles,
   removeConnectorRedirect,
   listAiModels,
   saveAiBatchSettings,
@@ -42,10 +46,11 @@ vi.mock("@/lib/prisma", async () => {
   db.client = createTestClient();
   return { prisma: db.client };
 });
-vi.mock("@/lib/auth/session", () => ({
+vi.mock("@/lib/auth/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/session")>()),
   getSession: async () => ({ persistent: false, issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) }),
 }));
-vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32) } }));
+vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32), DOSSIER_PASSWORD: "argon2id:m=19456,t=2,p=1:salt:hash" } }));
 // The real config and key handling, with a mock model behind them.
 const provider = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock("@/lib/ai", async (importOriginal) => ({
@@ -374,6 +379,78 @@ describe("the MCP connector (#221, #281)", () => {
     expect(await addConnectorRedirect({ uri: "http://localhost:5678/callback" })).toMatchObject({ ok: true, data: { redirects: [n8n, "http://localhost:5678/callback"] } });
     expect((await settings()).connectorRedirects).toEqual([n8n, "http://localhost:5678/callback"]);
     expect(await removeConnectorRedirect({ uri: n8n })).toEqual({ ok: true, data: { redirects: ["http://localhost:5678/callback"] } });
+  });
+
+  it("edits a connected app's profile grant, rejects tampering/stale rows, disconnects per app, and dismisses the upgrade note", async () => {
+    await setConnector({ on: true });
+    const second = await db.client!.profile.create({ data: { name: "Backend", sort: 1 } });
+    const clientId = await registerClient({ name: "Claude", redirectUris: ["https://claude.ai/api/mcp/auth_callback"] });
+    const verifier = "v".repeat(43);
+    const code = await issueCode({
+      clientId,
+      redirectUri: "https://claude.ai/api/mcp/auth_callback",
+      codeChallenge: challengeOf(verifier),
+      resource: "https://dossier.example/api/mcp",
+    });
+    const tokens = await exchangeCode({ code, clientId, redirectUri: "https://claude.ai/api/mcp/auth_callback", verifier });
+    const familyId = (await verifyAccessToken(tokens.access_token))!.familyId!;
+
+    // All -> chosen (dropping unknown ids, keeping profile order)
+    const narrowed = await editConnectorAppProfiles({
+      familyId,
+      grantMode: "chosen",
+      profileIds: [second.id, "unknown-id", TEST_PROFILE_ID],
+    });
+    expect(narrowed).toMatchObject({
+      ok: true,
+      data: { apps: [{ familyId, clientName: "Claude", grantMode: "chosen", profileIds: [TEST_PROFILE_ID, second.id] }] },
+    });
+    expect((await verifyAccessToken(tokens.access_token))?.profileIds).toEqual([second.id, TEST_PROFILE_ID]);
+
+    // Chosen -> other chosen
+    const single = await editConnectorAppProfiles({ familyId, grantMode: "chosen", profileIds: [second.id] });
+    expect(single).toMatchObject({ ok: true, data: { apps: [{ familyId, clientName: "Claude", grantMode: "chosen", profileIds: [second.id] }] } });
+
+    // Chosen -> all (writes SQL NULL)
+    const widened = await editConnectorAppProfiles({ familyId, grantMode: "all", profileIds: [] });
+    expect(widened).toMatchObject({ ok: true, data: { apps: [{ familyId, clientName: "Claude", grantMode: "all", profileIds: [] }] } });
+    expect((await verifyAccessToken(tokens.access_token))?.profileIds).toBe("all");
+
+    // Tamper & validation checks
+    expect(await editConnectorAppProfiles({ familyId, grantMode: "chosen", profileIds: [] })).toEqual({
+      ok: false,
+      error: "Tick at least one profile, or choose all profiles.",
+    });
+    expect(await editConnectorAppProfiles({ familyId, grantMode: "chosen", profileIds: ["unknown-only"] })).toEqual({
+      ok: false,
+      error: "Tick at least one profile, or choose all profiles.",
+    });
+    expect(await editConnectorAppProfiles({ familyId, grantMode: "all", profileIds: [TEST_PROFILE_ID] })).toEqual({
+      ok: false,
+      error: "Choose all profiles or tick profiles, not both.",
+    });
+    expect(await editConnectorAppProfiles({ familyId, grantMode: "bogus", profileIds: [] })).toEqual({
+      ok: false,
+      error: "Choose which profiles this app may use.",
+    });
+    expect(await editConnectorAppProfiles({ familyId: "missing-family", grantMode: "all", profileIds: [] })).toEqual({
+      ok: false,
+      error: "That app is not connected.",
+    });
+
+    // Upgrade note dismissal persists
+    expect((await settings()).connectorAllProfilesNoteDismissed).toBe(false);
+    expect(await dismissConnectorAllProfilesNote({})).toEqual({ ok: true, data: null });
+    expect((await settings()).connectorAllProfilesNoteDismissed).toBe(true);
+
+    // Per-app disconnect revokes immediately and blocks further edits
+    expect(await disconnectConnectorApp({ familyId })).toMatchObject({ ok: true, data: { apps: [] } });
+    expect(await verifyAccessToken(tokens.access_token)).toBeNull();
+    expect(await editConnectorAppProfiles({ familyId, grantMode: "all", profileIds: [] })).toEqual({
+      ok: false,
+      error: "That app is not connected.",
+    });
+    expect(await disconnectConnectorApp({ familyId })).toEqual({ ok: false, error: "That app is not connected." });
   });
 });
 
