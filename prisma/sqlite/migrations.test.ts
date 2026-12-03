@@ -178,4 +178,21 @@ describe("the SQLite migrations", () => {
       db.close();
     }
   });
+
+  it("adds a profile grant without changing a refresh token that already exists", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrate(db, "", "20261203120000_connector_profile_grants");
+      db.exec(
+        `INSERT INTO "ConnectorRefreshToken" ("jti", "familyId", "clientId", "expiresAt") VALUES ('refresh-old', 'family-1', 'client', '2026-12-02T13:05:00Z')`,
+      );
+      migrate(db, "20261203120000_connector_profile_grants");
+      expect(one(db, `SELECT "profileIds" FROM "ConnectorRefreshToken" WHERE "jti" = 'refresh-old'`)).toEqual({ profileIds: null });
+      db.exec(readFileSync(path.join(FOLDER, "20261203120000_connector_profile_grants", "down.sql"), "utf8"));
+      const columns = db.prepare(`SELECT "name" FROM pragma_table_info('ConnectorRefreshToken')`).all() as { name: string }[];
+      expect(columns.map((column) => column.name)).not.toContain("profileIds");
+    } finally {
+      db.close();
+    }
+  });
 });
