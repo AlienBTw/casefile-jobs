@@ -454,9 +454,61 @@ describe("GroupResume lifecycle, freeze-on-Sent, AI cost, compatibility, and exp
     await prisma().postingScore.create({ data: { source: "JSEARCH", externalId: "g1", profileId: TEST_PROFILE_ID, score: 90, reasons: ["Python"], redFlags: [], scoredWith: "score-posting@1", breakdown: { requirements: [{ text: "Python", mustHave: true, covered: true, evidence: "Used it", skill: "Python" }] } } });
     await prisma().postingScore.create({ data: { source: "JSEARCH", externalId: "g2", profileId: TEST_PROFILE_ID, score: 40, reasons: [], redFlags: [], scoredWith: "score-posting@1" } });
 
+    await renameGroupResume(fromDoc.id, "Junior AI Engineer");
+    await prisma().application.update({ where: { id: "member" }, data: { role: "Junior AI Engineer" } });
+
     const suggestions = await loadGroupSuggestions();
     expect(suggestions.length).toBeGreaterThan(0);
-    expect(await loadSuggestionsForGroup(fromDoc.id)).toEqual(expect.any(Array));
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0]?.suggestedName).toBe("Junior AI Engineer");
+    expect(suggestions[0]?.members).toHaveLength(2);
+    expect(
+      suggestions[0]?.members
+        .map((member) => ({ title: member.title, company: member.company, place: member.place }))
+        .sort((a, b) => a.company.localeCompare(b.company)),
+    ).toEqual([
+      { title: "Junior AI Engineer", company: "North", place: "Berlin" },
+      { title: "Junior AI Engineer", company: "South", place: "Munich" },
+    ]);
+
+    const loaded = await loadGroupResume(fromDoc.id);
+    expect(loaded?.name).toBe("Junior AI Engineer");
+    expect(loaded?.units).toEqual([UNIT_SUMMARY]);
+
+    const forGroup = await loadSuggestionsForGroup(fromDoc.id);
+    expect(forGroup).toHaveLength(2);
+    expect(
+      forGroup
+        .map((match) => ({
+          title: match.offer.title,
+          company: match.offer.company,
+          place: match.offer.place,
+          skills: match.offer.skills,
+          score: match.score,
+          sharedSkills: match.sharedSkills,
+          reason: match.reason,
+        }))
+        .sort((a, b) => a.company.localeCompare(b.company)),
+    ).toEqual([
+      {
+        title: "Junior AI Engineer",
+        company: "North",
+        place: "Berlin",
+        skills: [],
+        score: 0.85,
+        sharedSkills: [],
+        reason: "Similar role title across companies",
+      },
+      {
+        title: "Junior AI Engineer",
+        company: "South",
+        place: "Munich",
+        skills: [],
+        score: 0.85,
+        sharedSkills: [],
+        reason: "Similar role title across companies",
+      },
+    ]);
     expect(await loadSuggestionsForGroup("missing-group")).toEqual([]);
   });
 });
