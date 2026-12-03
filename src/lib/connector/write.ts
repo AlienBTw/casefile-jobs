@@ -9,6 +9,7 @@ import { resumeUnits } from "@/lib/ai/tasks/tailor-resume";
 import { withoutFrame } from "@/lib/ai/tasks/write-cover-letter";
 import { createApplicationFromDocuments } from "@/lib/application-create";
 import { extractedOf, SIGN_OFF_UNIT, trimmedSchema, unitsSchema, type Extracted, type Match, type Trimmed, type Unit } from "@/lib/application-data";
+import { REVISE_PROFILE_DELETED } from "@/lib/connector/grant";
 import { documentLabels } from "@/lib/document-labels";
 import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
@@ -88,6 +89,8 @@ export type WrittenApplication = {
   letter: z.output<typeof writtenLetterSchema>;
   match: z.output<typeof writtenMatchSchema>;
   note: string;
+  /** Require this profile. The connector always sets it; a missing id does not fall through to another profile. */
+  strict?: boolean;
 };
 
 /** The cover letter's parts, as the AI's are made (src/lib/ai/tasks/write-cover-letter.ts). */
@@ -127,7 +130,12 @@ const matchOf = (items: z.output<typeof writtenMatchSchema>): Match => ({
 
 /** Saves an application Claude wrote; returns its id and the parts marked "check this". */
 export async function saveWrittenApplication(input: WrittenApplication): Promise<{ applicationId: string; unverified: { part: string; items: string[] }[] }> {
-  const [fullProfile, settings, own] = await Promise.all([loadProfile(input.profileId), loadSettings(), loadProfileSettings(input.profileId)]);
+  const strict = input.strict === true;
+  const [fullProfile, settings, own] = await Promise.all([
+    loadProfile(input.profileId, prisma, strict),
+    loadSettings(),
+    loadProfileSettings(input.profileId, prisma, strict),
+  ]);
   // A section that's off on the base resume isn't on it (#297).
   const profile = withoutSectionsOff(fullProfile, own.resumeSections);
   const { details } = input;
@@ -174,6 +182,7 @@ export async function saveWrittenApplication(input: WrittenApplication): Promise
     claim: { kind: "connector", postingId: input.postingId },
     profileId: input.profileId,
     language: details.language.trim() || DEFAULT_DOCUMENT_LANGUAGE,
+    strict,
   });
   return { applicationId, unverified: unverifiedOf([...resume, ...letter]) };
 }
@@ -195,6 +204,7 @@ export type WrittenRevision = {
 export async function reviseWrittenApplication(
   applicationId: string,
   revision: WrittenRevision,
+  options?: { strict?: boolean },
 ): Promise<{ error: string } | { unverified: { part: string; items: string[] }[] }> {
   const application = await prisma.application.findUnique({
     where: { id: applicationId, awaitingReview: false },
@@ -220,6 +230,8 @@ export async function reviseWrittenApplication(
   });
   if (!application) return { error: "That application no longer exists." };
   if (application.status !== ApplicationStatus.DRAFT) return { error: "Only a Draft can be changed: this application was sent, and keeps what it was sent with." };
+  const strict = options?.strict === true;
+  if (strict && !application.profileId) return { error: REVISE_PROFILE_DELETED };
   const has = (kind: DocumentKind) => application.documents.some((document) => document.kind === kind);
   const liveGroupId = application.frozenGroupResume === null && application.groupResume ? application.groupResume.id : null;
   if (revision.resume && !has(DocumentKind.RESUME) && !liveGroupId) {
@@ -229,9 +241,9 @@ export async function reviseWrittenApplication(
 
   // The application's own profile (E24), with its own sections when it has them, or its base resume's (#297).
   const [fullProfile, settings, own, facts] = await Promise.all([
-    loadProfile(application.profileId),
+    loadProfile(application.profileId, prisma, strict),
     loadSettings(),
-    loadProfileSettings(application.profileId),
+    loadProfileSettings(application.profileId, prisma, strict),
     loadFactTexts(applicationId),
   ]);
   const sections = sectionLayoutSchema.safeParse(application.sections);

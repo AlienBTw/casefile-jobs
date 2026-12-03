@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { requireLiveProfile } from "@/lib/connector/grant";
 import { prisma } from "@/lib/prisma";
 import { countryCodeFor } from "@/lib/job-search/countries";
 import type { SearchQuery } from "@/lib/job-search/search";
@@ -94,8 +95,8 @@ export async function profileNamed(asked: string | undefined, db: Db = prisma): 
  * database ties the theme to its row, so a deleted custom theme reads as
  * Editorial here.
  */
-export async function loadProfileSettings(profileId?: string | null, db: Db = prisma): Promise<ProfileSettings> {
-  const id = await profileIdOr(profileId, db);
+export async function loadProfileSettings(profileId?: string | null, db: Db = prisma, strict = false): Promise<ProfileSettings> {
+  const id = strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db);
   const row = await db.profile.findUniqueOrThrow({ where: { id }, select: { settings: true } });
   const settings = profileSettingsFrom(row.settings);
   if (settings.baseThemeId !== DEFAULT_BASE_THEME && !(await db.theme.findUnique({ where: { id: settings.baseThemeId }, select: { id: true } }))) {
@@ -134,14 +135,14 @@ export async function createProfile(name: string, levels: LevelRange | null = nu
 }
 
 /** A profile's levels (E24-3); null until they're chosen. */
-export async function loadProfileLevels(profileId?: string | null, db: Db = prisma): Promise<LevelRange | null> {
-  const row = await db.profile.findUnique({ where: { id: await profileIdOr(profileId, db) }, select: { levelFrom: true, levelTo: true } });
+export async function loadProfileLevels(profileId?: string | null, db: Db = prisma, strict = false): Promise<LevelRange | null> {
+  const row = await db.profile.findUnique({ where: { id: strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db) }, select: { levelFrom: true, levelTo: true } });
   return row ? levelRange(row.levelFrom, row.levelTo) : null;
 }
 
 /** Where a profile wants to work (E24-4), and whether the user has looked at it yet. */
-export async function loadProfileWorkplace(profileId?: string | null, db: Db = prisma): Promise<{ workplace: Workplace; seen: boolean }> {
-  const row = await db.profile.findUniqueOrThrow({ where: { id: await profileIdOr(profileId, db) }, select: { workplace: true, workplaceSeenAt: true } });
+export async function loadProfileWorkplace(profileId?: string | null, db: Db = prisma, strict = false): Promise<{ workplace: Workplace; seen: boolean }> {
+  const row = await db.profile.findUniqueOrThrow({ where: { id: strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db) }, select: { workplace: true, workplaceSeenAt: true } });
   return { workplace: workplaceFrom(row.workplace), seen: row.workplaceSeenAt !== null };
 }
 
@@ -162,8 +163,8 @@ export async function saveProfileLevels(profileId: string, levels: LevelRange, d
 /** Why scoring against a profile has to wait (E24-3, M5a): its levels aren't chosen yet. Null when it can go ahead. */
 export type LevelsProblem = { profileId: string; name: string; message: string; href: string };
 
-export async function levelsProblem(profileId?: string | null, db: Db = prisma): Promise<LevelsProblem | null> {
-  const id = await profileIdOr(profileId, db);
+export async function levelsProblem(profileId?: string | null, db: Db = prisma, strict = false): Promise<LevelsProblem | null> {
+  const id = strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db);
   const row = await db.profile.findUniqueOrThrow({ where: { id }, select: { name: true, levelFrom: true, levelTo: true } });
   if (levelRange(row.levelFrom, row.levelTo)) return null;
   return { profileId: id, name: row.name, message: `Set the levels for “${row.name}” first.`, href: `/profile?section=target&profile=${id}` };

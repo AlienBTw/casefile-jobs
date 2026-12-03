@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { photoFromFields } from "@/lib/photo";
 import { prisma } from "@/lib/prisma";
 import { basicsFromFields, factTexts, inEntryOrder, type FactItem, type ProfileData } from "@/lib/profile";
+import { requireLiveProfile } from "@/lib/connector/grant";
 import { loadProfileSettings, profileIdOr } from "@/lib/profiles";
 
 /** The profile's name, "" without one: for the sidebar, the sign-in greeting and file names. */
@@ -25,8 +26,8 @@ export async function loadProfileCountry(): Promise<string> {
  * date, or in the order set by hand (E4-9); certifications and publications
  * are always in the order set by hand (#293, #218).
  */
-export async function loadProfile(profileId?: string | null, db: PrismaClient | Prisma.TransactionClient = prisma): Promise<ProfileData> {
-  const id = await profileIdOr(profileId, db);
+export async function loadProfile(profileId?: string | null, db: PrismaClient | Prisma.TransactionClient = prisma, strict = false): Promise<ProfileData> {
+  const id = strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db);
   const own = { where: { profileId: id } };
   const [profile, fields, links, skills, languages, experience, projects, education, certifications, publications, references, customSections, facts, settings] = await Promise.all([
     db.profile.findUniqueOrThrow({ where: { id }, select: { headline: true, summary: true } }),
@@ -42,7 +43,7 @@ export async function loadProfile(profileId?: string | null, db: PrismaClient | 
     db.reference.findMany({ ...own, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     db.customSection.findMany({ ...own, orderBy: { createdAt: "asc" }, include: { items: { orderBy: [{ sort: "asc" }, { createdAt: "asc" }] } } }),
     loadFacts(null, db),
-    loadProfileSettings(id, db),
+    loadProfileSettings(id, db, strict),
   ]);
 
   return {
