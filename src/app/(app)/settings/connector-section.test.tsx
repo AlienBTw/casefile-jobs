@@ -30,6 +30,15 @@ vi.mock("@/lib/copy-text", () => ({ copyText: vi.fn(async () => true) }));
 
 const ADDRESS = "https://dossier.example/api/mcp";
 
+function expectMinHeight24(element: HTMLElement) {
+  expect(element.className).toMatch(/\bmin-h-(?:[6-9]|[1-9]\d+)\b/);
+}
+
+function expectMinTarget24(element: HTMLElement) {
+  expectMinHeight24(element);
+  expect(element.className).toMatch(/\bmin-w-(?:[6-9]|[1-9]\d+)\b/);
+}
+
 beforeEach(() => vi.clearAllMocks());
 
 describe("Settings → MCP connector (#221, #281)", () => {
@@ -49,7 +58,9 @@ describe("Settings → MCP connector (#221, #281)", () => {
     // A public HTTPS address needs no warning.
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /^Copy$/ }));
+    const addressCopyButton = screen.getByRole("button", { name: /^Copy$/ });
+    expectMinTarget24(addressCopyButton);
+    await user.click(addressCopyButton);
     expect(copyText).toHaveBeenCalledWith(ADDRESS);
     expect(toast).toHaveBeenCalledWith("Address copied.");
   });
@@ -95,8 +106,9 @@ describe("Settings → MCP connector (#221, #281)", () => {
     expect(tabs[1]).toHaveFocus();
     expect(tabs[1]).toHaveAttribute("aria-selected", "true");
 
-    // Cursor deeplink encoding
+    // Cursor deeplink encoding & >=24px target size
     const cursorLink = screen.getByRole("link", { name: "Install in Cursor" });
+    expectMinHeight24(cursorLink);
     const expectedCursorConfig = encodeURIComponent(btoa(JSON.stringify({ url: ADDRESS })));
     expect(cursorLink).toHaveAttribute(
       "href",
@@ -108,11 +120,12 @@ describe("Settings → MCP connector (#221, #281)", () => {
     expect(copyText).toHaveBeenCalledWith(JSON.stringify({ mcpServers: { "casefile-jobs": { url: ADDRESS } } }, null, 2));
     expect(toast).toHaveBeenCalledWith("Cursor config copied.");
 
-    // VS Code deeplink encoding
+    // VS Code deeplink encoding & >=24px target size
     tabs[1].focus();
     await user.keyboard("{ArrowRight}");
     expect(tabs[2]).toHaveFocus();
     const vscodeLink = screen.getByRole("link", { name: "Install in VS Code" });
+    expectMinHeight24(vscodeLink);
     const expectedVscodeUri = `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: "casefile-jobs", type: "http", url: ADDRESS }))}`;
     expect(vscodeLink).toHaveAttribute("href", `https://vscode.dev/redirect?url=${encodeURIComponent(expectedVscodeUri)}`);
 
@@ -123,13 +136,25 @@ describe("Settings → MCP connector (#221, #281)", () => {
     await user.keyboard("{Home}");
     expect(tabs[0]).toHaveFocus();
 
-    // Verify each tab's panel contains the address or verified setup
+    // Verify each tab's trigger target size, panel address/guidance, and copy button target sizes
     for (const tab of tabs) {
+      expectMinHeight24(tab);
       await user.click(tab);
       const panel = screen.getByRole("tabpanel");
       expect(panel).toBeVisible();
       if (tab.textContent !== "ChatGPT" && tab.textContent !== "Other") {
         expect(panel.textContent).toContain(ADDRESS);
+      }
+      for (const copyButton of within(panel).queryAllByRole("button", { name: /^Copy/ })) {
+        expectMinTarget24(copyButton);
+      }
+      if (tab.textContent === "T3 Code" || tab.textContent === "Windsurf") {
+        expect(panel).toHaveTextContent(/shows a callback or redirect URL when signing in, add it under Other apps below/i);
+        const forbiddenCallbackUrl = /t3\.codes|windsurf\.com|https?:\/\/\S*callback|\/callback|\/oauth-callback/i;
+        expect(panel.textContent).not.toMatch(forbiddenCallbackUrl);
+        for (const link of within(panel).queryAllByRole("link")) {
+          expect(link.getAttribute("href") ?? "").not.toMatch(forbiddenCallbackUrl);
+        }
       }
     }
   });
