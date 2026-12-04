@@ -19,6 +19,7 @@ import { fetchHtml, type FetchedPage } from "@/lib/posting-fetch";
 const MAX_PORTALS_TO_QUERY = 3;
 const MAX_CANDIDATES_TO_FETCH = 5;
 const LOOKUP_DEADLINE_MS = 15_000;
+const PORTAL_DISCOVERY_TIMEOUT_MS = 8_000;
 const PER_CANDIDATE_TIMEOUT_MS = 7_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_LOOKUPS = 10;
@@ -366,52 +367,109 @@ export function verifyPostingPage(
 }
 
 export type LookupDeps = {
-  searchPortals?: (input: { title: string; company: string; place: string; countryHint?: string }) => Promise<string[]>;
+  searchPortals?: (
+    input: { title: string; company: string; place: string; countryHint?: string },
+    options?: { timeoutMs: number; signal?: AbortSignal },
+  ) => Promise<string[]>;
   fetchPage?: (url: string, options: { timeoutMs: number; signal?: AbortSignal }) => Promise<FetchedPage>;
   checkRateLimit?: () => boolean;
 };
 
-async function discoverUrlsFromPortals(input: { title: string; company: string; place: string; countryHint?: string }): Promise<string[]> {
+async function runWithBudget<T>(
+  work: () => Promise<T>,
+  options: { timeoutMs: number; signal?: AbortSignal },
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  if (options.signal?.aborted || options.timeoutMs <= 0) {
+    return { timedOut: true };
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ timedOut: true });
+    };
+    const timer = setTimeout(onAbort, options.timeoutMs);
+    timer.unref?.();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    Promise.resolve()
+      .then(work)
+      .then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ timedOut: false, value });
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (options.signal?.aborted) {
+            resolve({ timedOut: true });
+          } else {
+            reject(error);
+          }
+        },
+      );
+  });
+}
+
+async function discoverUrlsFromPortals(
+  input: { title: string; company: string; place: string; countryHint?: string },
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<string[]> {
+  if (options?.signal?.aborted) return [];
   const config = await loadJobSearchConfig();
+  if (options?.signal?.aborted) return [];
   const portals = enabledPortals(config)
     .filter((id) => id !== "ARBEITSAGENTUR")
     .slice(0, MAX_PORTALS_TO_QUERY);
   if (portals.length === 0) return [];
 
   const keywords = [input.title, input.company].filter(Boolean).join(" ").slice(0, 200);
-  const results = await Promise.allSettled(
-    portals.map(async (source) => {
-      const countries = sourceInfo(source).countries;
-      const country =
-        input.countryHint && (countries === null || countries.includes(input.countryHint))
-          ? input.countryHint
-          : countries === null
-            ? ""
-            : countries.includes("de")
-              ? "de"
-              : (countries[0] ?? "");
-      if (countries !== null && !country) return [];
-      const query: SearchQuery = {
-        keywords,
-        place: input.place.slice(0, 200),
-        country,
-        radiusKm: null,
-        remoteOnly: false,
-        postedWithin: "any",
-        excludeKeywords: [],
-      };
-      const page = await searchPostings(source, credentialsFor(config, source), query, null, requestContext(source));
-      return page.postings
-        .filter((item) => !item.company || companiesMatch(input.company, [item.company], item.url))
-        .map((item) => item.url)
-        .filter(Boolean);
-    }),
-  );
-
   const urls: string[] = [];
-  for (const result of results) {
-    if (result.status === "fulfilled") urls.push(...result.value);
-  }
+  const portalTasks = portals.map(async (source) => {
+    const countries = sourceInfo(source).countries;
+    const country =
+      input.countryHint && (countries === null || countries.includes(input.countryHint))
+        ? input.countryHint
+        : countries === null
+          ? ""
+          : countries.includes("de")
+            ? "de"
+            : (countries[0] ?? "");
+    if (countries !== null && !country) return;
+    const query: SearchQuery = {
+      keywords,
+      place: input.place.slice(0, 200),
+      country,
+      radiusKm: null,
+      remoteOnly: false,
+      postedWithin: "any",
+      excludeKeywords: [],
+    };
+    const page = await searchPostings(source, credentialsFor(config, source), query, null, {
+      ...requestContext(source),
+      signal: options?.signal,
+    });
+    for (const item of page.postings) {
+      if (!item.url) continue;
+      if (item.company && !companiesMatch(input.company, [item.company], item.url)) continue;
+      urls.push(item.url);
+    }
+  });
+
+  await runWithBudget(() => Promise.allSettled(portalTasks), {
+    timeoutMs: options?.timeoutMs ?? PORTAL_DISCOVERY_TIMEOUT_MS,
+    signal: options?.signal,
+  });
   return urls;
 }
 
@@ -447,11 +505,46 @@ export async function lookupPostingUrl(
 
   try {
     const descriptionUrls = extractCandidateUrlsFromDescription(input.description);
-    const portalUrls = await (deps.searchPortals ?? discoverUrlsFromPortals)(input);
+    const discoveryBudgetMs = Math.max(0, Math.min(PORTAL_DISCOVERY_TIMEOUT_MS, deadline - Date.now()));
+    const discoveryController = new AbortController();
+    const onOverallAbort = () => discoveryController.abort();
+    controller.signal.addEventListener("abort", onOverallAbort, { once: true });
+    const discoveryTimer = setTimeout(() => discoveryController.abort(), discoveryBudgetMs);
+    discoveryTimer.unref?.();
+
+    let portalUrls: string[] = [];
+    let discoveryTimedOut = false;
+    try {
+      const searchPortals = deps.searchPortals ?? discoverUrlsFromPortals;
+      // Allow a brief microtask/scheduler grace beyond discoveryBudgetMs so
+      // discoverUrlsFromPortals can return partial URLs on discoveryController abort
+      // before the outer safety race forcefully cuts off an unresponsive injected dep.
+      const outerGraceMs = Math.max(0, Math.min(discoveryBudgetMs + 50, deadline - Date.now()));
+      const discoveryResult = await runWithBudget(
+        () => searchPortals(input, { timeoutMs: discoveryBudgetMs, signal: discoveryController.signal }),
+        { timeoutMs: outerGraceMs, signal: controller.signal },
+      );
+      if (discoveryResult.timedOut) {
+        discoveryTimedOut = true;
+      } else {
+        portalUrls = discoveryResult.value;
+        if (discoveryController.signal.aborted) {
+          discoveryTimedOut = true;
+        }
+      }
+    } catch {
+      discoveryTimedOut = true;
+    } finally {
+      clearTimeout(discoveryTimer);
+      controller.signal.removeEventListener("abort", onOverallAbort);
+    }
+
     const candidates = rankCandidateUrls([...descriptionUrls, ...portalUrls], input.company).slice(0, MAX_CANDIDATES_TO_FETCH);
 
     if (candidates.length === 0) {
-      return { ok: false, reason: "not-found", message: LOOKUP_MESSAGES.notFound };
+      return discoveryTimedOut
+        ? { ok: false, reason: "network", message: LOOKUP_MESSAGES.network }
+        : { ok: false, reason: "not-found", message: LOOKUP_MESSAGES.notFound };
     }
 
     const fetchPage = deps.fetchPage ?? ((url, opts) => fetchHtml(url, opts));

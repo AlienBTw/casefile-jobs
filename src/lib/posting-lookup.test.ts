@@ -1,5 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const { mockSearchPostings } = vi.hoisted(() => ({
+  mockSearchPostings: vi.fn(),
+}));
+
+vi.mock("@/lib/job-search/config", () => ({
+  loadJobSearchConfig: vi.fn(async () => ({ portals: [], saved: true, freehire: { url: "https://freehire.me" } })),
+  enabledPortals: vi.fn(() => ["FREEHIRE", "JSEARCH"]),
+  credentialsFor: vi.fn(() => ({})),
+  requestContext: vi.fn(() => ({})),
+}));
+
+vi.mock("@/lib/job-search/sources", () => ({
+  sourceInfo: vi.fn(() => ({ countries: null })),
+}));
+
+vi.mock("@/lib/job-search/index", () => ({
+  searchPostings: mockSearchPostings,
+}));
+
 import { FETCH_MESSAGES } from "./posting-fetch";
 import {
   checkLookupRateLimit,
@@ -156,7 +175,9 @@ describe("lookupPostingUrl", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
+    mockSearchPostings.mockReset();
   });
 
   it("skips SSRF/private candidates and saves only the first verified https ATS/company link", async () => {
@@ -244,5 +265,104 @@ describe("lookupPostingUrl", () => {
       description: "",
     });
     expect(result).toEqual({ ok: false, reason: "rate-limited", message: LOOKUP_MESSAGES.rateLimited });
+  });
+
+  it("bounds a hanging injected searchPortals by the lookup deadline and returns a friendly result", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    let settled = false;
+
+    const promise = lookupPostingUrl(
+      {
+        title: "Senior Frontend Engineer",
+        company: "Acme GmbH",
+        place: "Berlin",
+        description: "",
+      },
+      {
+        searchPortals: () => new Promise(() => {}),
+      },
+    ).then((res) => {
+      settled = true;
+      return res;
+    });
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    const result = await promise;
+    const elapsed = Date.now() - start;
+
+    expect(settled).toBe(true);
+    expect(elapsed).toBeLessThanOrEqual(15_000);
+    expect(result).toEqual({ ok: false, reason: "network", message: LOOKUP_MESSAGES.network });
+  });
+
+  it("still verifies description URLs when portal discovery times out", async () => {
+    vi.useFakeTimers();
+
+    const promise = lookupPostingUrl(
+      {
+        title: "Senior Frontend Engineer",
+        company: "Acme GmbH",
+        place: "Berlin",
+        description: "Apply at https://boards.greenhouse.io/acme/jobs/55",
+      },
+      {
+        searchPortals: () => new Promise(() => {}),
+        fetchPage: async (url) => ({
+          ok: true,
+          url,
+          html: jsonLdHtml({ title: "Senior Frontend Engineer", company: "Acme GmbH" }),
+        }),
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    const result = await promise;
+    expect(result).toEqual({ ok: true, url: "https://boards.greenhouse.io/acme/jobs/55" });
+  });
+
+  it("passes abort signal to default searchPortals and keeps URLs found before a hung portal times out", async () => {
+    vi.useFakeTimers();
+    let hungSignal: AbortSignal | undefined;
+
+    mockSearchPostings.mockImplementation(async (source, _creds, _query, _next, context) => {
+      if (source === "FREEHIRE") {
+        return {
+          postings: [
+            {
+              title: "Senior Frontend Engineer",
+              company: "Acme GmbH",
+              url: "https://boards.greenhouse.io/acme/jobs/77",
+            },
+          ],
+          next: null,
+        };
+      }
+      hungSignal = context?.signal;
+      return new Promise(() => {});
+    });
+
+    const promise = lookupPostingUrl(
+      {
+        title: "Senior Frontend Engineer",
+        company: "Acme GmbH",
+        place: "Berlin",
+        description: "",
+      },
+      {
+        fetchPage: async (url) => ({
+          ok: true,
+          url,
+          html: jsonLdHtml({ title: "Senior Frontend Engineer", company: "Acme GmbH" }),
+        }),
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    const result = await promise;
+
+    expect(hungSignal).toBeDefined();
+    expect(hungSignal?.aborted).toBe(true);
+    expect(result).toEqual({ ok: true, url: "https://boards.greenhouse.io/acme/jobs/77" });
   });
 });
