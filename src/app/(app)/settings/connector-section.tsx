@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Toggle } from "@/components/ui/toggle";
 import type { ConnectedApp } from "@/lib/connector/oauth";
 import { copyText } from "@/lib/copy-text";
@@ -42,6 +43,43 @@ function scopeLabel(scope: string): string {
  * Connected apps (with per-app profile grants and disconnect), other apps'
  * callback addresses, and Disconnect all apps.
  */
+function CopyableCodeBlock({
+  code,
+  copyLabel = "Copy",
+  toastMessage = "Copied to clipboard.",
+}: {
+  code: string;
+  copyLabel?: string;
+  toastMessage?: string;
+}) {
+  const handleCopy = async () => {
+    const ok = await copyText(code);
+    toast(ok ? toastMessage : "Couldn't copy — select the text and copy it.");
+  };
+
+  return (
+    <div className="flex flex-wrap items-start gap-3">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-control border border-line-input bg-input px-3 py-2 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <code>{code}</code>
+      </pre>
+      <Button variant="secondary" size="sm" className="min-h-6 min-w-6" aria-label={copyLabel} onClick={() => void handleCopy()}>
+        Copy
+      </Button>
+    </div>
+  );
+}
+
+function buildCursorDeeplink(address: string): string {
+  const config = btoa(JSON.stringify({ url: address }));
+  return `cursor://anysphere.cursor-deeplink/mcp/install?name=casefile-jobs&config=${encodeURIComponent(config)}`;
+}
+
+function buildVscodeDeeplink(address: string): string {
+  const payload = JSON.stringify({ name: "casefile-jobs", type: "http", url: address });
+  const vscodeUri = `vscode:mcp/install?${encodeURIComponent(payload)}`;
+  return `https://vscode.dev/redirect?url=${encodeURIComponent(vscodeUri)}`;
+}
+
 export function ConnectorSection({
   initial,
   address,
@@ -190,8 +228,9 @@ export function ConnectorSection({
   return (
     <>
       <SettingsSectionIntro title="MCP connector">
-        Use Casefile Jobs from AI apps that speak MCP: Claude, in chats on claude.ai, in the Desktop and mobile apps and in its command-line app, or another app such as
-        n8n. They can search for jobs, read your profile and applications, and save the applications and fit scores they write. An app can ask to only read, or to read and change; one that asks for nothing can do both. They never send or delete anything.
+        Use Casefile Jobs from MCP clients and AI apps such as Claude, Cursor, VS Code, T3 Code, Codex, Gemini CLI, Antigravity, Windsurf, ChatGPT, or
+        n8n. They can search for jobs, read your profile and applications, and save the applications and fit scores they write. An app can ask to only read, or to
+        read and change; one that asks for nothing can do both. They never send or delete anything.
       </SettingsSectionIntro>
 
       {inDesktopApp && (
@@ -223,33 +262,182 @@ export function ConnectorSection({
                 <code className="min-w-0 flex-1 rounded-control border border-line-input bg-input px-3 py-2 font-mono text-[13px] [overflow-wrap:anywhere]">
                   {address}
                 </code>
-                <Button variant="secondary" size="sm" onClick={() => void copy()}>
+                <Button variant="secondary" size="sm" className="min-h-6 min-w-6" onClick={() => void copy()}>
                   Copy
                 </Button>
               </div>
             </div>
-            <h3 className="text-control font-medium">In Claude</h3>
-            <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm text-pretty">
-              <li>
-                Open <strong>Settings → Connectors</strong> and choose <strong>Add custom connector</strong>.
-              </li>
-              <li>
-                Name it <strong>Casefile Jobs</strong>, paste the address and press <strong>Add</strong>, then <strong>Connect</strong>.
-              </li>
-              <li>
-                Claude opens Casefile Jobs: sign in if it asks, check what Claude may do, and press <strong>Allow</strong>.
-              </li>
-            </ol>
-            <p className="text-meta text-muted">
-              In Claude&apos;s command-line app: <code className="font-mono text-label">claude mcp add --transport http casefile-jobs {address}</code>, then{" "}
-              <code className="font-mono text-label">/mcp</code> to sign in.
-            </p>
+            <h3 className="text-control font-medium">Connect a client</h3>
+            <Tabs defaultValue="claude" className="flex flex-col gap-3">
+              <TabsList variant="pills" aria-label="MCP clients" className="gap-1">
+                <TabsTrigger value="claude" className="min-h-7">Claude</TabsTrigger>
+                <TabsTrigger value="cursor" className="min-h-7">Cursor</TabsTrigger>
+                <TabsTrigger value="vscode" className="min-h-7">VS Code</TabsTrigger>
+                <TabsTrigger value="t3-code" className="min-h-7">T3 Code</TabsTrigger>
+                <TabsTrigger value="codex" className="min-h-7">Codex</TabsTrigger>
+                <TabsTrigger value="gemini-cli" className="min-h-7">Gemini CLI</TabsTrigger>
+                <TabsTrigger value="antigravity" className="min-h-7">Antigravity</TabsTrigger>
+                <TabsTrigger value="windsurf" className="min-h-7">Windsurf</TabsTrigger>
+                <TabsTrigger value="chatgpt" className="min-h-7">ChatGPT</TabsTrigger>
+                <TabsTrigger value="other" className="min-h-7">Other</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="claude" className="flex flex-col gap-3">
+                <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm text-pretty">
+                  <li>
+                    Open <strong>Settings → Connectors</strong> on <code className="font-mono text-label">claude.ai</code> and choose{" "}
+                    <strong>Add custom connector</strong>.
+                  </li>
+                  <li>
+                    Name it <strong>Casefile Jobs</strong>, paste the address above, and press <strong>Add</strong>, then <strong>Connect</strong>.
+                  </li>
+                  <li>
+                    Sign in if asked, check what Claude may do, and press <strong>Allow</strong>.
+                  </li>
+                </ol>
+                <p className="text-meta text-muted">Or in Claude Code CLI, run this command and then <code className="font-mono text-label">/mcp</code> to sign in:</p>
+                <CopyableCodeBlock
+                  code={`claude mcp add --transport http casefile-jobs ${address}`}
+                  copyLabel="Copy Claude Code command"
+                  toastMessage="Claude Code command copied."
+                />
+              </TabsContent>
+
+              <TabsContent value="cursor" className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <a
+                    href={buildCursorDeeplink(address)}
+                    className="inline-flex min-h-8 items-center rounded-control border border-line-input bg-card px-3 py-1.5 text-control font-medium text-ink hover:bg-track"
+                  >
+                    Install in Cursor
+                  </a>
+                  <span className="text-meta text-muted">One-click install in Cursor Desktop</span>
+                </div>
+                <p className="text-meta text-muted">Or add this to <code className="font-mono text-label">~/.cursor/mcp.json</code>:</p>
+                <CopyableCodeBlock
+                  code={JSON.stringify({ mcpServers: { "casefile-jobs": { url: address } } }, null, 2)}
+                  copyLabel="Copy Cursor config"
+                  toastMessage="Cursor config copied."
+                />
+              </TabsContent>
+
+              <TabsContent value="vscode" className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <a
+                    href={buildVscodeDeeplink(address)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-8 items-center rounded-control border border-line-input bg-card px-3 py-1.5 text-control font-medium text-ink hover:bg-track"
+                  >
+                    Install in VS Code
+                  </a>
+                  <span className="text-meta text-muted">Opens VS Code via <code className="font-mono text-label">vscode:mcp/install</code></span>
+                </div>
+                <p className="text-meta text-muted">Or add this to <code className="font-mono text-label">.vscode/mcp.json</code>:</p>
+                <CopyableCodeBlock
+                  code={JSON.stringify({ servers: { "casefile-jobs": { type: "http", url: address } } }, null, 2)}
+                  copyLabel="Copy VS Code config"
+                  toastMessage="VS Code config copied."
+                />
+              </TabsContent>
+
+              <TabsContent value="t3-code" className="flex flex-col gap-3">
+                <p className="text-meta text-muted">
+                  Add this to <code className="font-mono text-label">~/.t3/userdata/settings.json</code> (T3 Code also inherits Claude Code and Codex configs):
+                </p>
+                <CopyableCodeBlock
+                  code={JSON.stringify({ mcpServers: { "casefile-jobs": { url: address } } }, null, 2)}
+                  copyLabel="Copy T3 Code config"
+                  toastMessage="T3 Code config copied."
+                />
+                <p className="text-meta text-muted">
+                  Paste the address above if configuring in the UI. If T3 Code shows a callback or redirect URL when signing in, add it under{" "}
+                  <strong>Other apps</strong> below.
+                </p>
+              </TabsContent>
+
+              <TabsContent value="codex" className="flex flex-col gap-3">
+                <p className="text-meta text-muted">Run in your terminal, then sign in with <code className="font-mono text-label">codex mcp login casefile-jobs</code>:</p>
+                <CopyableCodeBlock
+                  code={`codex mcp add casefile-jobs --url ${address}`}
+                  copyLabel="Copy Codex command"
+                  toastMessage="Codex command copied."
+                />
+                <p className="text-meta text-muted">Or add this to <code className="font-mono text-label">~/.codex/config.toml</code>:</p>
+                <CopyableCodeBlock
+                  code={`[mcp_servers.casefile-jobs]\nurl = "${address}"`}
+                  copyLabel="Copy Codex config"
+                  toastMessage="Codex config copied."
+                />
+              </TabsContent>
+
+              <TabsContent value="gemini-cli" className="flex flex-col gap-3">
+                <p className="text-meta text-muted">
+                  Add this to <code className="font-mono text-label">~/.gemini/settings.json</code>, then run{" "}
+                  <code className="font-mono text-label">/mcp auth casefile-jobs</code>:
+                </p>
+                <CopyableCodeBlock
+                  code={JSON.stringify(
+                    { mcpServers: { "casefile-jobs": { httpUrl: address, oauth: { enabled: true } } } },
+                    null,
+                    2,
+                  )}
+                  copyLabel="Copy Gemini CLI config"
+                  toastMessage="Gemini CLI config copied."
+                />
+              </TabsContent>
+
+              <TabsContent value="antigravity" className="flex flex-col gap-3">
+                <p className="text-meta text-muted">Add this to <code className="font-mono text-label">~/.gemini/config/mcp_config.json</code>:</p>
+                <CopyableCodeBlock
+                  code={JSON.stringify({ mcpServers: { "casefile-jobs": { serverUrl: address } } }, null, 2)}
+                  copyLabel="Copy Antigravity config"
+                  toastMessage="Antigravity config copied."
+                />
+              </TabsContent>
+
+              <TabsContent value="windsurf" className="flex flex-col gap-3">
+                <p className="text-meta text-muted">Add this to <code className="font-mono text-label">~/.codeium/windsurf/mcp_config.json</code>:</p>
+                <CopyableCodeBlock
+                  code={JSON.stringify({ mcpServers: { "casefile-jobs": { serverUrl: address } } }, null, 2)}
+                  copyLabel="Copy Windsurf config"
+                  toastMessage="Windsurf config copied."
+                />
+                <p className="text-meta text-muted">
+                  If Windsurf shows a callback or redirect URL when signing in, add it under <strong>Other apps</strong> below.
+                </p>
+              </TabsContent>
+
+              <TabsContent value="chatgpt" className="flex flex-col gap-3">
+                <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm text-pretty">
+                  <li>
+                    Open ChatGPT <strong>Settings → Connectors → Create</strong>.
+                  </li>
+                  <li>
+                    Paste the address above, choose <strong>OAuth</strong> authentication, and save.
+                  </li>
+                  <li>
+                    Sign in to Casefile Jobs when prompted and press <strong>Allow</strong>.
+                  </li>
+                </ol>
+              </TabsContent>
+
+              <TabsContent value="other" className="flex flex-col gap-3">
+                <p className="text-sm text-pretty">
+                  Any MCP client that supports Streamable HTTP and OAuth 2.0 (Dynamic Client Registration with PKCE <code className="font-mono text-label">S256</code>)
+                  can connect using the address above.
+                </p>
+                <p className="text-meta text-muted">
+                  If your app uses a non-loopback or custom callback/redirect URL, add it under <strong>Other apps</strong> below before connecting.
+                </p>
+              </TabsContent>
+            </Tabs>
             {!publicHttps && (
               <p role="note" className="rounded-card bg-warning-surface px-4 py-3 text-meta text-warning">
                 {local ? "This is a local address. " : "This address isn't HTTPS. "}
-                Claude on the web, Desktop and mobile, and apps in the cloud such as n8n Cloud, reach Casefile Jobs from their own servers, so they need a public HTTPS
-                address (set <code className="font-mono text-label">DOSSIER_PUBLIC_URL</code> if Casefile Jobs is reached at another one). Claude&apos;s command-line
-                app on the computer Casefile Jobs runs on can use this one.
+                Cloud-hosted MCP clients and web or mobile apps reach Casefile Jobs from their own servers, so they need a public HTTPS address (set{" "}
+                <code className="font-mono text-label">DOSSIER_PUBLIC_URL</code> if Casefile Jobs is reached at another one). Local CLI or desktop clients on
+                the computer Casefile Jobs runs on can use this one.
               </p>
             )}
           </Card>
@@ -356,8 +544,9 @@ export function ConnectorSection({
             <div className="flex flex-col gap-1.5">
               <h3 className="text-control font-medium">Other apps</h3>
               <p className="text-sm text-pretty text-muted">
-                After you allow an app, Casefile Jobs sends you back to the app&apos;s own address. Claude&apos;s are known; for any other app, add its address here
-                exactly as the app shows it (n8n calls it the OAuth Redirect URL). Whoever uses an app you add can read and change your Casefile Jobs data through it.
+                After you allow an app, Casefile Jobs sends you back to the app&apos;s own address. Known MCP clients&apos; addresses are already allowed; for any
+                other app, add its address here exactly as the app shows it (n8n calls it the OAuth Redirect URL). Whoever uses an app you add can read and
+                change your Casefile Jobs data through it.
               </p>
             </div>
             {redirects.length > 0 && (
@@ -397,11 +586,10 @@ export function ConnectorSection({
 
           <Card className="flex flex-col gap-3 text-sm text-pretty">
             <p>
-              What an app reads through the connector goes to whoever runs it. For Claude, that&apos;s Anthropic, with your Claude account, as anything in a chat:
-              your profile without its contact details, the postings and applications it works on, and your searches. Private notes and the letter&apos;s sender
-              and signature stay out.{" "}
+              What an app reads through the connector goes to whoever runs it, under your account with that app: your profile without its contact details, the
+              postings and applications it works on, and your searches. Private notes and the letter&apos;s sender and signature stay out.{" "}
               <a href="https://github.com/AlienBTw/casefile-jobs/wiki/Connecting-Claude" target="_blank" rel="noopener noreferrer" className={LINK}>
-                Connecting Claude
+                Connector documentation
               </a>{" "}
               has the details.
             </p>
@@ -424,7 +612,7 @@ export function ConnectorSection({
               >
                 Disconnect all apps
               </Button>
-              <p className="mt-2 text-meta text-muted">Signs Claude and every other app out. Changing your password or DOSSIER_SECRET does too.</p>
+              <p className="mt-2 text-meta text-muted">Signs every connected app out. Changing your password or DOSSIER_SECRET does too.</p>
             </div>
           </Card>
         </>

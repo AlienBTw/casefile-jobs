@@ -219,7 +219,7 @@ export function settingsStatus(inputs: StatusInputs) {
     recruiter: recruiterStatus(inputs),
     google: googleStatus(inputs),
     notifications: notificationsStatus(inputs),
-    connector: inputs.connector.on ? on("Use Casefile Jobs from Claude and other MCP apps", "On") : off("Use Casefile Jobs from Claude and other MCP apps", "Off"),
+    connector: inputs.connector.on ? on("Use Casefile Jobs from MCP clients and AI apps", "On") : off("Use Casefile Jobs from MCP clients and AI apps", "Off"),
     data: dataStatus(inputs, now),
     about: aboutStatus(inputs),
   } satisfies Record<string, SectionStatus>;

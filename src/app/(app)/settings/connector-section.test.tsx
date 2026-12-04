@@ -49,7 +49,7 @@ describe("Settings → MCP connector (#221, #281)", () => {
     // A public HTTPS address needs no warning.
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await user.click(screen.getByRole("button", { name: /^Copy$/ }));
     expect(copyText).toHaveBeenCalledWith(ADDRESS);
     expect(toast).toHaveBeenCalledWith("Address copied.");
   });
@@ -63,9 +63,75 @@ describe("Settings → MCP connector (#221, #281)", () => {
     expect(screen.getByRole("switch", { name: "Let apps connect" })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("says Claude on the web and cloud apps need a public HTTPS address, which a local one isn't", () => {
+  it("says cloud-hosted MCP clients need a public HTTPS address, which a local one isn't", () => {
     render(<ConnectorSection initial={{ on: true, redirects: [] }} address="http://localhost:3000/api/mcp" />);
-    expect(screen.getByRole("note")).toHaveTextContent(/This is a local address\. Claude on the web, Desktop and mobile, and apps in the cloud such as n8n Cloud, reach Casefile Jobs from their own servers.*DOSSIER_PUBLIC_URL if Casefile Jobs is reached at another one/);
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /This is a local address\. Cloud-hosted MCP clients and web or mobile apps reach Casefile Jobs from their own servers.*DOSSIER_PUBLIC_URL if Casefile Jobs is reached at another one/,
+    );
+  });
+
+  it("renders all 10 client tabs in order with keyboard navigation, snippets, copy buttons, and encoded deeplinks", async () => {
+    const user = userEvent.setup();
+    render(<ConnectorSection initial={{ on: true, redirects: [] }} address={ADDRESS} />);
+
+    const tablist = screen.getByRole("tablist", { name: "MCP clients" });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      "Claude",
+      "Cursor",
+      "VS Code",
+      "T3 Code",
+      "Codex",
+      "Gemini CLI",
+      "Antigravity",
+      "Windsurf",
+      "ChatGPT",
+      "Other",
+    ]);
+
+    // Keyboard navigation: ArrowRight, End, Home
+    tabs[0].focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+
+    // Cursor deeplink encoding
+    const cursorLink = screen.getByRole("link", { name: "Install in Cursor" });
+    const expectedCursorConfig = encodeURIComponent(btoa(JSON.stringify({ url: ADDRESS })));
+    expect(cursorLink).toHaveAttribute(
+      "href",
+      `cursor://anysphere.cursor-deeplink/mcp/install?name=casefile-jobs&config=${expectedCursorConfig}`,
+    );
+
+    // Copy button inside Cursor tab
+    await user.click(screen.getByRole("button", { name: "Copy Cursor config" }));
+    expect(copyText).toHaveBeenCalledWith(JSON.stringify({ mcpServers: { "casefile-jobs": { url: ADDRESS } } }, null, 2));
+    expect(toast).toHaveBeenCalledWith("Cursor config copied.");
+
+    // VS Code deeplink encoding
+    tabs[1].focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[2]).toHaveFocus();
+    const vscodeLink = screen.getByRole("link", { name: "Install in VS Code" });
+    const expectedVscodeUri = `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: "casefile-jobs", type: "http", url: ADDRESS }))}`;
+    expect(vscodeLink).toHaveAttribute("href", `https://vscode.dev/redirect?url=${encodeURIComponent(expectedVscodeUri)}`);
+
+    // End -> Other, Home -> Claude
+    await user.keyboard("{End}");
+    expect(tabs[9]).toHaveFocus();
+    expect(screen.getByRole("tabpanel")).toHaveTextContent(/Streamable HTTP/);
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveFocus();
+
+    // Verify each tab's panel contains the address or verified setup
+    for (const tab of tabs) {
+      await user.click(tab);
+      const panel = screen.getByRole("tabpanel");
+      expect(panel).toBeVisible();
+      if (tab.textContent !== "ChatGPT" && tab.textContent !== "Other") {
+        expect(panel.textContent).toContain(ADDRESS);
+      }
+    }
   });
 
   it("adds and removes other apps' callback addresses", async () => {
