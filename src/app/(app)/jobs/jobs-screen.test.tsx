@@ -972,4 +972,24 @@ describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
     expect(screen.getByText("Batch draft preparation")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
   });
+
+  it("shows Find posting search fallback when a posting has no link", () => {
+    const noLink = posting("nolink", {
+      url: "",
+      title: "Staff Engineer",
+      company: "Casefile",
+      place: "Berlin",
+      state: { ...state, postingId: "p-nolink", foundOn: [] },
+    });
+    renderScreen({ library: { postings: [noLink], total: 1, more: false } });
+    expect(screen.queryByRole("link", { name: /^Open posting/ })).not.toBeInTheDocument();
+    const findLink = screen.getByRole("link", { name: /^Find posting/ });
+    expect(findLink).toHaveAttribute(
+      "href",
+      "https://www.google.com/search?q=%22Staff+Engineer%22+%22Casefile%22+Berlin",
+    );
+    expect(findLink).toHaveAttribute("target", "_blank");
+    expect(findLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(findLink).toHaveTextContent("(opens in a new tab)");
+  });
 });

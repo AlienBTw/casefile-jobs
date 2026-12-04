@@ -231,4 +231,21 @@ describe("AgentScreen (E16-6)", () => {
     expect(screen.getByText(/Last source request completed:/)).toHaveTextContent("10 found · 2 new to agent · 5 already seen · 3 too old");
     expect(screen.getByText(/Design: 10 found · 2 new to agent · 5 already seen · 3 too old/)).toBeInTheDocument();
   });
+
+  it("shows Open posting when candidate has a url and Find posting fallback when it does not", () => {
+    const withUrl = card("with-url", 85, { title: "Frontend Engineer", company: "Acme", url: "https://acme.example/jobs/1" });
+    const withoutUrl = card("no-url", 85, { title: "Frontend Engineer", company: "Acme", url: "" });
+
+    const view1 = render(<AgentScreen view={{ ...view, finds: [withUrl] }} tab="finds" />);
+    const openLink = view1.getByRole("link", { name: /^Open posting/ });
+    expect(openLink).toHaveAttribute("href", "https://acme.example/jobs/1");
+    expect(openLink).toHaveTextContent("(opens in a new tab)");
+
+    const view2 = render(<AgentScreen view={{ ...view, finds: [withoutUrl] }} tab="finds" />);
+    const findLink = view2.getByRole("link", { name: /^Find posting/ });
+    expect(findLink).toHaveAttribute("href", "https://www.google.com/search?q=%22Frontend+Engineer%22+%22Acme%22");
+    expect(findLink).toHaveAttribute("target", "_blank");
+    expect(findLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(findLink).toHaveTextContent("(opens in a new tab)");
+  });
 });
