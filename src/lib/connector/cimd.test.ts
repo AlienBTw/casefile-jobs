@@ -1,5 +1,6 @@
 import type { LookupAddress } from "node:dns";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Agent } from "undici";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearCimdCache, createPinnedLookup, fetchClientMetadata, isBlockedIp, validateCimdUrl, type CimdDeps } from "./cimd";
 
@@ -37,6 +38,11 @@ beforeEach(() => {
   clearCimdCache();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
 describe("CIMD URL validation", () => {
   it("accepts valid https metadata URLs with a path component", () => {
     expect(validateCimdUrl(VSCODE_URL)?.toString()).toBe(VSCODE_URL);
@@ -60,6 +66,14 @@ describe("CIMD URL validation", () => {
       "https://vscode.dev/",
       "https://vscode.dev/oauth/../client-metadata.json",
       "https://vscode.dev/./client-metadata.json",
+      "https://vscode.dev/oauth/%2e%2e/client-metadata.json",
+      "https://vscode.dev/oauth/%2E%2E/client-metadata.json",
+      "https://vscode.dev/oauth/.%2e/client-metadata.json",
+      "https://vscode.dev/oauth/%2e./client-metadata.json",
+      "https://vscode.dev/%2e/client-metadata.json",
+      "https://vscode.dev/%2E/client-metadata.json",
+      "https://vscode.dev/oauth/%252e%252e/client-metadata.json",
+      "https://vscode.dev/oauth\\..\\client-metadata.json",
       "not-a-url",
       "",
     ]) {
@@ -92,6 +106,8 @@ describe("CIMD IP blocking (SSRF)", () => {
       "255.255.255.255",
       "192.0.0.1",
       "192.0.2.1",
+      "192.88.99.1",
+      "192.88.99.254",
       "198.18.0.1",
       "198.51.100.1",
       "203.0.113.1",
@@ -140,6 +156,10 @@ describe("fetchClientMetadata", () => {
       expect.objectContaining({
         method: "GET",
         redirect: "manual",
+        headers: expect.objectContaining({
+          accept: "application/json",
+          "accept-encoding": "identity",
+        }),
         dispatcher: expect.anything(),
       }),
     );
@@ -244,17 +264,47 @@ describe("fetchClientMetadata", () => {
     });
     expect(allResult).toEqual(PUBLIC_DNS);
 
-    // Verify fetchClientMetadata only resolves DNS once and attaches a dispatcher
+    // Verify fetchClientMetadata only resolves DNS once and attaches a dispatcher whose connect.lookup is pinned
     let lookupCalls = 0;
+    let capturedDispatcher: Agent | undefined;
     const deps = makeDeps({
       lookupAll: vi.fn(async () => {
         lookupCalls += 1;
         return lookupCalls === 1 ? PUBLIC_DNS : [{ address: "127.0.0.1", family: 4 }];
       }),
+      fetch: vi.fn(async (_url, init) => {
+        capturedDispatcher = init.dispatcher;
+        return jsonResponse(VSCODE_DOC);
+      }),
     });
     const client = await fetchClientMetadata(VSCODE_URL, deps);
     expect(client).not.toBeNull();
     expect(lookupCalls).toBe(1);
+    expect(capturedDispatcher).toBeInstanceOf(Agent);
+
+    const optionsSym = Object.getOwnPropertySymbols(capturedDispatcher!).find((s) => s.toString() === "Symbol(options)");
+    expect(optionsSym).toBeDefined();
+    const agentOptions = (capturedDispatcher as unknown as Record<symbol, { connect?: { lookup?: typeof pinnedLookup } }>)[
+      optionsSym!
+    ];
+    const dispatcherLookup = agentOptions?.connect?.lookup;
+    expect(typeof dispatcherLookup).toBe("function");
+
+    const pinnedSingle = await new Promise<{ address: unknown; family: unknown }>((resolve, reject) => {
+      dispatcherLookup!("vscode.dev", {}, (err, address, family) => (err ? reject(err) : resolve({ address, family })));
+    });
+    expect(pinnedSingle).toEqual({ address: "93.184.216.34", family: 4 });
+
+    const pinnedAll = await new Promise<LookupAddress[]>((resolve) => {
+      (
+        dispatcherLookup as unknown as (
+          h: string,
+          o: { all: boolean },
+          cb: (err: null, list: LookupAddress[]) => void,
+        ) => void
+      )("vscode.dev", { all: true }, (_err, list) => resolve(list));
+    });
+    expect(pinnedAll).toEqual(PUBLIC_DNS);
   });
 
   it("refuses 3xx redirects without following them", async () => {
@@ -295,14 +345,131 @@ describe("fetchClientMetadata", () => {
     expect(await fetchClientMetadata(VSCODE_URL, streamOversized)).toBeNull();
   });
 
-  it("rejects slow responses that time out", async () => {
-    const deps = makeDeps({
-      fetch: vi.fn(async (_url, init) => {
-        expect(init.signal).toBeDefined();
-        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  it("rejects slow responses and hanging DNS or body streams after 5s timeout", async () => {
+    vi.useFakeTimers();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
+      return controller.signal;
+    });
+
+    // 1. Hanging fetch respects 5s signal
+    let capturedSignal: AbortSignal | undefined;
+    const hangingFetchDeps = makeDeps({
+      fetch: vi.fn(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            capturedSignal = init.signal ?? undefined;
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+          }),
+      ),
+    });
+    const fetchPromise = fetchClientMetadata(VSCODE_URL, hangingFetchDeps);
+    await vi.waitFor(() => expect(hangingFetchDeps.fetch).toHaveBeenCalledTimes(1));
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await fetchPromise).toBeNull();
+    expect(timeoutSpy).toHaveBeenCalledWith(5_000);
+
+    // 2. Hanging response body stream respects 5s signal
+    clearCimdCache();
+    const hangingBodyDeps = makeDeps({
+      fetch: vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start() {
+            // Never enqueue or close
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "content-type": "application/json" } });
       }),
     });
-    expect(await fetchClientMetadata(VSCODE_URL, deps)).toBeNull();
+    const bodyPromise = fetchClientMetadata(VSCODE_URL, hangingBodyDeps);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await bodyPromise).toBeNull();
+
+    // 3. Hanging DNS lookup respects 5s signal
+    clearCimdCache();
+    const hangingDnsDeps = makeDeps({
+      lookupAll: vi.fn(() => new Promise<LookupAddress[]>(() => {})),
+    });
+    const dnsPromise = fetchClientMetadata(VSCODE_URL, hangingDnsDeps);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await dnsPromise).toBeNull();
+    expect(hangingDnsDeps.fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects compressed responses (non-identity Content-Encoding) and accepts identity", async () => {
+    for (const encoding of ["gzip", "br", "deflate", "zstd"]) {
+      const deps = makeDeps({
+        fetch: vi.fn(async () => jsonResponse(VSCODE_DOC, { headers: { "content-encoding": encoding } })),
+      });
+      expect(await fetchClientMetadata(VSCODE_URL, deps), encoding).toBeNull();
+    }
+
+    const identityDeps = makeDeps({
+      fetch: vi.fn(async () => jsonResponse(VSCODE_DOC, { headers: { "content-encoding": "identity" } })),
+    });
+    expect(await fetchClientMetadata(VSCODE_URL, identityDeps)).not.toBeNull();
+  });
+
+  it("deduplicates concurrent in-flight fetches for the same URL and enforces global concurrency cap", async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const dedupeDeps = makeDeps({
+      fetch: vi.fn(async () => {
+        await firstGate;
+        return jsonResponse(VSCODE_DOC);
+      }),
+    });
+
+    const p1 = fetchClientMetadata(VSCODE_URL, dedupeDeps);
+    const p2 = fetchClientMetadata(VSCODE_URL, dedupeDeps);
+    releaseFirst();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(r2);
+    expect(r1).not.toBeNull();
+    expect(dedupeDeps.lookupAll).toHaveBeenCalledTimes(1);
+    expect(dedupeDeps.fetch).toHaveBeenCalledTimes(1);
+
+    // Cap at 8 concurrent distinct in-flight fetches
+    clearCimdCache();
+    const resolvers: Array<() => void> = [];
+    const pending: Array<Promise<unknown>> = [];
+    for (let i = 0; i < 8; i += 1) {
+      const url = `https://client-${i}.example.com/oauth/client.json`;
+      const deps = makeDeps({
+        fetch: vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolvers.push(() => resolve(jsonResponse({ ...VSCODE_DOC, client_id: url })));
+            }),
+        ),
+      });
+      pending.push(fetchClientMetadata(url, deps));
+    }
+
+    // Wait for all 8 in-flight fetches to reach fetch()
+    await vi.waitFor(() => expect(resolvers).toHaveLength(8));
+
+    // 9th distinct URL while 8 are in flight is rejected immediately
+    const ninthUrl = "https://client-9.example.com/oauth/client.json";
+    const ninthDeps = makeDeps({
+      fetch: vi.fn(async () => jsonResponse({ ...VSCODE_DOC, client_id: ninthUrl })),
+    });
+    expect(await fetchClientMetadata(ninthUrl, ninthDeps)).toBeNull();
+    expect(ninthDeps.lookupAll).not.toHaveBeenCalled();
+    expect(ninthDeps.fetch).not.toHaveBeenCalled();
+
+    // Release one slot and verify a new fetch succeeds
+    resolvers[0]!();
+    await pending[0];
+    expect(await fetchClientMetadata(ninthUrl, ninthDeps)).not.toBeNull();
+
+    for (const r of resolvers.slice(1)) r();
+    await Promise.all(pending);
   });
 
   it("rejects non-JSON content types", async () => {
