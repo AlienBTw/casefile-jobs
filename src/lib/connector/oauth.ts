@@ -6,6 +6,7 @@ import { jwtVerify, SignJWT } from "jose";
 
 import { Prisma } from "@/generated/prisma/client";
 import { passwordFingerprint } from "@/lib/auth/session";
+import { fetchClientMetadata } from "@/lib/connector/cimd";
 import { parseStoredGrant } from "@/lib/connector/grant";
 import { lockForTransaction } from "@/lib/db-lock";
 import { deriveKey } from "@/lib/keys";
@@ -275,6 +276,9 @@ export async function registerClient(client: Client): Promise<string> {
 }
 
 export async function readClient(clientId: string | null | undefined): Promise<Client | null> {
+  if (typeof clientId === "string" && clientId.startsWith("https://")) {
+    return fetchClientMetadata(clientId);
+  }
   const claims = await verify("client", clientId);
   const uris = claims?.redirect_uris;
   if (!claims || !Array.isArray(uris) || !uris.every((uri) => typeof uri === "string")) return null;
@@ -662,6 +666,7 @@ export function authorizationServerMetadata(origin: string) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
     scopes_supported: [...SCOPES_SUPPORTED],
+    client_id_metadata_document_supported: true,
   };
 }
 

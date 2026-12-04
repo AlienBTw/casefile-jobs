@@ -13,6 +13,20 @@ vi.mock("@/lib/prisma", async () => {
   return { prisma: store };
 });
 
+const dnsMock = vi.hoisted(() => ({
+  lookup: vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
+}));
+vi.mock("node:dns/promises", () => ({ lookup: dnsMock.lookup }));
+const undiciMock = vi.hoisted(() => ({
+  fetch: vi.fn(),
+}));
+vi.mock("undici", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("undici")>();
+  return { ...actual, fetch: undiciMock.fetch };
+});
+
+import { checkAuthorizeRequest } from "@/app/oauth/authorize/request";
+import { clearCimdCache } from "@/lib/connector/cimd";
 import { deriveKey } from "@/lib/keys";
 
 import {
@@ -49,6 +63,9 @@ beforeEach(() => {
   settings.connectorEnabledAt = "2026-10-23T09:00:00.000Z";
   env.DOSSIER_PASSWORD = "argon2id:m=19456,t=2,p=1:c2FsdA:aGFzaA";
   oauthDb.reset();
+  clearCimdCache();
+  dnsMock.lookup.mockReset().mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+  undiciMock.fetch.mockReset();
 });
 
 describe("the Claude connector's sign-in (#221)", () => {
@@ -352,5 +369,93 @@ describe("the Claude connector's sign-in (#221)", () => {
     const localhostClient = await readClient(await registerClient({ name: "Codex", redirectUris: ["http://localhost:4000/callback"] }));
     expect(clientAllows(localhostClient!, "http://LOCALHOST:5000/callback")).toBe(true);
     expect(clientAllows(localhostClient!, "http://%6cocalhost:5000/callback")).toBe(false);
+  });
+
+  it("advertises client_id_metadata_document_supported in authorization server metadata", () => {
+    const meta = authorizationServerMetadata("https://dossier.example");
+    expect(meta.client_id_metadata_document_supported).toBe(true);
+  });
+
+  it("resolves a CIMD client_id, validates authorize requests, and exchanges/refreshes tokens even if CIMD host goes down", async () => {
+    const cimdUrl = "https://vscode.dev/oauth/client-metadata.json";
+    undiciMock.fetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          client_id: cimdUrl,
+          client_name: "Visual Studio Code",
+          redirect_uris: ["https://vscode.dev/redirect", "http://127.0.0.1/"],
+          token_endpoint_auth_method: "none",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const client = await readClient(cimdUrl);
+    expect(client).toEqual({
+      name: "Visual Studio Code",
+      redirectUris: ["https://vscode.dev/redirect", "http://127.0.0.1/"],
+    });
+
+    // Authorize request with a redirect_uri allowed by both CIMD document and allowedRedirect
+    const checked = await checkAuthorizeRequest({
+      client_id: cimdUrl,
+      redirect_uri: "http://127.0.0.1:54321/",
+      response_type: "code",
+      code_challenge: challengeOf(VERIFIER),
+      code_challenge_method: "S256",
+      state: "xyz",
+      resource: "https://dossier.example/api/mcp",
+    });
+    expect(checked).toEqual({
+      clientId: cimdUrl,
+      clientName: "Visual Studio Code",
+      redirectUri: "http://127.0.0.1:54321/",
+      codeChallenge: challengeOf(VERIFIER),
+      state: "xyz",
+      resource: "https://dossier.example/api/mcp",
+      scope: "dossier",
+    });
+
+    // CIMD redirect_uris do NOT override allowedRedirect (e.g. a disallowed custom path on loopback or unknown https)
+    clearCimdCache();
+    undiciMock.fetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          client_id: cimdUrl,
+          client_name: "Visual Studio Code",
+          redirect_uris: ["https://evil.example/cb", "http://127.0.0.1:5000/admin"],
+          token_endpoint_auth_method: "none",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const blockedAuth = await checkAuthorizeRequest({
+      client_id: cimdUrl,
+      redirect_uri: "https://evil.example/cb",
+      response_type: "code",
+      code_challenge: challengeOf(VERIFIER),
+      code_challenge_method: "S256",
+    });
+    expect("error" in blockedAuth).toBe(true);
+
+    // Code exchange + refresh work with CIMD client_id even when CIMD host is down
+    const code = await issueCode({
+      clientId: cimdUrl,
+      redirectUri: "http://127.0.0.1:54321/",
+      codeChallenge: challengeOf(VERIFIER),
+      resource: "https://dossier.example/api/mcp",
+    });
+    const tokens = await exchangeCode({
+      code,
+      clientId: cimdUrl,
+      redirectUri: "http://127.0.0.1:54321/",
+      verifier: VERIFIER,
+    });
+    expect(await verifyAccessToken(tokens.access_token)).toMatchObject({ clientId: cimdUrl, scope: "dossier" });
+
+    clearCimdCache();
+    undiciMock.fetch.mockRejectedValue(new Error("CIMD host unreachable"));
+    const refreshed = await refresh({ refreshToken: tokens.refresh_token, clientId: cimdUrl });
+    expect(await verifyAccessToken(refreshed.access_token)).toMatchObject({ clientId: cimdUrl, scope: "dossier" });
   });
 });
