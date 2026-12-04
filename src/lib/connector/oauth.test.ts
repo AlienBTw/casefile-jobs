@@ -1,3 +1,4 @@
+import { SignJWT } from "jose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ DOSSIER_SECRET: "s".repeat(40), DOSSIER_PASSWORD: "argon2id:m=19456,t=2,p=1:c2FsdA:aGFzaA" }));
@@ -12,6 +13,8 @@ vi.mock("@/lib/prisma", async () => {
   return { prisma: store };
 });
 
+import { deriveKey } from "@/lib/keys";
+
 import {
   addedRedirects,
   allowedRedirect,
@@ -19,7 +22,10 @@ import {
   challengeOf,
   clientAllows,
   exchangeCode,
+  formatRedirectDestination,
   grantScope,
+  inferClientName,
+  isClaudeRedirect,
   issueCode,
   protectedResourceMetadata,
   readClient,
@@ -176,5 +182,101 @@ describe("the Claude connector's sign-in (#221)", () => {
     const renewed = await refresh({ refreshToken: tokens.refresh_token, clientId });
     expect(renewed.scope).toBe("dossier:read");
     expect(await verifyAccessToken(renewed.access_token)).toEqual({ clientId, scope: "dossier:read", profileIds: "all", familyId: expect.any(String) });
+  });
+
+  it("accepts verified multi-client callbacks and known loopback paths, and rejects near misses", () => {
+    // Verified hosted + custom-scheme callbacks
+    for (const ok of [
+      "https://claude.ai/api/mcp/auth_callback",
+      "https://claude.com/api/mcp/auth_callback",
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "https://www.cursor.com/agents/mcp/oauth/callback",
+      "https://vscode.dev/redirect",
+      "https://insiders.vscode.dev/redirect",
+      "https://antigravity.google/oauth-callback",
+      "https://antigravity.google.com/oauth/callback",
+      "https://chatgpt.com/connector_platform_oauth_redirect",
+      // Loopback known paths + hosts
+      "http://localhost:8787/callback",
+      "http://127.0.0.1/",
+      "http://127.0.0.1:33418/",
+      "http://127.0.0.1:54321/callback/cb_123-abc.XYZ~1",
+      "http://localhost:4321/oauth/callback",
+      "http://[::1]:8080/callback",
+      "http://[::1]:8080/",
+      "http://[::1]:8080/oauth/callback",
+      "http://[::1]:8080/callback/codex_1",
+    ]) {
+      expect(allowedRedirect(ok), ok).toBe(true);
+    }
+
+    // cursor:// near misses & arbitrary custom schemes
+    for (const bad of [
+      "cursor://anysphere.cursor-mcp/oauth/callback/extra",
+      "cursor://anysphere.cursor-mcp/oauth/callback/",
+      "cursor://anysphere.cursor-mcp/oauth/callback?x=1",
+      "cursor://anysphere.cursor-mcp/oauth/callback#frag",
+      "cursor://anysphere.cursor-mcp/other",
+      "cursor://ANYSPHERE.CURSOR-MCP/oauth/callback",
+      "cursor://evil/oauth/callback",
+      "cursor://evil.example/callback",
+      // Arbitrary loopback paths & query/fragment/userinfo
+      "http://localhost:33418/admin",
+      "http://127.0.0.1:33418/callback/",
+      "http://127.0.0.1:33418/callback/a/b",
+      "http://127.0.0.1:33418/callback/bad!id",
+      "http://localhost:33418/callback?x=1",
+      "http://localhost:33418/callback?",
+      "http://localhost:33418/callback#frag",
+      "http://user@localhost:33418/callback",
+      "http://user:pass@127.0.0.1:33418/callback",
+      "http://[::1]:8080/admin",
+      // Unverified or private-network without manual allowlist
+      "http://192.168.1.20:5678/callback",
+      "https://t3.codes/oauth/callback",
+      "https://windsurf.com/oauth/callback",
+      "https://vscode.dev/redirect?foo=1",
+      "https://antigravity.google/oauth-callback/",
+    ]) {
+      expect(allowedRedirect(bad), bad).toBe(false);
+    }
+
+    // Private-network http still allowed when manually added
+    expect(allowedRedirect("http://192.168.1.20:5678/callback", ["http://192.168.1.20:5678/callback"])).toBe(true);
+  });
+
+  it("requires matching query strings in sameRedirect for loopback URIs", async () => {
+    const clientId = await registerClient({ name: "Codex", redirectUris: ["http://127.0.0.1:4000/callback/abc?v=1"] });
+    const client = await readClient(clientId);
+    expect(clientAllows(client!, "http://127.0.0.1:5000/callback/abc?v=1")).toBe(true);
+    expect(clientAllows(client!, "http://127.0.0.1:5000/callback/abc?v=2")).toBe(false);
+    expect(clientAllows(client!, "http://127.0.0.1:5000/callback/abc")).toBe(false);
+  });
+
+  it("attributes client names accurately and never defaults non-Claude clients to Claude", async () => {
+    expect(isClaudeRedirect("https://claude.ai/api/mcp/auth_callback")).toBe(true);
+    expect(isClaudeRedirect("https://claude.com/api/mcp/auth_callback")).toBe(true);
+    expect(isClaudeRedirect("http://localhost:8787/callback")).toBe(false);
+    expect(isClaudeRedirect("cursor://anysphere.cursor-mcp/oauth/callback")).toBe(false);
+    expect(isClaudeRedirect("https://vscode.dev/redirect")).toBe(false);
+
+    expect(inferClientName(["https://claude.ai/api/mcp/auth_callback"])).toBe("Claude");
+    expect(inferClientName(["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.com/agents/mcp/oauth/callback"])).toBe("Cursor");
+    expect(inferClientName(["https://vscode.dev/redirect", "https://insiders.vscode.dev/redirect"])).toBe("VS Code");
+    expect(inferClientName(["http://localhost:8787/callback"])).toBe("An MCP app");
+    expect(inferClientName(["https://vscode.dev/redirect", "http://127.0.0.1/"])).toBe("An MCP app");
+
+    const unnamedToken = await new SignJWT({ redirect_uris: ["http://localhost:8787/callback"] })
+      .setProtectedHeader({ alg: "HS256" })
+      .setAudience("dossier-connector-client")
+      .setIssuedAt()
+      .sign(deriveKey("connector-client"));
+    expect(await readClient(unnamedToken)).toEqual({ name: "Connected app", redirectUris: ["http://localhost:8787/callback"] });
+  });
+
+  it("formats redirect destinations for consent display including custom schemes", () => {
+    expect(formatRedirectDestination("https://claude.ai/api/mcp/auth_callback")).toBe("claude.ai");
+    expect(formatRedirectDestination("http://127.0.0.1:8787/callback")).toBe("127.0.0.1:8787");
+    expect(formatRedirectDestination("cursor://anysphere.cursor-mcp/oauth/callback")).toBe("cursor://anysphere.cursor-mcp");
   });
 });
