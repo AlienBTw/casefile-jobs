@@ -9,6 +9,15 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased] - 2026-12-04
+
+### Added
+- **Multi-client MCP connector support (JH-16)**:
+  - **OAuth redirect allowlist & registration**: expanded `isAllowedRedirectUri` and `/api/oauth/register` to support verified callbacks for Claude, Cursor (`cursor://anysphere.cursor-mcp/oauth/callback`, `https://www.cursor.com/agents/mcp/oauth/callback`), VS Code (`https://vscode.dev/redirect`, `https://insiders.vscode.dev/redirect`), Codex (`http://127.0.0.1:<port>/callback/<id>`), Gemini CLI (`http://localhost:<port>/oauth/callback`), Antigravity (`https://antigravity.google/oauth-callback`, `https://antigravity.google.com/oauth/callback`), and ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`, `/connector/oauth/<id>`), while restricting loopback `http:` paths to known callback paths (`/`, `/callback`, `/callback/<id>`, `/oauth/callback`) and filtering disallowed URIs on registration.
+  - **CIMD (Client ID Metadata Documents)**: added `client_id_metadata_document_supported: true` to `/.well-known/oauth-authorization-server` and implemented `src/lib/connector/cimd.ts` to fetch and validate HTTPS metadata documents (enforcing SSRF protections: no private/loopback/link-local IPs including after DNS resolution, no redirects, bounded size/timeout, and `Cache-Control`-bounded caching).
+  - **Tabbed "Connect a client" Settings UI**: replaced Claude-only connector setup in Settings → MCP connector with a 10-tab client guide (`Claude`, `Cursor`, `VS Code`, `T3 Code`, `Codex`, `Gemini CLI`, `Antigravity`, `Windsurf`, `ChatGPT`, `Other`) featuring client-specific config snippets, install deeplinks (Cursor, VS Code), and generic **Other** callback guidance for clients without verified OAuth callbacks (T3 Code, Windsurf).
+  - **Docs & marketing copy**: updated `README.md`, `CHANGELOG.md`, and `site/index.html` to reflect multi-client MCP connector support, CIMD, and per-profile Allow consent.
+
 ## [Unreleased] - 2026-12-03
 
 ### Added
