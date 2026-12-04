@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { BrandMark } from "@/components/brand-mark";
 import { verifySession } from "@/lib/auth/session";
-import { connectionSummary } from "@/lib/connector/oauth";
+import { connectionSummary, formatRedirectDestination } from "@/lib/connector/oauth";
 import { listProfiles } from "@/lib/profiles";
 
 import { Consent } from "./consent";
@@ -49,7 +49,7 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
               {summary?.limit && <p className="text-muted">{summary.limit}</p>}
               <p className="text-muted">
                 It can never send an application or an email, or delete anything. Allow it only if you&apos;ve just added Casefile Jobs to{" "}
-                {checked.clientName} yourself: it sends you back to <strong className="text-ink">{new URL(checked.redirectUri).host}</strong>.
+                {checked.clientName} yourself: it sends you back to <strong className="text-ink">{formatRedirectDestination(checked.redirectUri)}</strong>.
                 Disconnect every app in Settings → MCP connector at any time.
               </p>
               <p className="text-muted">

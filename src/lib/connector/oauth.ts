@@ -26,8 +26,26 @@ import { loadSettings } from "@/lib/settings-data";
 // an already-rotated refresh token again revokes that whole sign-in. A refresh
 // token from before this was stored still works for its first rotation.
 
-/** Where Claude's hosted apps (claude.ai, Desktop, mobile) come back to after sign-in. */
-const HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
+/**
+ * Exact-match hosted and custom-scheme callback URLs for verified MCP apps,
+ * mapped to their display name. No wildcards, no prefix matching.
+ */
+const KNOWN_CALLBACKS = new Map<string, string>([
+  ["https://claude.ai/api/mcp/auth_callback", "Claude"],
+  ["https://claude.com/api/mcp/auth_callback", "Claude"],
+  ["cursor://anysphere.cursor-mcp/oauth/callback", "Cursor"],
+  ["https://www.cursor.com/agents/mcp/oauth/callback", "Cursor"],
+  ["https://vscode.dev/redirect", "VS Code"],
+  ["https://insiders.vscode.dev/redirect", "VS Code"],
+  ["https://antigravity.google/oauth-callback", "Antigravity"],
+  ["https://antigravity.google.com/oauth/callback", "Antigravity"],
+  ["https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT"],
+]);
+
+const CLAUDE_HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
+
+const LOOPBACK_CALLBACK_PATHS = new Set(["/", "/callback", "/oauth/callback"]);
+const LOOPBACK_CALLBACK_ID_PATH = /^\/callback\/[A-Za-z0-9._~-]{1,128}$/;
 
 /** Legacy full access. An app that asks for no scope still gets this, so existing clients keep working. */
 export const SCOPE = "dossier";
@@ -105,26 +123,58 @@ export async function connectorSince(): Promise<string | null> {
 }
 
 /**
- * Whether an app may be sent back to `uri` after sign-in: Claude's own
- * callback, a loopback address on any port (Claude's command-line app signs
- * in through one), or another app's address added in Settings → MCP
- * connector, exactly as added (#281).
+ * Whether an app may be sent back to `uri` after sign-in: a verified app's
+ * exact callback, a loopback `http:` address on a known callback path (without
+ * query, fragment, or userinfo), or another app's address added in Settings →
+ * MCP connector, exactly as added (#281).
  */
 export function allowedRedirect(uri: string, added: readonly string[] = []): boolean {
-  if (HOSTED_CALLBACKS.has(uri) || added.includes(uri)) return true;
+  if (KNOWN_CALLBACKS.has(uri) || added.includes(uri)) return true;
+  if (uri.includes("?") || uri.includes("#")) return false;
   try {
     const url = new URL(uri);
-    return url.protocol === "http:" && isLoopback(url) && url.pathname === "/callback";
+    if (url.protocol !== "http:" || !isLoopback(url)) return false;
+    if (url.search || url.hash || url.username || url.password) return false;
+    return LOOPBACK_CALLBACK_PATHS.has(url.pathname) || LOOPBACK_CALLBACK_ID_PATH.test(url.pathname);
   } catch {
     return false;
   }
 }
 
-const isLoopback = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1";
+const isLoopback = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
 
-/** Whether `redirectUri` is one of Claude's, which then needs no other name. */
+/** Whether `redirectUri` is one of Claude's hosted callbacks. */
 export function isClaudeRedirect(redirectUri: string): boolean {
-  return allowedRedirect(redirectUri);
+  return CLAUDE_HOSTED_CALLBACKS.has(redirectUri);
+}
+
+/**
+ * Infers a client name from registered `redirectUris` when every URI maps to
+ * the same verified app in `KNOWN_CALLBACKS`, otherwise `"An MCP app"`.
+ */
+export function inferClientName(redirectUris: readonly string[]): string {
+  const names = new Set(redirectUris.map((uri) => KNOWN_CALLBACKS.get(uri)));
+  if (names.size === 1) {
+    const [only] = names;
+    if (only) return only;
+  }
+  return "An MCP app";
+}
+
+/**
+ * Formats a redirect URI's destination for display on the consent page:
+ * `host` for http(s), or `scheme://host` for custom schemes such as `cursor://`.
+ */
+export function formatRedirectDestination(uri: string): string {
+  try {
+    const url = new URL(uri);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.host;
+    if (url.host) return `${url.protocol}//${url.host}`;
+    const authority = url.pathname.replace(/^\/+/, "").split("/")[0];
+    return authority ? `${url.protocol}//${authority}` : uri;
+  } catch {
+    return uri;
+  }
 }
 
 /** Other apps' callback addresses, added in Settings → MCP connector (#281). */
@@ -151,7 +201,14 @@ function sameRedirect(registered: string, given: string): boolean {
   try {
     const a = new URL(registered);
     const b = new URL(given);
-    return isLoopback(a) && isLoopback(b) && a.hostname === b.hostname && a.pathname === b.pathname && a.protocol === b.protocol;
+    return (
+      isLoopback(a) &&
+      isLoopback(b) &&
+      a.protocol === b.protocol &&
+      a.hostname === b.hostname &&
+      a.pathname === b.pathname &&
+      a.search === b.search
+    );
   } catch {
     return false;
   }
@@ -212,7 +269,7 @@ export async function readClient(clientId: string | null | undefined): Promise<C
   const claims = await verify("client", clientId);
   const uris = claims?.redirect_uris;
   if (!claims || !Array.isArray(uris) || !uris.every((uri) => typeof uri === "string")) return null;
-  return { name: typeof claims.name === "string" ? claims.name : "Claude", redirectUris: uris };
+  return { name: typeof claims.name === "string" && claims.name.trim() ? claims.name : "Connected app", redirectUris: uris };
 }
 
 /** Whether a client registered `redirectUri`. */
