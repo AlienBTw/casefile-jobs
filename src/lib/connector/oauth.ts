@@ -42,6 +42,11 @@ const KNOWN_CALLBACKS = new Map<string, string>([
   ["https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT"],
 ]);
 
+/** Verified hosted and custom-scheme callback URLs pre-allowed by the connector. */
+export function knownCallbacks(): readonly string[] {
+  return Array.from(KNOWN_CALLBACKS.keys());
+}
+
 const CLAUDE_HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
 
 const LOOPBACK_CALLBACK_PATHS = new Set(["/", "/callback", "/oauth/callback"]);
@@ -133,7 +138,7 @@ export function allowedRedirect(uri: string, added: readonly string[] = []): boo
   if (uri.includes("?") || uri.includes("#")) return false;
   try {
     const url = new URL(uri);
-    if (url.protocol !== "http:" || !isLoopback(url)) return false;
+    if (url.protocol !== "http:" || !isLoopback(url, uri)) return false;
     if (url.search || url.hash || url.username || url.password) return false;
     return LOOPBACK_CALLBACK_PATHS.has(url.pathname) || LOOPBACK_CALLBACK_ID_PATH.test(url.pathname);
   } catch {
@@ -141,7 +146,11 @@ export function allowedRedirect(uri: string, added: readonly string[] = []): boo
   }
 }
 
-const isLoopback = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+const CANONICAL_LOOPBACK_AUTHORITY = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$|\?|#)/i;
+
+const isLoopback = (url: URL, rawUri: string) =>
+  CANONICAL_LOOPBACK_AUTHORITY.test(rawUri) &&
+  (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
 
 /** Whether `redirectUri` is one of Claude's hosted callbacks. */
 export function isClaudeRedirect(redirectUri: string): boolean {
@@ -202,8 +211,8 @@ function sameRedirect(registered: string, given: string): boolean {
     const a = new URL(registered);
     const b = new URL(given);
     return (
-      isLoopback(a) &&
-      isLoopback(b) &&
+      isLoopback(a, registered) &&
+      isLoopback(b, given) &&
       a.protocol === b.protocol &&
       a.hostname === b.hostname &&
       a.pathname === b.pathname &&

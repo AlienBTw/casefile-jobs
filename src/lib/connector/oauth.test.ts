@@ -27,6 +27,7 @@ import {
   inferClientName,
   isClaudeRedirect,
   issueCode,
+  knownCallbacks,
   protectedResourceMetadata,
   readClient,
   redirectProblem,
@@ -278,5 +279,78 @@ describe("the Claude connector's sign-in (#221)", () => {
     expect(formatRedirectDestination("https://claude.ai/api/mcp/auth_callback")).toBe("claude.ai");
     expect(formatRedirectDestination("http://127.0.0.1:8787/callback")).toBe("127.0.0.1:8787");
     expect(formatRedirectDestination("cursor://anysphere.cursor-mcp/oauth/callback")).toBe("cursor://anysphere.cursor-mcp");
+  });
+
+  it("pins the exact set of verified non-loopback callbacks and rejects unverified clients", () => {
+    expect(knownCallbacks()).toEqual([
+      "https://claude.ai/api/mcp/auth_callback",
+      "https://claude.com/api/mcp/auth_callback",
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "https://www.cursor.com/agents/mcp/oauth/callback",
+      "https://vscode.dev/redirect",
+      "https://insiders.vscode.dev/redirect",
+      "https://antigravity.google/oauth-callback",
+      "https://antigravity.google.com/oauth/callback",
+      "https://chatgpt.com/connector_platform_oauth_redirect",
+    ]);
+
+    for (const unverified of [
+      "https://t3.codes/oauth/callback",
+      "https://t3.chat/api/mcp/oauth/callback",
+      "https://windsurf.com/oauth/callback",
+      "https://codeium.com/windsurf/mcp/oauth/callback",
+    ]) {
+      expect(allowedRedirect(unverified), unverified).toBe(false);
+    }
+  });
+
+  it("rejects non-canonical numeric loopback hosts and authority tricks while accepting canonical forms", async () => {
+    for (const ok of [
+      "http://localhost/callback",
+      "http://LOCALHOST:8787/callback",
+      "http://127.0.0.1/callback",
+      "http://127.0.0.1:8787/callback",
+      "http://[::1]/callback",
+      "http://[::1]:8787/callback",
+    ]) {
+      expect(allowedRedirect(ok), ok).toBe(true);
+    }
+
+    for (const bad of [
+      "http://2130706433/callback",
+      "http://2130706433:8080/callback",
+      "http://0x7f000001/callback",
+      "http://0177.0.0.1/callback",
+      "http://127.1/callback",
+      "http://0x7f.0.0.1/callback",
+      "http://127.0.01/callback",
+      "http://[::ffff:127.0.0.1]/callback",
+      "http://[::ffff:7f00:1]/callback",
+      "http://[0:0:0:0:0:0:0:1]/callback",
+      "http://%6cocalhost/callback",
+      "http://127.0.0.%31/callback",
+      "http://localhost\\callback",
+      "http://localhost@2130706433/callback",
+      "http://127.0.0.1\\@evil.com/callback",
+      "http://127.0.0.1:/callback",
+    ]) {
+      expect(allowedRedirect(bad), bad).toBe(false);
+    }
+
+    const ipv4Client = await readClient(await registerClient({ name: "Codex", redirectUris: ["http://127.0.0.1:4000/callback/abc?v=1"] }));
+    expect(clientAllows(ipv4Client!, "http://127.0.0.1:5000/callback/abc?v=1")).toBe(true);
+    for (const badGiven of [
+      "http://2130706433:5000/callback/abc?v=1",
+      "http://0x7f000001:5000/callback/abc?v=1",
+      "http://0177.0.0.1:5000/callback/abc?v=1",
+      "http://[::ffff:127.0.0.1]:5000/callback/abc?v=1",
+      "http://user@127.0.0.1:5000/callback/abc?v=1",
+    ]) {
+      expect(clientAllows(ipv4Client!, badGiven), badGiven).toBe(false);
+    }
+
+    const localhostClient = await readClient(await registerClient({ name: "Codex", redirectUris: ["http://localhost:4000/callback"] }));
+    expect(clientAllows(localhostClient!, "http://LOCALHOST:5000/callback")).toBe(true);
+    expect(clientAllows(localhostClient!, "http://%6cocalhost:5000/callback")).toBe(false);
   });
 });
