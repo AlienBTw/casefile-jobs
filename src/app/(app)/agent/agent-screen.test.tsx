@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "@/components/toast";
 import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 
-import { approveAgentDraft, dismissAgentCandidate, prepareAgentDraft, runAgentNow } from "./actions";
+import { approveAgentDraft, dismissAgentCandidate, lookupCandidateLink, prepareAgentDraft, runAgentNow } from "./actions";
 import { AgentScreen } from "./agent-screen";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }));
@@ -18,6 +18,7 @@ vi.mock("./actions", () => ({
   approveAgentDraft: vi.fn(async () => ({ ok: true, data: { applicationId: "app-1" } })),
   dismissAgentCandidate: vi.fn(async () => ({ ok: true, data: { undo: null } })),
   restoreAgentCandidate: vi.fn(async () => ({ ok: true, data: null })),
+  lookupCandidateLink: vi.fn(async () => ({ ok: true, data: { found: false, message: "Not found" } })),
 }));
 
 const card = (id: string, score: number, extra: Partial<AgentCandidateView> = {}): AgentCandidateView => ({
@@ -249,5 +250,39 @@ describe("AgentScreen (E16-6)", () => {
     expect(findLink).toHaveAttribute("target", "_blank");
     expect(findLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(findLink).toHaveTextContent("(opens in a new tab)");
+    expect(view2.getByRole("button", { name: "Look up posting link" })).toBeInTheDocument();
+  });
+
+  it("looks up a candidate link on demand and switches to Open posting after save", async () => {
+    const user = userEvent.setup();
+    vi.mocked(lookupCandidateLink).mockResolvedValue({
+      ok: true,
+      data: { found: true, url: "https://jobs.lever.co/acme/99" },
+      toast: "Posting link saved.",
+    });
+
+    const withoutUrl = card("no-url-save", 85, { title: "Frontend Engineer", company: "Acme", place: "Berlin", url: "" });
+    render(<AgentScreen view={{ ...view, finds: [withoutUrl] }} tab="finds" />);
+
+    await user.click(screen.getByRole("button", { name: "Look up posting link" }));
+
+    await waitFor(() => expect(screen.getByRole("link", { name: /^Open posting/ })).toHaveAttribute("href", "https://jobs.lever.co/acme/99"));
+    expect(screen.queryByRole("link", { name: /^Find posting/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a clear message on Agent screen when lookup finds nothing", async () => {
+    const user = userEvent.setup();
+    vi.mocked(lookupCandidateLink).mockResolvedValue({
+      ok: true,
+      data: { found: false, message: "Casefile couldn't find a verified posting link for this role. You can use Find posting to search the web." },
+    });
+
+    const withoutUrl = card("no-url-miss", 85, { title: "Frontend Engineer", company: "Acme", place: "Berlin", url: "" });
+    render(<AgentScreen view={{ ...view, finds: [withoutUrl] }} tab="finds" />);
+
+    await user.click(screen.getByRole("button", { name: "Look up posting link" }));
+
+    await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent(/Casefile couldn't find a verified posting link/));
+    expect(screen.getByRole("link", { name: /^Find posting/ })).toBeInTheDocument();
   });
 });

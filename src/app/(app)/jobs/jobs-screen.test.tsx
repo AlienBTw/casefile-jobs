@@ -16,6 +16,7 @@ import {
   removeArchivedPostings,
   dismissFoundPosting,
   loadFullText,
+  lookupPostingLink,
   removeJobSearch,
   rescanDuplicatePostings,
   restorePosting,
@@ -42,6 +43,7 @@ vi.mock("./actions", () => ({
   acceptArbeitsagenturNote: vi.fn(),
   retryPortalSearch: vi.fn(),
   loadLibraryPage: vi.fn(),
+  lookupPostingLink: vi.fn(),
   markPostingsSeen: vi.fn(),
   markAllPostingsSeen: vi.fn(),
   startApplicationFrom: vi.fn(),
@@ -992,5 +994,62 @@ describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
     expect(findLink).toHaveAttribute("target", "_blank");
     expect(findLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(findLink).toHaveTextContent("(opens in a new tab)");
+    expect(screen.getByRole("button", { name: "Look up posting link" })).toBeInTheDocument();
+  });
+
+  it("looks up a posting link on demand, guards double clicks, and shows Open posting after save", async () => {
+    const user = userEvent.setup();
+    let resolveLookup!: (value: { ok: true; data: { found: true; url: string }; toast: string }) => void;
+    vi.mocked(lookupPostingLink).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    const noLink = posting("nolink-save", {
+      url: "",
+      title: "Staff Engineer",
+      company: "Casefile",
+      place: "Berlin",
+      state: { ...state, postingId: "p-nolink-save", foundOn: [] },
+    });
+    renderScreen({ library: { postings: [noLink], total: 1, more: false } });
+
+    const btn = screen.getByRole("button", { name: "Look up posting link" });
+    await user.click(btn);
+    expect(screen.getByRole("button", { name: "Looking up link…" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Looking up link…" }));
+    expect(lookupPostingLink).toHaveBeenCalledTimes(1);
+    expect(lookupPostingLink).toHaveBeenCalledWith({ source: "JSEARCH", externalId: "nolink-save" });
+
+    resolveLookup({ ok: true, data: { found: true, url: "https://boards.greenhouse.io/casefile/jobs/1" }, toast: "Posting link saved." });
+
+    await waitFor(() => expect(screen.getByRole("link", { name: /^Open posting/ })).toHaveAttribute("href", "https://boards.greenhouse.io/casefile/jobs/1"));
+    expect(screen.queryByRole("link", { name: /^Find posting/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Look up posting link|Looking up link/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a clear message and keeps Find posting when lookup finds nothing", async () => {
+    const user = userEvent.setup();
+    vi.mocked(lookupPostingLink).mockResolvedValue({
+      ok: true,
+      data: { found: false, message: "Casefile couldn't find a verified posting link for this role. You can use Find posting to search the web." },
+    });
+
+    const noLink = posting("nolink-miss", {
+      url: "",
+      title: "Staff Engineer",
+      company: "Casefile",
+      place: "Berlin",
+      state: { ...state, postingId: "p-nolink-miss", foundOn: [] },
+    });
+    renderScreen({ library: { postings: [noLink], total: 1, more: false } });
+
+    await user.click(screen.getByRole("button", { name: "Look up posting link" }));
+
+    await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent(/Casefile couldn't find a verified posting link/));
+    expect(screen.getByRole("link", { name: /^Find posting/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Open posting/ })).not.toBeInTheDocument();
   });
 });
