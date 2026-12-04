@@ -16,6 +16,7 @@ import { useJob } from "@/hooks/use-job";
 import { AGENT_MANUAL_COOLDOWN_MINUTES, formatAgentInterval } from "@/lib/agent/limits";
 import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 import { coversLine, fitWords, withoutPoints } from "@/lib/posting-coverage";
+import { postingSearchUrl } from "@/lib/posting-search-url";
 
 import { approveAgentDraft, dismissAgentCandidate, prepareAgentDraft, restoreAgentCandidate, runAgentNow } from "./actions";
 import { AGENT_TABS, type AgentTab } from "./tabs";
@@ -343,11 +344,23 @@ function AgentPreview({
                 {candidate.draftJobId ? "Preparing the draft…" : "Prepare draft"}
               </Button>
             )}
-            {candidate.url && (
+            {candidate.url ? (
               <a href={candidate.url} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
                 Open posting<span aria-hidden>↗</span>
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
+            ) : (
+              (() => {
+                const searchUrl = postingSearchUrl({ title: candidate.title, company: candidate.company });
+                return (
+                  searchUrl && (
+                    <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
+                      Find posting<span aria-hidden>↗</span>
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  )
+                );
+              })()
             )}
           </>
         }

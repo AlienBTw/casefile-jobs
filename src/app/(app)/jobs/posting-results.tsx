@@ -18,6 +18,7 @@ import { useJob } from "@/hooks/use-job";
 import { openPendingTab, sendPendingTab } from "@/lib/claude-tab";
 import { cn } from "@/lib/cn";
 import { isBoardLink } from "@/lib/dedupe";
+import { postingSearchUrl } from "@/lib/posting-search-url";
 import type { BatchView } from "@/lib/ai/batch/runner";
 import type { JobView } from "@/lib/jobs/runner";
 import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type PostingState, type ProfileFit, type ShownPosting } from "@/lib/job-search/search";
@@ -706,11 +707,23 @@ function PostingDetail({
                 )}
               </Button>
             )}
-            {link && (
+            {link ? (
               <a href={link} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
                 Open posting<span aria-hidden>↗</span>
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
+            ) : (
+              (() => {
+                const searchUrl = postingSearchUrl({ title: posting.title, company: posting.company, place: posting.place });
+                return (
+                  searchUrl && (
+                    <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
+                      Find posting<span aria-hidden>↗</span>
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  )
+                );
+              })()
             )}
             {/* A BA posting with a link of its own still links to its ad on arbeitsagentur.de (#223). */}
             {sourcePage && sourcePage !== link && (
