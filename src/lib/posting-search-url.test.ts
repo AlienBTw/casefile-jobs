@@ -45,6 +45,17 @@ describe("postingSearchUrl", () => {
     const parsed = new URL(url!);
     expect(parsed.origin).toBe("https://www.google.com");
     expect(parsed.pathname).toBe("/search");
-    expect(parsed.searchParams.get("q")).toBe('"C++ & C# "Lead" Développeur" "Société Générale" تونس');
+    expect(parsed.searchParams.get("q")).toBe('"C++ & C# Lead Développeur" "Société Générale" تونس');
+  });
+
+  it("strips embedded double quotes in title and company so phrase quoting stays balanced", () => {
+    const url = postingSearchUrl({
+      title: 'Senior "Staff" Engineer',
+      company: 'Acme "Tech" Corp',
+      place: "Berlin",
+    });
+    expect(url).not.toBeNull();
+    const parsed = new URL(url!);
+    expect(parsed.searchParams.get("q")).toBe('"Senior Staff Engineer" "Acme Tech Corp" Berlin');
   });
 });

@@ -25,6 +25,7 @@ const card = (id: string, score: number, extra: Partial<AgentCandidateView> = {}
   id,
   title: `Posting ${id}`,
   company: `Company ${id}`,
+  place: "",
   facts: "Rotterdam · €70k",
   origin: "Posted 2 days ago · via LinkedIn on JSearch",
   source: "JSEARCH",
@@ -233,17 +234,18 @@ describe("AgentScreen (E16-6)", () => {
   });
 
   it("shows Open posting when candidate has a url and Find posting fallback when it does not", () => {
-    const withUrl = card("with-url", 85, { title: "Frontend Engineer", company: "Acme", url: "https://acme.example/jobs/1" });
-    const withoutUrl = card("no-url", 85, { title: "Frontend Engineer", company: "Acme", url: "" });
+    const withUrl = card("with-url", 85, { title: "Frontend Engineer", company: "Acme", place: "Berlin", url: "https://acme.example/jobs/1" });
+    const withoutUrl = card("no-url", 85, { title: "Frontend Engineer", company: "Acme", place: "Berlin", url: "" });
 
     const view1 = render(<AgentScreen view={{ ...view, finds: [withUrl] }} tab="finds" />);
     const openLink = view1.getByRole("link", { name: /^Open posting/ });
     expect(openLink).toHaveAttribute("href", "https://acme.example/jobs/1");
     expect(openLink).toHaveTextContent("(opens in a new tab)");
+    expect(view1.queryByRole("link", { name: /^Find posting/ })).not.toBeInTheDocument();
 
     const view2 = render(<AgentScreen view={{ ...view, finds: [withoutUrl] }} tab="finds" />);
     const findLink = view2.getByRole("link", { name: /^Find posting/ });
-    expect(findLink).toHaveAttribute("href", "https://www.google.com/search?q=%22Frontend+Engineer%22+%22Acme%22");
+    expect(findLink).toHaveAttribute("href", "https://www.google.com/search?q=%22Frontend+Engineer%22+%22Acme%22+Berlin");
     expect(findLink).toHaveAttribute("target", "_blank");
     expect(findLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(findLink).toHaveTextContent("(opens in a new tab)");

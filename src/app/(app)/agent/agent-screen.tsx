@@ -317,6 +317,7 @@ function AgentPreview({
   const headingId = useId();
   const reasons = [...candidate.reasons.map((text) => ({ text: withoutPoints(text), good: true })), ...candidate.redFlags.map((text) => ({ text: withoutPoints(text), good: false }))];
   const kicker = tab === "drafts" ? `Draft ready · ${candidate.origin}` : tab === "finds" ? `Best find · ${candidate.origin}` : (candidate.why ?? candidate.origin);
+  const searchUrl = candidate.url ? null : postingSearchUrl({ title: candidate.title, company: candidate.company, place: candidate.place });
   return (
     <section
       aria-labelledby={headingId}
@@ -350,17 +351,12 @@ function AgentPreview({
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
-              (() => {
-                const searchUrl = postingSearchUrl({ title: candidate.title, company: candidate.company });
-                return (
-                  searchUrl && (
-                    <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
-                      Find posting<span aria-hidden>↗</span>
-                      <span className="sr-only"> (opens in a new tab)</span>
-                    </a>
-                  )
-                );
-              })()
+              searchUrl && (
+                <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
+                  Find posting<span aria-hidden>↗</span>
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              )
             )}
           </>
         }

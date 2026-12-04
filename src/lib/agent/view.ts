@@ -31,6 +31,7 @@ export type AgentCandidateView = {
   id: string;
   title: string;
   company: string;
+  place: string;
   /** "Rotterdam · Remote · €70k", what's known of them. */
   facts: string;
   /** "Posted 2 days ago · via LinkedIn on JSearch". */
@@ -157,6 +158,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     id: candidate.id,
     title: candidate.title.trim() || "Untitled posting",
     company: candidate.company.trim(),
+    place: candidate.place.trim(),
     facts: [candidate.place, candidate.remote ? "Remote" : "", candidate.salary].filter(Boolean).join(" · "),
     origin: [
       candidate.postedAt ? `Posted ${posted(postedAgo(candidate.postedAt.toISOString(), now))}` : "",

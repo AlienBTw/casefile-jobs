@@ -624,6 +624,7 @@ describe("the same job on several portals (E22-6)", () => {
   it("opens the employer's own link when one of the portals has it", () => {
     renderScreen({ library: { postings: [twice], total: 1, more: false } });
     expect(screen.getByRole("link", { name: /^Open posting/ })).toHaveAttribute("href", foundOn[2].url);
+    expect(screen.queryByRole("link", { name: /^Find posting/ })).not.toBeInTheDocument();
   });
 
   it("shows them apart again on Not the same job", async () => {

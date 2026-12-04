@@ -7,8 +7,9 @@ export function postingSearchUrl(input: {
   company?: string | null;
   place?: string | null;
 }): string | null {
-  const title = input.title?.trim() ?? "";
-  const company = input.company?.trim() ?? "";
+  const stripQuotes = (s: string) => s.replace(/"/g, " ").replace(/\s+/g, " ").trim();
+  const title = stripQuotes(input.title?.trim() ?? "");
+  const company = stripQuotes(input.company?.trim() ?? "");
   const place = input.place?.trim() ?? "";
 
   const parts: string[] = [];

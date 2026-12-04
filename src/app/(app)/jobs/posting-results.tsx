@@ -658,6 +658,7 @@ function PostingDetail({
     .filter(Boolean)
     .join(" · ");
   const otherPortals = [...new Set(state.foundOn.map((entry) => entry.portal))].filter((portal) => portal !== posting.source);
+  const searchUrl = link ? null : postingSearchUrl({ title: posting.title, company: posting.company, place: posting.place });
   // Only what the portal gave (U2): nothing is read into the posting for these.
   const facts = [
     { label: "Posted", value: ago },
@@ -713,17 +714,12 @@ function PostingDetail({
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
-              (() => {
-                const searchUrl = postingSearchUrl({ title: posting.title, company: posting.company, place: posting.place });
-                return (
-                  searchUrl && (
-                    <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
-                      Find posting<span aria-hidden>↗</span>
-                      <span className="sr-only"> (opens in a new tab)</span>
-                    </a>
-                  )
-                );
-              })()
+              searchUrl && (
+                <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
+                  Find posting<span aria-hidden>↗</span>
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              )
             )}
             {/* A BA posting with a link of its own still links to its ad on arbeitsagentur.de (#223). */}
             {sourcePage && sourcePage !== link && (
