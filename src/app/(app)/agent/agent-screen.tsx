@@ -18,7 +18,7 @@ import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 import { coversLine, fitWords, withoutPoints } from "@/lib/posting-coverage";
 import { postingSearchUrl } from "@/lib/posting-search-url";
 
-import { approveAgentDraft, dismissAgentCandidate, prepareAgentDraft, restoreAgentCandidate, runAgentNow } from "./actions";
+import { approveAgentDraft, dismissAgentCandidate, lookupCandidateLink, prepareAgentDraft, restoreAgentCandidate, runAgentNow } from "./actions";
 import { AGENT_TABS, type AgentTab } from "./tabs";
 
 type ScanResult = { message: string };
@@ -46,6 +46,9 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
   const [confirming, setConfirming] = useState<AgentCandidateView | null>(null);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [lookingUpId, setLookingUpId] = useState<string | null>(null);
+  const [lookupNotes, setLookupNotes] = useState<Record<string, string>>({});
+  const [foundUrls, setFoundUrls] = useState<Record<string, string>>({});
 
   const run = useJob<ScanResult>(runJobId, 0, (job) => {
     if (job.status !== "DONE" && job.status !== "FAILED") return;
@@ -106,6 +109,32 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
     startTransition(async () => {
       if (toastResult(await approveAgentDraft({ candidateId: candidate.id })).ok) router.refresh();
     });
+
+  const lookupLink = async (candidate: AgentCandidateView) => {
+    if (lookingUpId === candidate.id) return;
+    setLookingUpId(candidate.id);
+    setLookupNotes((current) => {
+      const next = { ...current };
+      delete next[candidate.id];
+      return next;
+    });
+    const result = await lookupCandidateLink({ candidateId: candidate.id });
+    setLookingUpId((current) => (current === candidate.id ? null : current));
+    if (!result.ok) {
+      const errorMessage = result.error;
+      setLookupNotes((current) => ({ ...current, [candidate.id]: errorMessage }));
+      return;
+    }
+    if (result.data.found) {
+      const savedUrl = result.data.url;
+      setFoundUrls((current) => ({ ...current, [candidate.id]: savedUrl }));
+      toastResult(result);
+      router.refresh();
+      return;
+    }
+    const noteMessage = result.data.message;
+    setLookupNotes((current) => ({ ...current, [candidate.id]: noteMessage }));
+  };
 
   const lists: Record<AgentTab, AgentCandidateView[]> = { drafts: view.drafts, finds: view.finds, skipped: view.skipped };
   const names = [...new Set([...view.drafts, ...view.finds, ...view.skipped].flatMap((candidate) => candidate.searches.map((entry) => entry.searchName)))];
@@ -273,12 +302,15 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
         {selected && (
           <AgentPreview
             key={selected.id}
-            candidate={selected}
+            candidate={foundUrls[selected.id] ? { ...selected, url: foundUrls[selected.id] } : selected}
             tab={tab}
             busy={pending}
+            lookingUp={lookingUpId === selected.id}
+            lookupNote={lookupNotes[selected.id] ?? null}
             onPrepare={() => prepare(selected)}
             onApprove={() => approve(selected)}
             onDismiss={() => (tab === "drafts" ? setConfirming(selected) : dismiss(selected))}
+            onLookupLink={() => void lookupLink(selected)}
           />
         )}
       </div>
@@ -303,16 +335,22 @@ function AgentPreview({
   candidate,
   tab,
   busy,
+  lookingUp,
+  lookupNote,
   onPrepare,
   onApprove,
   onDismiss,
+  onLookupLink,
 }: {
   candidate: AgentCandidateView;
   tab: AgentTab;
   busy: boolean;
+  lookingUp: boolean;
+  lookupNote: string | null;
   onPrepare: () => void;
   onApprove: () => void;
   onDismiss: () => void;
+  onLookupLink: () => void;
 }) {
   const headingId = useId();
   const reasons = [...candidate.reasons.map((text) => ({ text: withoutPoints(text), good: true })), ...candidate.redFlags.map((text) => ({ text: withoutPoints(text), good: false }))];
@@ -351,12 +389,17 @@ function AgentPreview({
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
-              searchUrl && (
-                <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
-                  Find posting<span aria-hidden>↗</span>
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              )
+              <>
+                <Button variant="secondary" size="sm" aria-disabled={lookingUp || undefined} onClick={() => !lookingUp && onLookupLink()}>
+                  {lookingUp ? "Looking up link…" : "Look up posting link"}
+                </Button>
+                {searchUrl && (
+                  <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
+                    Find posting<span aria-hidden>↗</span>
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                )}
+              </>
             )}
           </>
         }
@@ -366,6 +409,11 @@ function AgentPreview({
           </Button>
         }
       />
+      {!candidate.url && lookupNote && (
+        <p role="note" className="rounded-card bg-track px-4 py-3 text-meta">
+          {lookupNote}
+        </p>
+      )}
       {candidate.error && (
         <p role="note" className="rounded-card bg-warning-surface px-4 py-3 text-meta text-warning">
           The last try at a draft didn&apos;t work: {candidate.error}

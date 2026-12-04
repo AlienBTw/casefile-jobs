@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { action, ActionError } from "@/lib/action";
@@ -23,8 +24,9 @@ import { DOCUMENTS_TO_WRITE } from "@/lib/settings";
 import { loadSettings } from "@/lib/settings-data";
 import { libraryIds, listLibrary, markAllSeen, markSeen, rescanLibraryMerges, splitPosting } from "@/lib/library";
 import { COVERS } from "@/lib/posting-coverage";
+import { lookupPostingUrl } from "@/lib/posting-lookup";
 import { removeSearch, retryPortal, runSearch, showMoreFor } from "@/lib/posting-searches";
-import { canonicalFoundPosting, dismissPosting, savePosting, storePosting, unmarkPosting } from "@/lib/postings";
+import { canonicalFoundPosting, dismissPosting, resolveCanonicalPosting, savePosting, storePosting, unmarkPosting } from "@/lib/postings";
 import { scoringProblem } from "@/lib/scoring";
 import { loadScoringConfig } from "@/lib/scoring/config";
 
@@ -346,4 +348,43 @@ export const retryAiBatchFailed = action(z.object({ batchId: z.string().min(1).m
   const batch = await getBatchView(batchId);
   if (!batch) throw new ActionError("Could not retry the batch.");
   return { batch };
+});
+
+/** On-demand lookup (JH-17 Slice 2): finds, verifies, and saves a real posting URL when missing. */
+export const lookupPostingLink = action(postingRef.strict(), async ({ source, externalId }, { toast }) => {
+  const canonical = await resolveCanonicalPosting({ source, externalId });
+  if (!canonical) throw new ActionError("That posting is no longer in your library.");
+  if (canonical.url) return { found: true as const, url: canonical.url };
+
+  const latestFind = await prisma.postingFind.findFirst({
+    where: { postingId: canonical.id },
+    orderBy: { foundAt: "desc" },
+    select: { search: { select: { query: true } } },
+  });
+  const queryObj = latestFind?.search?.query as { country?: unknown } | undefined;
+  const countryHint = typeof queryObj?.country === "string" ? queryObj.country : undefined;
+
+  const result = await lookupPostingUrl({
+    title: canonical.title,
+    company: canonical.company,
+    place: canonical.place,
+    description: canonical.description,
+    countryHint,
+  });
+
+  if (!result.ok) {
+    return { found: false as const, message: result.message };
+  }
+
+  await prisma.$transaction([
+    prisma.posting.update({ where: { id: canonical.id }, data: { url: result.url } }),
+    prisma.agentCandidate.updateMany({
+      where: { source: canonical.source, externalId: canonical.externalId, url: "" },
+      data: { url: result.url },
+    }),
+  ]);
+  revalidatePath("/jobs");
+  revalidatePath("/agent");
+  toast("Posting link saved.");
+  return { found: true as const, url: result.url };
 });
