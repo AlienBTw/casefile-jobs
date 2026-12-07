@@ -1623,6 +1623,9 @@ model ConnectorRefreshToken {
   resource   String    @default("")
   /// Space-separated scope granted at sign-in. Legacy tokens are `dossier`.
   scope      String    @default("dossier")
+  /// Profiles this app may use. SQL NULL means every profile, including ones
+  /// created later. A JSON array is only those ids. No default: old rows stay NULL.
+  profileIds Json?
   /// Set when this token was exchanged for a new one.
   rotatedAt  DateTime?
   /// Set on every token in the family when an already-rotated token is presented again.

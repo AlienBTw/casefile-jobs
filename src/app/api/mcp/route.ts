@@ -1,5 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 
+import type { ConnectorGrant } from "@/lib/connector/grant";
 import { connectorSince, mcpUrl, SCOPES_SUPPORTED, verifyAccessToken } from "@/lib/connector/oauth";
 import { createDossierServer } from "@/lib/connector/tools";
 import { publicOrigin } from "@/lib/google/origin";
@@ -13,12 +14,21 @@ import { logServerError } from "@/lib/log";
 // (src/lib/connector/oauth.ts); the proxy lets it through without a session.
 
 // The address links in answers point to comes along with the token's details.
+function grantFrom(extra: Record<string, unknown> | undefined): ConnectorGrant {
+  const raw = extra?.profileIds;
+  // Missing details fail closed. Only the verifier's "all" is every profile.
+  let profileIds: ConnectorGrant["profileIds"] = [];
+  if (raw === "all") profileIds = "all";
+  else if (Array.isArray(raw) && raw.every((id): id is string => typeof id === "string")) profileIds = raw;
+  return {
+    scope: typeof extra?.scope === "string" ? extra.scope : "",
+    profileIds,
+    familyId: typeof extra?.familyId === "string" ? extra.familyId : null,
+  };
+}
+
 const handler = createMcpHandler(
-  ({ authInfo }) =>
-    createDossierServer(
-      typeof authInfo?.extra?.origin === "string" ? authInfo.extra.origin : "",
-      typeof authInfo?.extra?.scope === "string" ? authInfo.extra.scope : "",
-    ),
+  ({ authInfo }) => createDossierServer(typeof authInfo?.extra?.origin === "string" ? authInfo.extra.origin : "", grantFrom(authInfo?.extra)),
   { onerror: (error) => logServerError("MCP connector", error) },
 );
 
@@ -37,7 +47,14 @@ async function handle(request: Request): Promise<Response> {
   const access = await verifyAccessToken(token);
   if (!access) return unauthorized(origin);
   try {
-    return await handler.fetch(request, { authInfo: { token: token!, clientId: access.clientId, scopes: access.scope.split(" "), extra: { origin, scope: access.scope } } });
+    return await handler.fetch(request, {
+      authInfo: {
+        token: token!,
+        clientId: access.clientId,
+        scopes: access.scope.split(" "),
+        extra: { origin, scope: access.scope, profileIds: access.profileIds, familyId: access.familyId },
+      },
+    });
   } catch (error) {
     logServerError(`MCP connector ${mcpUrl(origin)}`, error);
     return Response.json({ jsonrpc: "2.0", error: { code: -32603, message: "Casefile Jobs couldn't answer that." }, id: null }, { status: 500 });

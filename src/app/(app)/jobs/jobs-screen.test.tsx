@@ -16,6 +16,7 @@ import {
   removeArchivedPostings,
   dismissFoundPosting,
   loadFullText,
+  lookupPostingLink,
   removeJobSearch,
   rescanDuplicatePostings,
   restorePosting,
@@ -42,6 +43,7 @@ vi.mock("./actions", () => ({
   acceptArbeitsagenturNote: vi.fn(),
   retryPortalSearch: vi.fn(),
   loadLibraryPage: vi.fn(),
+  lookupPostingLink: vi.fn(),
   markPostingsSeen: vi.fn(),
   markAllPostingsSeen: vi.fn(),
   startApplicationFrom: vi.fn(),
@@ -554,7 +556,9 @@ describe("the positions library (E22-5)", () => {
   it("marks all as seen", async () => {
     vi.mocked(markAllPostingsSeen).mockResolvedValue({ ok: true, data: { count: 3 } });
     renderScreen({ counts: { open: 3, new: 3, saved: 0, applied: 0, dismissed: 0, archived: 0 } });
-    await userEvent.click(screen.getByRole("button", { name: "Mark all as seen" }));
+    const button = screen.getByRole("button", { name: "Mark all as seen" });
+    expect(button.className).toContain("min-h-[30px]");
+    await userEvent.click(button);
     expect(markAllPostingsSeen).toHaveBeenCalledWith({ filters: DEFAULT_FILTERS });
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
   });
@@ -622,6 +626,7 @@ describe("the same job on several portals (E22-6)", () => {
   it("opens the employer's own link when one of the portals has it", () => {
     renderScreen({ library: { postings: [twice], total: 1, more: false } });
     expect(screen.getByRole("link", { name: /^Open posting/ })).toHaveAttribute("href", foundOn[2].url);
+    expect(screen.queryByRole("link", { name: /^Find posting/ })).not.toBeInTheDocument();
   });
 
   it("shows them apart again on Not the same job", async () => {
@@ -707,7 +712,9 @@ describe("the same job on several portals (E22-6)", () => {
     const counts = { open: 3, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 };
     vi.mocked(rescanDuplicatePostings).mockResolvedValueOnce({ ok: true, data: { count: 2 } });
     renderScreen({ counts });
-    await userEvent.click(screen.getByRole("button", { name: "Rescan duplicates" }));
+    const rescanButton = screen.getByRole("button", { name: "Rescan duplicates" });
+    expect(rescanButton.className).toContain("min-h-[30px]");
+    await userEvent.click(rescanButton);
     expect(rescanDuplicatePostings).toHaveBeenCalledWith({});
     await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
 
@@ -967,5 +974,82 @@ describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
     });
     expect(screen.getByText("Batch draft preparation")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
+  });
+
+  it("shows Find posting search fallback when a posting has no link", () => {
+    const noLink = posting("nolink", {
+      url: "",
+      title: "Staff Engineer",
+      company: "Casefile",
+      place: "Berlin",
+      state: { ...state, postingId: "p-nolink", foundOn: [] },
+    });
+    renderScreen({ library: { postings: [noLink], total: 1, more: false } });
+    expect(screen.queryByRole("link", { name: /^Open posting/ })).not.toBeInTheDocument();
+    const findLink = screen.getByRole("link", { name: /^Find posting/ });
+    expect(findLink).toHaveAttribute(
+      "href",
+      "https://www.google.com/search?q=%22Staff+Engineer%22+%22Casefile%22+Berlin",
+    );
+    expect(findLink).toHaveAttribute("target", "_blank");
+    expect(findLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(findLink).toHaveTextContent("(opens in a new tab)");
+    expect(screen.getByRole("button", { name: "Look up posting link" })).toBeInTheDocument();
+  });
+
+  it("looks up a posting link on demand, guards double clicks, and shows Open posting after save", async () => {
+    const user = userEvent.setup();
+    let resolveLookup!: (value: { ok: true; data: { found: true; url: string }; toast: string }) => void;
+    vi.mocked(lookupPostingLink).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    const noLink = posting("nolink-save", {
+      url: "",
+      title: "Staff Engineer",
+      company: "Casefile",
+      place: "Berlin",
+      state: { ...state, postingId: "p-nolink-save", foundOn: [] },
+    });
+    renderScreen({ library: { postings: [noLink], total: 1, more: false } });
+
+    const btn = screen.getByRole("button", { name: "Look up posting link" });
+    await user.click(btn);
+    expect(screen.getByRole("button", { name: "Looking up link…" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Looking up link…" }));
+    expect(lookupPostingLink).toHaveBeenCalledTimes(1);
+    expect(lookupPostingLink).toHaveBeenCalledWith({ source: "JSEARCH", externalId: "nolink-save" });
+
+    resolveLookup({ ok: true, data: { found: true, url: "https://boards.greenhouse.io/casefile/jobs/1" }, toast: "Posting link saved." });
+
+    await waitFor(() => expect(screen.getByRole("link", { name: /^Open posting/ })).toHaveAttribute("href", "https://boards.greenhouse.io/casefile/jobs/1"));
+    expect(screen.queryByRole("link", { name: /^Find posting/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Look up posting link|Looking up link/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a clear message and keeps Find posting when lookup finds nothing", async () => {
+    const user = userEvent.setup();
+    vi.mocked(lookupPostingLink).mockResolvedValue({
+      ok: true,
+      data: { found: false, message: "Casefile couldn't find a verified posting link for this role. You can use Find posting to search the web." },
+    });
+
+    const noLink = posting("nolink-miss", {
+      url: "",
+      title: "Staff Engineer",
+      company: "Casefile",
+      place: "Berlin",
+      state: { ...state, postingId: "p-nolink-miss", foundOn: [] },
+    });
+    renderScreen({ library: { postings: [noLink], total: 1, more: false } });
+
+    await user.click(screen.getByRole("button", { name: "Look up posting link" }));
+
+    await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent(/Casefile couldn't find a verified posting link/));
+    expect(screen.getByRole("link", { name: /^Find posting/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Open posting/ })).not.toBeInTheDocument();
   });
 });

@@ -11,6 +11,7 @@ import { stringsOf } from "@/lib/agent/candidates";
 import { saveScore } from "@/lib/posting-scores";
 import { resolveCanonicalPosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
+import { requireLiveProfile } from "@/lib/connector/grant";
 import { levelsProblem, profileIdOr } from "@/lib/profiles";
 import { loadPostingScorer, loadScoringProfile } from "@/lib/scoring";
 
@@ -38,6 +39,8 @@ export const readPostingJob = defineJob({
     profileId: z.string().min(1).optional(),
     /** The posting in Positions it is, for its kept score (E25-7). */
     scored: z.object({ source: z.string(), externalId: z.string() }).optional(),
+    /** Connector drafts require this profile. Web and agent jobs leave it off and keep the first-profile fallback. */
+    strict: z.boolean().optional(),
   }),
   result: z.object({
     extracted: extractedSchema,
@@ -49,9 +52,9 @@ export const readPostingJob = defineJob({
     /** Why it wasn't compared with the profile (#518): its levels aren't chosen yet. */
     scoreWaits: z.object({ message: z.string(), href: z.string() }).optional(),
   }),
-  async run({ posting, profileId: asked, scored }, { step, signal }) {
+  async run({ posting, profileId: asked, scored, strict }, { step, signal }) {
     await step(READ_POSTING_STEPS[0]);
-    const profileId = await profileIdOr(asked);
+    const profileId = strict ? await requireLiveProfile(asked, prisma) : await profileIdOr(asked);
     const [provider, options] = await Promise.all([getAiProvider(), loadTaskOptions()]);
 
     await step(READ_POSTING_STEPS[1]);
@@ -62,7 +65,7 @@ export const readPostingJob = defineJob({
     const scoreRef = canonical ? { source: canonical.source, externalId: canonical.externalId } : scored;
     const kept = scoreRef ? await prisma.postingScore.findUnique({ where: { source_externalId_profileId: { ...scoreRef, profileId } } }) : null;
     const keptBreakdown = kept ? breakdownOf(kept.breakdown) : null;
-    const waiting = kept && keptBreakdown ? null : await levelsProblem(profileId);
+    const waiting = kept && keptBreakdown ? null : await levelsProblem(profileId, prisma, strict === true);
     if (waiting) {
       return {
         extracted: extraction.data,
@@ -78,7 +81,7 @@ export const readPostingJob = defineJob({
       fit = { score: kept.score, reasons: stringsOf(kept.reasons), redFlags: stringsOf(kept.redFlags), breakdown: keptBreakdown };
       scoredWith = kept.scoredWith;
     } else {
-      const [score, profile] = await Promise.all([loadPostingScorer(), loadScoringProfile(profileId)]);
+      const [score, profile] = await Promise.all([loadPostingScorer(), loadScoringProfile(profileId, undefined, strict === true)]);
       const extracted = extraction.data;
       const remote = /\b(remote|home ?office)\b/i.test(extracted.mode ?? "") ? true : null;
       ({ data: fit, scoredWith } = await score(
@@ -86,7 +89,10 @@ export const readPostingJob = defineJob({
         profile,
         signal,
       ));
-      if (scoreRef) await saveScore(scoreRef, fit, scoredWith, profileId);
+      if (scoreRef) {
+        if (strict) await requireLiveProfile(profileId, prisma);
+        await saveScore(scoreRef, fit, scoredWith, profileId);
+      }
     }
 
     return {

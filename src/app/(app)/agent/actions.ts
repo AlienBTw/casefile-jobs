@@ -20,6 +20,7 @@ import { deleteAgentSearch, listAgentSearches, moveAgentSearch, saveAgentSearch,
 import { action, ActionError } from "@/lib/action";
 import { safeLink } from "@/lib/job-search/search";
 import { findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
+import { lookupPostingUrl } from "@/lib/posting-lookup";
 import { prisma } from "@/lib/prisma";
 import { loadSettings, saveSettings } from "@/lib/settings-data";
 import { lastKnownTimeZone } from "@/lib/time-zone";
@@ -204,3 +205,35 @@ export const restoreAgentCandidate = action(
     return null;
   },
 );
+
+/** On-demand lookup (JH-17 Slice 2): finds, verifies, and saves a real posting URL for an agent candidate. */
+export const lookupCandidateLink = action(z.object({ candidateId }).strict(), async ({ candidateId }, { toast }) => {
+  const candidate = await prisma.agentCandidate.findUnique({
+    where: { id: candidateId },
+    select: { id: true, source: true, externalId: true, title: true, company: true, place: true, description: true, url: true },
+  });
+  if (!candidate) throw new ActionError("That posting is no longer in the agent's queue.");
+  if (candidate.url) return { found: true as const, url: candidate.url };
+
+  const result = await lookupPostingUrl({
+    title: candidate.title,
+    company: candidate.company,
+    place: candidate.place,
+    description: candidate.description,
+  });
+
+  if (!result.ok) {
+    return { found: false as const, message: result.message };
+  }
+
+  await prisma.$transaction([
+    prisma.agentCandidate.update({ where: { id: candidate.id }, data: { url: result.url } }),
+    prisma.posting.updateMany({
+      where: { source: candidate.source, externalId: candidate.externalId, url: "" },
+      data: { url: result.url },
+    }),
+  ]);
+  revalidateAgent();
+  toast("Posting link saved.");
+  return { found: true as const, url: result.url };
+});

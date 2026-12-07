@@ -1,6 +1,9 @@
 import "server-only";
 
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { requireLiveProfile } from "@/lib/connector/grant";
+import { connectorFamilyLockKey } from "@/lib/connector/oauth";
+import { lockForTransaction } from "@/lib/db-lock";
 import { prisma } from "@/lib/prisma";
 import { countryCodeFor } from "@/lib/job-search/countries";
 import type { SearchQuery } from "@/lib/job-search/search";
@@ -94,8 +97,8 @@ export async function profileNamed(asked: string | undefined, db: Db = prisma): 
  * database ties the theme to its row, so a deleted custom theme reads as
  * Editorial here.
  */
-export async function loadProfileSettings(profileId?: string | null, db: Db = prisma): Promise<ProfileSettings> {
-  const id = await profileIdOr(profileId, db);
+export async function loadProfileSettings(profileId?: string | null, db: Db = prisma, strict = false): Promise<ProfileSettings> {
+  const id = strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db);
   const row = await db.profile.findUniqueOrThrow({ where: { id }, select: { settings: true } });
   const settings = profileSettingsFrom(row.settings);
   if (settings.baseThemeId !== DEFAULT_BASE_THEME && !(await db.theme.findUnique({ where: { id: settings.baseThemeId }, select: { id: true } }))) {
@@ -134,14 +137,14 @@ export async function createProfile(name: string, levels: LevelRange | null = nu
 }
 
 /** A profile's levels (E24-3); null until they're chosen. */
-export async function loadProfileLevels(profileId?: string | null, db: Db = prisma): Promise<LevelRange | null> {
-  const row = await db.profile.findUnique({ where: { id: await profileIdOr(profileId, db) }, select: { levelFrom: true, levelTo: true } });
+export async function loadProfileLevels(profileId?: string | null, db: Db = prisma, strict = false): Promise<LevelRange | null> {
+  const row = await db.profile.findUnique({ where: { id: strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db) }, select: { levelFrom: true, levelTo: true } });
   return row ? levelRange(row.levelFrom, row.levelTo) : null;
 }
 
 /** Where a profile wants to work (E24-4), and whether the user has looked at it yet. */
-export async function loadProfileWorkplace(profileId?: string | null, db: Db = prisma): Promise<{ workplace: Workplace; seen: boolean }> {
-  const row = await db.profile.findUniqueOrThrow({ where: { id: await profileIdOr(profileId, db) }, select: { workplace: true, workplaceSeenAt: true } });
+export async function loadProfileWorkplace(profileId?: string | null, db: Db = prisma, strict = false): Promise<{ workplace: Workplace; seen: boolean }> {
+  const row = await db.profile.findUniqueOrThrow({ where: { id: strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db) }, select: { workplace: true, workplaceSeenAt: true } });
   return { workplace: workplaceFrom(row.workplace), seen: row.workplaceSeenAt !== null };
 }
 
@@ -162,8 +165,8 @@ export async function saveProfileLevels(profileId: string, levels: LevelRange, d
 /** Why scoring against a profile has to wait (E24-3, M5a): its levels aren't chosen yet. Null when it can go ahead. */
 export type LevelsProblem = { profileId: string; name: string; message: string; href: string };
 
-export async function levelsProblem(profileId?: string | null, db: Db = prisma): Promise<LevelsProblem | null> {
-  const id = await profileIdOr(profileId, db);
+export async function levelsProblem(profileId?: string | null, db: Db = prisma, strict = false): Promise<LevelsProblem | null> {
+  const id = strict ? await requireLiveProfile(profileId, db) : await profileIdOr(profileId, db);
   const row = await db.profile.findUniqueOrThrow({ where: { id }, select: { name: true, levelFrom: true, levelTo: true } });
   if (levelRange(row.levelFrom, row.levelTo)) return null;
   return { profileId: id, name: row.name, message: `Set the levels for “${row.name}” first.`, href: `/profile?section=target&profile=${id}` };
@@ -264,6 +267,19 @@ export async function renameProfile(id: string, name: string, db: Db = prisma): 
   return (await db.profile.updateMany({ where: { id }, data: { name } })).count > 0;
 }
 
+function parseProfileIdArray(value: unknown): string[] | null {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed)) return null;
+  return parsed.filter((entry): entry is string => typeof entry === "string");
+}
+
 /**
  * Deletes a profile with everything that's its own; the last one stays,
  * since there's always one. Applications keep their own documents.
@@ -272,6 +288,36 @@ export async function deleteProfile(id: string, db: PrismaClient = prisma): Prom
   return db.$transaction(async (tx) => {
     if (!(await tx.profile.findUnique({ where: { id }, select: { id: true } }))) return "gone";
     if ((await tx.profile.count()) <= 1) return "last";
+    // Strip the deleted profile from every connector refresh family that names it, under the family lock.
+    const candidateRows = await tx.connectorRefreshToken.findMany({
+      select: { familyId: true, profileIds: true },
+    });
+    const familyIds = [
+      ...new Set(candidateRows.filter((row) => parseProfileIdArray(row.profileIds)?.includes(id)).map((row) => row.familyId)),
+    ].sort();
+    for (const familyId of familyIds) {
+      await lockForTransaction(tx, connectorFamilyLockKey(familyId));
+      const familyRows = await tx.connectorRefreshToken.findMany({
+        where: { familyId },
+        select: { jti: true, profileIds: true, rotatedAt: true, revokedAt: true },
+      });
+      let revokeFamily = false;
+      for (const row of familyRows) {
+        const current = parseProfileIdArray(row.profileIds);
+        if (!current || !current.includes(id)) continue;
+        const remaining = current.filter((entry) => entry !== id);
+        if (remaining.length > 0) {
+          await tx.connectorRefreshToken.update({ where: { jti: row.jti }, data: { profileIds: remaining } });
+        } else {
+          // Never store [] or SQL NULL for a fixed list that became empty; fail closed with JsonNull.
+          await tx.connectorRefreshToken.update({ where: { jti: row.jti }, data: { profileIds: Prisma.JsonNull } });
+          if (!row.rotatedAt && !row.revokedAt) revokeFamily = true;
+        }
+      }
+      if (revokeFamily) {
+        await tx.connectorRefreshToken.updateMany({ where: { familyId }, data: { revokedAt: new Date() } });
+      }
+    }
     // Its agent searches go on with the first of the others (E24-6); its applications keep their documents.
     const next = await tx.profile.findFirst({ where: { id: { not: id } }, orderBy: ORDER, select: { id: true } });
     await tx.agentSearch.updateMany({ where: { profileId: id }, data: { profileId: next!.id } });

@@ -9,6 +9,7 @@ import { documentLabels } from "@/lib/document-labels";
 import { documentLanguage, resolveDocumentLanguage } from "@/lib/document-language";
 import type { WriteDocumentsResult } from "@/lib/jobs/write-documents";
 import { newFrame, withFrame } from "@/lib/letter-frame";
+import { requireLiveProfile } from "@/lib/connector/grant";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
 import { loadProfileSettings, profileIdOr } from "@/lib/profiles";
@@ -65,14 +66,28 @@ export type CreateApplicationInput = {
   profileId?: string | null;
   /** Explicit language when the caller already wrote the documents (e.g. MCP connector). */
   language?: string;
+  /** Connector drafts require this profile. Other callers leave it off and keep the first-profile fallback. */
+  strict?: boolean;
 };
 
 const CLAIMED = "application:";
 
 /** Creates the application once; creating again with the same claim returns the one that exists. */
-export async function createApplicationFromDocuments({ reading, documents, match, details, postingUrl, tone, note, claim, profileId: asked, language: explicitLanguage }: CreateApplicationInput): Promise<string> {
-  const profileId = await profileIdOr(asked);
-  const [settings, profile, own] = await Promise.all([loadSettings(), loadProfile(profileId), loadProfileSettings(profileId)]);
+export async function createApplicationFromDocuments({
+  reading,
+  documents,
+  match,
+  details,
+  postingUrl,
+  tone,
+  note,
+  claim,
+  profileId: asked,
+  language: explicitLanguage,
+  strict = false,
+}: CreateApplicationInput): Promise<string> {
+  const profileId = strict ? await requireLiveProfile(asked, prisma) : await profileIdOr(asked);
+  const [settings, profile, own] = await Promise.all([loadSettings(), loadProfile(profileId, prisma, strict), loadProfileSettings(profileId, prisma, strict)]);
   const { extracted, extractedWith, matchedWith } = reading;
   const language = resolveDocumentLanguage({
     override: explicitLanguage,

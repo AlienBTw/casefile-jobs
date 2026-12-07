@@ -7,6 +7,7 @@ import { JobStatus } from "@/generated/prisma/enums";
 import { loadAiConfig } from "@/lib/ai/config";
 import { AiError } from "@/lib/ai/errors";
 import { providerOption } from "@/lib/ai/provider-options";
+import { ConnectorProfileError } from "@/lib/connector/grant";
 import { logServerError, logServerWarning } from "@/lib/log";
 import { PdfBrowserError } from "@/lib/pdf/errors";
 import { prisma } from "@/lib/prisma";
@@ -269,12 +270,10 @@ async function execute(id: string, controller: AbortController): Promise<void> {
     await finish(id, { status: JobStatus.DONE, result: definition.result.parse(withoutNul(result)) as Prisma.InputJsonValue });
   } catch (error) {
     // AI and PDF browser failures already say what to do; anything else is logged and kept vague.
-    const message = controller.signal.aborted
-      ? JOB_MESSAGES.cancelled
-      : error instanceof AiError || error instanceof PdfBrowserError
-        ? error.message
-        : JOB_MESSAGES.failed;
-    if (!(error instanceof AiError) && !(error instanceof PdfBrowserError) && !controller.signal.aborted) logServerError(`job ${id}`, error);
+    const stated = error instanceof AiError || error instanceof PdfBrowserError || error instanceof ConnectorProfileError;
+    const message = controller.signal.aborted ? JOB_MESSAGES.cancelled : stated ? error.message : JOB_MESSAGES.failed;
+    // A connector profile failure already says what happened, and its text names no profile. Don't log it.
+    if (!stated && !controller.signal.aborted) logServerError(`job ${id}`, error);
     // What kind of AI failure, and the server's status and error type, never its message (public issue 128).
     if (error instanceof AiError && !controller.signal.aborted) {
       logServerWarning(`job ${id}`, `${type ?? "job"} failed: AI ${error.kind}${error.detail ? ` (${error.detail})` : ""}`);

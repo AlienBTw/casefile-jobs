@@ -120,6 +120,7 @@ describe("stored settings", () => {
       usagePingChoiceText: null,
       connectorEnabledAt: null,
       connectorRedirects: [],
+      connectorAllProfilesNoteDismissed: false,
       browserTimeZone: null,
       lastOrigin: null,
       portalNotices: {},

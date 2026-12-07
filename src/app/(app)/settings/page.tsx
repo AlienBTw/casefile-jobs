@@ -15,7 +15,7 @@ import { formatDateTime } from "@/lib/dates";
 import { providerOption } from "@/lib/ai/provider-options";
 import { lastNightlyBackup } from "@/lib/backup-schedule";
 import { backupsDir } from "@/lib/backups";
-import { mcpUrl } from "@/lib/connector/oauth";
+import { listConnectedApps, mcpUrl } from "@/lib/connector/oauth";
 import { exportFileName } from "@/lib/data-export";
 import { isSqliteUrl } from "@/lib/database";
 import { env } from "@/lib/env";
@@ -154,11 +154,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
           />
         </>
       ) : section === "connector" ? (
-        <ConnectorSection
-          initial={{ on: settings.connectorEnabledAt !== null, redirects: settings.connectorRedirects }}
-          address={mcpUrl(env.DOSSIER_PUBLIC_URL ?? (await requestOrigin()))}
-          inDesktopApp={isDesktopApp()}
-        />
+        await connectorSectionView(settings)
       ) : section === "data" ? (
         <DataSection
           hasApiKey={[settings.apiKeyEnc, settings.jsearchKeyEnc, settings.adzunaKeyEnc].some((key) => key !== null) || Object.keys(settings.portalKeysEnc).length > 0}
@@ -267,4 +263,20 @@ async function usagePingView(): Promise<UsagePingView> {
 async function jobSearchViewWithUpdates() {
   const config = await loadJobSearchConfig();
   return jobSearchView(config, await portalUpdates(config));
+}
+
+async function connectorSectionView(settings: Awaited<ReturnType<typeof loadSettings>>) {
+  const on = settings.connectorEnabledAt !== null;
+  const profiles = on ? await listProfiles() : [];
+  const apps = on ? await listConnectedApps(profiles.map((profile) => profile.id)) : [];
+  return (
+    <ConnectorSection
+      initial={{ on, redirects: settings.connectorRedirects }}
+      apps={apps}
+      profiles={profiles}
+      upgradeNote={!settings.connectorAllProfilesNoteDismissed && apps.some((app) => app.grantMode === "all")}
+      address={mcpUrl(env.DOSSIER_PUBLIC_URL ?? (await requestOrigin()))}
+      inDesktopApp={isDesktopApp()}
+    />
+  );
 }

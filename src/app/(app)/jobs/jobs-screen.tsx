@@ -594,19 +594,20 @@ function LibraryBar({
           ) : (
             <>
               {counts.new > 0 && filters.show !== "dismissed" && (
-                <button type="button" onClick={() => void markAll()} className="underline underline-offset-3 hover:text-ink">
+                <Button variant="text" size="sm" onClick={() => void markAll()} className="text-meta font-normal underline underline-offset-3">
                   Mark all as seen
-                </button>
+                </Button>
               )}
               {counts.open > 1 && (
-                <button
-                  type="button"
+                <Button
+                  variant="text"
+                  size="sm"
                   aria-disabled={rescanning || undefined}
                   onClick={() => void rescan()}
-                  className="underline underline-offset-3 hover:text-ink aria-disabled:text-faint"
+                  className="text-meta font-normal underline underline-offset-3"
                 >
                   {rescanning ? "Rescanning…" : "Rescan duplicates"}
-                </button>
+                </Button>
               )}
             </>
           )}

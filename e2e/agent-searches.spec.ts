@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -156,8 +158,10 @@ test("a stale tab toggles only enabled and validates the current query's country
 
 test("all searches share scores/quota, retain partial source results and immutable attribution in export", async ({ page }) => {
   await page.goto("/settings?section=agent");
-  await addSearch(page, "Design");
-  await addSearch(page, "Overlap", "Senior designer");
+  // Unique keywords per attempt avoid the server's 30-minute searchPostings cache across retries and --repeat-each.
+  const runTag = randomUUID().slice(0, 8);
+  await addSearch(page, "Design", `Agent browser designer ${runTag}`);
+  await addSearch(page, "Overlap", `Senior designer ${runTag}`);
   await addSearch(page, "Unavailable", "agent-source-failure");
   // The daily cap defaults to 24. This run needs the old cap of 3: three searches fill it, so the next run waits.
   await page.getByLabel("Max requests per portal per day", { exact: true }).fill("3");

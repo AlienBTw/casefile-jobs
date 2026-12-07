@@ -6,6 +6,8 @@ import { jwtVerify, SignJWT } from "jose";
 
 import { Prisma } from "@/generated/prisma/client";
 import { passwordFingerprint } from "@/lib/auth/session";
+import { fetchClientMetadata } from "@/lib/connector/cimd";
+import { parseStoredGrant } from "@/lib/connector/grant";
 import { lockForTransaction } from "@/lib/db-lock";
 import { deriveKey } from "@/lib/keys";
 import { prisma } from "@/lib/prisma";
@@ -25,8 +27,31 @@ import { loadSettings } from "@/lib/settings-data";
 // an already-rotated refresh token again revokes that whole sign-in. A refresh
 // token from before this was stored still works for its first rotation.
 
-/** Where Claude's hosted apps (claude.ai, Desktop, mobile) come back to after sign-in. */
-const HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
+/**
+ * Exact-match hosted and custom-scheme callback URLs for verified MCP apps,
+ * mapped to their display name. No wildcards, no prefix matching.
+ */
+const KNOWN_CALLBACKS = new Map<string, string>([
+  ["https://claude.ai/api/mcp/auth_callback", "Claude"],
+  ["https://claude.com/api/mcp/auth_callback", "Claude"],
+  ["cursor://anysphere.cursor-mcp/oauth/callback", "Cursor"],
+  ["https://www.cursor.com/agents/mcp/oauth/callback", "Cursor"],
+  ["https://vscode.dev/redirect", "VS Code"],
+  ["https://insiders.vscode.dev/redirect", "VS Code"],
+  ["https://antigravity.google/oauth-callback", "Antigravity"],
+  ["https://antigravity.google.com/oauth/callback", "Antigravity"],
+  ["https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT"],
+]);
+
+/** Verified hosted and custom-scheme callback URLs pre-allowed by the connector. */
+export function knownCallbacks(): readonly string[] {
+  return Array.from(KNOWN_CALLBACKS.keys());
+}
+
+const CLAUDE_HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
+
+const LOOPBACK_CALLBACK_PATHS = new Set(["/", "/callback", "/oauth/callback"]);
+const LOOPBACK_CALLBACK_ID_PATH = /^\/callback\/[A-Za-z0-9._~-]{1,128}$/;
 
 /** Legacy full access. An app that asks for no scope still gets this, so existing clients keep working. */
 export const SCOPE = "dossier";
@@ -71,7 +96,7 @@ export const scopeList = (granted: string) => granted.split(/\s+/).filter(Boolea
 export function connectionSummary(scope: string): { lead: string; can: string[]; limit: string | null } {
   if (scopeAllows(scope, "write")) {
     return {
-      lead: scope === SCOPE ? "It didn't ask for a narrower permission, so Allow gives it full access." : "It asked to read and change your job search.",
+      lead: scope === SCOPE ? "It didn't ask for a narrower permission, so Allow lets it read and change your job search." : "It asked to read and change your job search.",
       can: [
         "search for jobs on the portals you've switched on, and score postings against your profile",
         "read your profile and your applications, with their resumes and cover letters, but not your contact details or notes",
@@ -104,26 +129,62 @@ export async function connectorSince(): Promise<string | null> {
 }
 
 /**
- * Whether an app may be sent back to `uri` after sign-in: Claude's own
- * callback, a loopback address on any port (Claude's command-line app signs
- * in through one), or another app's address added in Settings → MCP
- * connector, exactly as added (#281).
+ * Whether an app may be sent back to `uri` after sign-in: a verified app's
+ * exact callback, a loopback `http:` address on a known callback path (without
+ * query, fragment, or userinfo), or another app's address added in Settings →
+ * MCP connector, exactly as added (#281).
  */
 export function allowedRedirect(uri: string, added: readonly string[] = []): boolean {
-  if (HOSTED_CALLBACKS.has(uri) || added.includes(uri)) return true;
+  if (KNOWN_CALLBACKS.has(uri) || added.includes(uri)) return true;
+  if (uri.includes("?") || uri.includes("#")) return false;
   try {
     const url = new URL(uri);
-    return url.protocol === "http:" && isLoopback(url) && url.pathname === "/callback";
+    if (url.protocol !== "http:" || !isLoopback(url, uri)) return false;
+    if (url.search || url.hash || url.username || url.password) return false;
+    return LOOPBACK_CALLBACK_PATHS.has(url.pathname) || LOOPBACK_CALLBACK_ID_PATH.test(url.pathname);
   } catch {
     return false;
   }
 }
 
-const isLoopback = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1";
+const CANONICAL_LOOPBACK_AUTHORITY = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$|\?|#)/i;
 
-/** Whether `redirectUri` is one of Claude's, which then needs no other name. */
+const isLoopback = (url: URL, rawUri: string) =>
+  CANONICAL_LOOPBACK_AUTHORITY.test(rawUri) &&
+  (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
+
+/** Whether `redirectUri` is one of Claude's hosted callbacks. */
 export function isClaudeRedirect(redirectUri: string): boolean {
-  return allowedRedirect(redirectUri);
+  return CLAUDE_HOSTED_CALLBACKS.has(redirectUri);
+}
+
+/**
+ * Infers a client name from registered `redirectUris` when every URI maps to
+ * the same verified app in `KNOWN_CALLBACKS`, otherwise `"An MCP app"`.
+ */
+export function inferClientName(redirectUris: readonly string[]): string {
+  const names = new Set(redirectUris.map((uri) => KNOWN_CALLBACKS.get(uri)));
+  if (names.size === 1) {
+    const [only] = names;
+    if (only) return only;
+  }
+  return "An MCP app";
+}
+
+/**
+ * Formats a redirect URI's destination for display on the consent page:
+ * `host` for http(s), or `scheme://host` for custom schemes such as `cursor://`.
+ */
+export function formatRedirectDestination(uri: string): string {
+  try {
+    const url = new URL(uri);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.host;
+    if (url.host) return `${url.protocol}//${url.host}`;
+    const authority = url.pathname.replace(/^\/+/, "").split("/")[0];
+    return authority ? `${url.protocol}//${authority}` : uri;
+  } catch {
+    return uri;
+  }
 }
 
 /** Other apps' callback addresses, added in Settings → MCP connector (#281). */
@@ -150,7 +211,14 @@ function sameRedirect(registered: string, given: string): boolean {
   try {
     const a = new URL(registered);
     const b = new URL(given);
-    return isLoopback(a) && isLoopback(b) && a.hostname === b.hostname && a.pathname === b.pathname && a.protocol === b.protocol;
+    return (
+      isLoopback(a, registered) &&
+      isLoopback(b, given) &&
+      a.protocol === b.protocol &&
+      a.hostname === b.hostname &&
+      a.pathname === b.pathname &&
+      a.search === b.search
+    );
   } catch {
     return false;
   }
@@ -165,6 +233,18 @@ async function sign(kind: TokenKind, claims: Record<string, unknown>, seconds: n
 function lockKey(name: string): number {
   return createHash("sha256").update(name).digest().readInt32BE(0);
 }
+
+/** The same family lock refresh takes, so a later edit can share it. */
+export function connectorFamilyLockKey(familyId: string): number {
+  return lockKey(`connector-family:${familyId}`);
+}
+
+/**
+ * Runs inside a refresh, after the family lock is held and the current row
+ * re-read, before that row is rotated. Left null except while a test holds
+ * the lock open. It does not change the grant.
+ */
+export const connectorRefreshBarrier: { wait: (() => Promise<void>) | null } = { wait: null };
 
 async function verify(kind: TokenKind, token: string | null | undefined): Promise<Record<string, unknown> | null> {
   if (!token) return null;
@@ -196,10 +276,13 @@ export async function registerClient(client: Client): Promise<string> {
 }
 
 export async function readClient(clientId: string | null | undefined): Promise<Client | null> {
+  if (typeof clientId === "string" && clientId.startsWith("https://")) {
+    return fetchClientMetadata(clientId);
+  }
   const claims = await verify("client", clientId);
   const uris = claims?.redirect_uris;
   if (!claims || !Array.isArray(uris) || !uris.every((uri) => typeof uri === "string")) return null;
-  return { name: typeof claims.name === "string" ? claims.name : "Claude", redirectUris: uris };
+  return { name: typeof claims.name === "string" && claims.name.trim() ? claims.name : "Connected app", redirectUris: uris };
 }
 
 /** Whether a client registered `redirectUri`. */
@@ -217,12 +300,27 @@ export class OAuthError extends Error {
 }
 
 /** The one-time code handed back once the user allows an app in, valid for five minutes. No scope asked means full access. */
-export async function issueCode(grant: { clientId: string; redirectUri: string; codeChallenge: string; resource: string; scope?: string }): Promise<string> {
+export async function issueCode(grant: {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  resource: string;
+  scope?: string;
+  /** A fixed profile list. Omitted, null, or empty stays off the code, which is every profile. The Allow screen passes a fixed list when "Only the profiles I tick" is chosen. */
+  profileIds?: string[] | null;
+}): Promise<string> {
   const current = await stamp();
   if (!current) throw new OAuthError("invalid_request", "The MCP connector is off.");
   const granted = grantScope(grant.scope ?? "");
   if ("error" in granted) throw new OAuthError("invalid_request", granted.error);
-  return sign("code", { cid: grant.clientId, uri: grant.redirectUri, chl: grant.codeChallenge, res: grant.resource, scope: granted.scope, ...current }, CODE_SECONDS);
+  const ids = [...new Set((grant.profileIds ?? []).filter((id) => typeof id === "string" && id.length > 0 && id.length <= 100))];
+  // NULL is an omitted claim, not the JSON value null.
+  const profileClaim = ids.length > 0 ? { pids: ids } : {};
+  return sign(
+    "code",
+    { cid: grant.clientId, uri: grant.redirectUri, chl: grant.codeChallenge, res: grant.resource, scope: granted.scope, ...profileClaim, ...current },
+    CODE_SECONDS,
+  );
 }
 
 /** S256: the challenge is the verifier's SHA-256, base64url-encoded. */
@@ -234,22 +332,79 @@ export type TokenPair = { access_token: string; refresh_token: string; token_typ
 
 type Stamp = { pwd: string; gen: string };
 type TokenDb = Prisma.TransactionClient | typeof prisma;
+type StoredProfiles = { sqlNull: true } | { sqlNull: false; value: unknown };
 
 /**
  * Issues the current refresh token in `familyId` and the access token that goes with it.
  * The refresh row is written before the token is returned, so a replay can find it.
+ * SQL NULL profile ids are omitted. A JSON array is copied as that array.
  */
-async function issueTokens(db: TokenDb, clientId: string, resource: string, current: Stamp, familyId: string, scope = SCOPE): Promise<TokenPair> {
+async function issueTokens(
+  db: TokenDb,
+  clientId: string,
+  resource: string,
+  current: Stamp,
+  familyId: string,
+  scope = SCOPE,
+  stored: StoredProfiles = { sqlNull: true },
+): Promise<TokenPair> {
   const refreshJti = randomUUID();
   const expiresAt = new Date(Date.now() + REFRESH_TOKEN_SECONDS * 1000);
-  await db.connectorRefreshToken.create({ data: { jti: refreshJti, familyId, clientId, resource, scope, expiresAt } });
+  await db.connectorRefreshToken.create({
+    data: {
+      jti: refreshJti,
+      familyId,
+      clientId,
+      resource,
+      scope,
+      expiresAt,
+      ...(stored.sqlNull ? {} : { profileIds: stored.value === null ? Prisma.JsonNull : (stored.value as Prisma.InputJsonValue) }),
+    },
+  });
+  const hint =
+    !stored.sqlNull && Array.isArray(stored.value) && stored.value.every((id) => typeof id === "string") ? { pids: stored.value } : {};
   return {
-    access_token: await sign("access", { cid: clientId, res: resource, scope, fam: familyId, ...current }, ACCESS_TOKEN_SECONDS),
+    access_token: await sign("access", { cid: clientId, res: resource, scope, fam: familyId, ...hint, ...current }, ACCESS_TOKEN_SECONDS),
     refresh_token: await sign("refresh", { cid: clientId, res: resource, scope, fam: familyId, ...current }, REFRESH_TOKEN_SECONDS, refreshJti),
     token_type: "Bearer",
     expires_in: ACCESS_TOKEN_SECONDS,
     scope,
   };
+}
+
+/** A code's profile claim. Missing means every profile. Anything else that is not a non-empty id list is rejected, not widened. */
+function profileIdsFromCodeClaim(value: unknown): StoredProfiles | "reject" {
+  if (value === undefined) return { sqlNull: true };
+  if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "string" && id.length > 0 && id.length <= 100)) {
+    return { sqlNull: false, value: [...new Set(value)] };
+  }
+  return "reject";
+}
+
+/** SQL NULL and JSON null both arrive as JavaScript null. The column itself tells them apart. */
+async function interpretProfileIds(db: TokenDb, jti: string, value: unknown): Promise<StoredProfiles | null> {
+  if (value != null) return { sqlNull: false, value: typeof value === "string" ? jsonOr(value) : value };
+  const rows = await db.$queryRaw<{ sqlNull?: number | boolean | bigint | string; sqlnull?: number | boolean | bigint | string }[]>(
+    Prisma.sql`SELECT CASE WHEN "profileIds" IS NULL THEN 1 ELSE 0 END AS "sqlNull" FROM "ConnectorRefreshToken" WHERE "jti" = ${jti}`,
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const flag = row.sqlNull ?? row.sqlnull;
+  const sqlNull = flag === true || flag === 1 || flag === "1" || (typeof flag === "bigint" && flag === BigInt(1));
+  return sqlNull ? { sqlNull: true } : { sqlNull: false, value: null };
+}
+
+function jsonOr(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return value;
+  }
+}
+
+async function profileIdList(db: TokenDb): Promise<string[]> {
+  const rows = await db.profile.findMany({ select: { id: true } });
+  return rows.map((row) => row.id);
 }
 
 async function revokeFamily(db: TokenDb, familyId: string): Promise<void> {
@@ -290,7 +445,9 @@ export async function exchangeCode({ code, clientId, redirectUri, verifier }: { 
   if (!(await consumeCode(jti, expiresAt))) throw new OAuthError("invalid_grant", "The code is invalid or has expired.");
   // A code issued before scopes were stored carries full access.
   const scope = tokenScope(claims.scope) ?? SCOPE;
-  return issueTokens(prisma, clientId, String(claims.res ?? ""), current!, randomUUID(), scope);
+  const stored = profileIdsFromCodeClaim(claims.pids);
+  if (stored === "reject") throw new OAuthError("invalid_grant", "The code is invalid or has expired.");
+  return issueTokens(prisma, clientId, String(claims.res ?? ""), current!, randomUUID(), scope, stored);
 }
 
 const REFRESH_INVALID = "The refresh token is invalid or has expired.";
@@ -326,21 +483,24 @@ export async function refresh({ refreshToken, clientId }: { refreshToken: string
       if (!claimed) {
         const lost = await tx.connectorRefreshToken.findUnique({ where: { jti } });
         if (lost) {
-          await lockForTransaction(tx, lockKey(`connector-family:${lost.familyId}`));
+          await lockForTransaction(tx, connectorFamilyLockKey(lost.familyId));
           await revokeFamily(tx, lost.familyId);
         }
         return null;
       }
-      return issueTokens(tx, clientId, resource, current, familyId, scope);
+      // The column list omits profileIds, so a token from before the column stays SQL NULL.
+      return issueTokens(tx, clientId, resource, current, familyId, scope, { sqlNull: true });
     }
     if (row.clientId !== clientId) return null;
-    await lockForTransaction(tx, lockKey(`connector-family:${row.familyId}`));
+    await lockForTransaction(tx, connectorFamilyLockKey(row.familyId));
     const fresh = await tx.connectorRefreshToken.findUnique({ where: { jti } });
     if (!fresh || fresh.revokedAt) return null;
     if (fresh.rotatedAt) {
       await revokeFamily(tx, fresh.familyId);
       return null;
     }
+    const stored = await interpretProfileIds(tx, fresh.jti, fresh.profileIds);
+    if (!stored) return null;
     const won = await tx.connectorRefreshToken.updateMany({
       where: { jti, rotatedAt: null, revokedAt: null },
       data: { rotatedAt: new Date() },
@@ -349,18 +509,144 @@ export async function refresh({ refreshToken, clientId }: { refreshToken: string
       await revokeFamily(tx, fresh.familyId);
       return null;
     }
-    return issueTokens(tx, clientId, resource, current, fresh.familyId, fresh.scope || scope);
+    // After the row is rotated and before its replacement is stored, so a test can
+    // start an edit that has to wait for this lock.
+    if (connectorRefreshBarrier.wait) await connectorRefreshBarrier.wait();
+    return issueTokens(tx, clientId, resource, current, fresh.familyId, fresh.scope || scope, stored);
   });
   if (!issued) throw new OAuthError("invalid_grant", REFRESH_INVALID);
   return issued;
 }
 
-/** Whether a bearer token lets an app use Casefile Jobs now, and which scope it carries. */
-export async function verifyAccessToken(token: string | null | undefined): Promise<{ clientId: string; scope: string } | null> {
+/** Whether a bearer token lets an app use Casefile Jobs now, which scope it carries, and which profiles. */
+export async function verifyAccessToken(
+  token: string | null | undefined,
+): Promise<{ clientId: string; scope: string; profileIds: string[] | "all"; familyId: string | null } | null> {
   const [claims, current] = await Promise.all([verify("access", token), stamp()]);
-  const scope = tokenScope(claims?.scope);
-  if (!claims || !scope || !stillValid(claims, current)) return null;
-  return { clientId: String(claims.cid ?? ""), scope };
+  if (!claims || !stillValid(claims, current)) return null;
+  const fam = typeof claims.fam === "string" && claims.fam ? claims.fam : null;
+  // A token from before families were stored is every profile. It does not look up a row.
+  if (!fam) {
+    const scope = claims.scope === undefined ? SCOPE : tokenScope(claims.scope);
+    if (!scope) return null;
+    return { clientId: String(claims.cid ?? ""), scope, profileIds: "all", familyId: null };
+  }
+  const grant = await currentFamilyGrant(fam);
+  if (!grant) return null;
+  return { clientId: grant.clientId, scope: grant.scope, profileIds: grant.profileIds, familyId: fam };
+}
+
+/** The one unrotated, non-revoked row of a family, or null when it is missing, revoked, ambiguous, or not a grant. */
+export async function currentFamilyGrant(familyId: string): Promise<{ clientId: string; scope: string; profileIds: string[] | "all" } | null> {
+  const rows = await prisma.connectorRefreshToken.findMany({ where: { familyId, rotatedAt: null, revokedAt: null } });
+  if (rows.length !== 1) return null;
+  const row = rows[0]!;
+  const scope = tokenScope(row.scope);
+  if (!scope) return null;
+  const stored = await interpretProfileIds(prisma, row.jti, row.profileIds);
+  if (!stored) return null;
+  if (stored.sqlNull) return { clientId: row.clientId, scope, profileIds: "all" };
+  const parsed = parseStoredGrant(stored.value, false, await profileIdList(prisma));
+  if (!parsed.ok) return null;
+  return { clientId: row.clientId, scope, profileIds: parsed.profileIds };
+}
+
+/**
+ * Writes the current grant of one family. Not a route: Settings and the race
+ * test call it. `null` is SQL NULL (every profile). An array that names no
+ * current profile is rejected and the row is left as it was. Exactly one
+ * unrotated, non-revoked row is required.
+ */
+export async function limitConnectorProfiles(familyId: string, profileIds: string[] | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  return prisma.$transaction(async (tx) => {
+    await lockForTransaction(tx, connectorFamilyLockKey(familyId));
+    const rows = await tx.connectorRefreshToken.findMany({
+      where: { familyId, rotatedAt: null, revokedAt: null },
+      select: { jti: true },
+    });
+    if (rows.length !== 1) return { ok: false, error: "That app is not connected." };
+    const jti = rows[0]!.jti;
+    if (profileIds === null) {
+      await tx.connectorRefreshToken.update({ where: { jti }, data: { profileIds: Prisma.DbNull } });
+      return { ok: true };
+    }
+    const existing = await tx.profile.findMany({ where: { id: { in: profileIds } }, select: { id: true } });
+    const known = new Set(existing.map((row) => row.id));
+    const kept: string[] = [];
+    for (const id of profileIds) {
+      if (known.has(id) && !kept.includes(id)) kept.push(id);
+    }
+    if (kept.length === 0) return { ok: false, error: "Tick at least one profile, or choose all profiles." };
+    await tx.connectorRefreshToken.update({ where: { jti }, data: { profileIds: kept } });
+    return { ok: true };
+  });
+}
+
+export type ConnectedApp = {
+  familyId: string;
+  clientName: string;
+  scope: string;
+  grantMode: "all" | "chosen";
+  profileIds: string[];
+};
+
+/**
+ * Live connected apps for Settings → MCP connector: one entry per refresh
+ * family with a single unrotated, non-revoked, unexpired row. Profile ids are
+ * returned in profile order and never include deleted profiles.
+ */
+export async function listConnectedApps(orderedProfileIds?: readonly string[]): Promise<ConnectedApp[]> {
+  const currentIds =
+    orderedProfileIds ??
+    (await prisma.profile.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }], select: { id: true } })).map((row) => row.id);
+  const now = new Date();
+  const rows = await prisma.connectorRefreshToken.findMany({
+    where: { rotatedAt: null, revokedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+  const byFamily = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = byFamily.get(row.familyId) ?? [];
+    group.push(row);
+    byFamily.set(row.familyId, group);
+  }
+  const apps: ConnectedApp[] = [];
+  for (const [familyId, group] of byFamily) {
+    if (group.length !== 1) continue;
+    const row = group[0]!;
+    if (row.expiresAt <= now) continue;
+    const scope = tokenScope(row.scope);
+    if (!scope) continue;
+    const stored = await interpretProfileIds(prisma, row.jti, row.profileIds);
+    if (!stored) continue;
+    let grantMode: "all" | "chosen" = "all";
+    let profileIds: string[] = [];
+    if (!stored.sqlNull) {
+      const parsed = parseStoredGrant(stored.value, false, currentIds);
+      if (!parsed.ok || parsed.profileIds === "all") continue;
+      const allowed = new Set(parsed.profileIds);
+      grantMode = "chosen";
+      profileIds = currentIds.filter((id) => allowed.has(id));
+    }
+    const client = await readClient(row.clientId);
+    const clientName = client?.name.trim() || "Connected app";
+    apps.push({ familyId, clientName, scope, grantMode, profileIds });
+  }
+  return apps;
+}
+
+/** Revokes one connected app's refresh family under the family lock so its access and refresh tokens stop working immediately. */
+export async function disconnectConnectorApp(familyId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  return prisma.$transaction(async (tx) => {
+    await lockForTransaction(tx, connectorFamilyLockKey(familyId));
+    const rows = await tx.connectorRefreshToken.findMany({
+      where: { familyId, rotatedAt: null, revokedAt: null },
+      select: { jti: true },
+    });
+    if (rows.length !== 1) return { ok: false, error: "That app is not connected." };
+    await revokeFamily(tx, familyId);
+    return { ok: true };
+  });
 }
 
 // ─── Addresses ───────────────────────────────────────────────────────────────
@@ -380,6 +666,7 @@ export function authorizationServerMetadata(origin: string) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
     scopes_supported: [...SCOPES_SUPPORTED],
+    client_id_metadata_document_supported: true,
   };
 }
 

@@ -18,6 +18,7 @@ import { useJob } from "@/hooks/use-job";
 import { openPendingTab, sendPendingTab } from "@/lib/claude-tab";
 import { cn } from "@/lib/cn";
 import { isBoardLink } from "@/lib/dedupe";
+import { postingSearchUrl } from "@/lib/posting-search-url";
 import type { BatchView } from "@/lib/ai/batch/runner";
 import type { JobView } from "@/lib/jobs/runner";
 import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type PostingState, type ProfileFit, type ShownPosting } from "@/lib/job-search/search";
@@ -27,6 +28,7 @@ import {
   dismissFoundPosting,
   loadFullText,
   loadLibraryPage,
+  lookupPostingLink,
   markPostingsSeen,
   moveBackPostings,
   removeAllArchived,
@@ -121,6 +123,8 @@ export function PostingResults(props: PostingResultsProps) {
   const [confirmingRemoveAll, setConfirmingRemoveAll] = useState(false);
   // Postings being scored (#208), with the step under way, by postingKey.
   const [scoring, setScoring] = useState<Record<string, { jobId: string; step: string | null }>>({});
+  const [lookingUp, setLookingUp] = useState<Record<string, boolean>>({});
+  const [lookupNote, setLookupNote] = useState<Record<string, string>>({});
   // Batch start pending state (JH-5 F5).
   const [startingBatch, setStartingBatch] = useState<"score" | "tailor" | null>(null);
 
@@ -302,6 +306,29 @@ export function PostingResults(props: PostingResultsProps) {
     if (result.ok) router.refresh();
   };
 
+  const lookupLink = async (posting: ShownPosting) => {
+    const key = postingKey(posting);
+    if (lookingUp[key]) return;
+    setLookingUp((current) => ({ ...current, [key]: true }));
+    setLookupNote((current) => without(current, key));
+    const result = await lookupPostingLink({ source: posting.source, externalId: posting.externalId });
+    setLookingUp((current) => without(current, key));
+    if (!result.ok) {
+      const errorMessage = result.error;
+      setLookupNote((current) => ({ ...current, [key]: errorMessage }));
+      return;
+    }
+    if (result.data.found) {
+      const savedUrl = result.data.url;
+      setPostings((list) => list.map((item) => (postingKey(item) === key ? { ...item, url: savedUrl } : item)));
+      toastResult(result);
+      router.refresh();
+      return;
+    }
+    const noteMessage = result.data.message;
+    setLookupNote((current) => ({ ...current, [key]: noteMessage }));
+  };
+
   /** The library's next page, through the same filters. */
   const showMore = async () => {
     if (!more || loadingMore) return;
@@ -427,6 +454,9 @@ export function PostingResults(props: PostingResultsProps) {
           onSplit={() => void split(selected)}
           onMoveBack={() => void moveBackFromArchive([selected])}
           onRemove={() => void removeFromArchive([selected])}
+          lookingUp={Boolean(lookingUp[postingKey(selected)])}
+          lookupNote={lookupNote[postingKey(selected)] ?? null}
+          onLookupLink={() => void lookupLink(selected)}
         >
           {!selected.state.dismissed && (
             <StartButton starting={starting === postingKey(selected)} onClick={() => void start(withoutState(selected), postingKey(selected))} />
@@ -508,13 +538,11 @@ function PostingList({
         return (
           <li key={key} className="relative flex w-full min-w-0 items-start">
             {chosen && (
-              <input
-                type="checkbox"
+              <Checkbox
                 aria-label={`Select “${title}”`}
                 checked={chosen.has(key)}
                 onChange={() => onChoose(key)}
-                // 24px square: size-4 is 16px, under the WCAG 2.2 target-size minimum.
-                className="mt-5 ml-5 size-6 shrink-0 accent-primary"
+                className="mt-5 ml-5"
               />
             )}
             <ListingRow
@@ -603,6 +631,9 @@ function PostingDetail({
   onSplit,
   onMoveBack,
   onRemove,
+  lookingUp,
+  lookupNote,
+  onLookupLink,
   children,
 }: {
   ref: Ref<HTMLElement>;
@@ -621,6 +652,9 @@ function PostingDetail({
   /** In the Archive (E22-7): Move back and Remove, in place of Save and Dismiss. */
   onMoveBack: () => void;
   onRemove: () => void;
+  lookingUp: boolean;
+  lookupNote: string | null;
+  onLookupLink: () => void;
   /** More actions, before Save (E14-8). */
   children?: ReactNode;
 }) {
@@ -657,6 +691,7 @@ function PostingDetail({
     .filter(Boolean)
     .join(" · ");
   const otherPortals = [...new Set(state.foundOn.map((entry) => entry.portal))].filter((portal) => portal !== posting.source);
+  const searchUrl = link ? null : postingSearchUrl({ title: posting.title, company: posting.company, place: posting.place });
   // Only what the portal gave (U2): nothing is read into the posting for these.
   const facts = [
     { label: "Posted", value: ago },
@@ -706,11 +741,23 @@ function PostingDetail({
                 )}
               </Button>
             )}
-            {link && (
+            {link ? (
               <a href={link} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
                 Open posting<span aria-hidden>↗</span>
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
+            ) : (
+              <>
+                <Button variant="secondary" size="sm" aria-disabled={lookingUp || undefined} onClick={() => !lookingUp && onLookupLink()}>
+                  {lookingUp ? "Looking up link…" : "Look up posting link"}
+                </Button>
+                {searchUrl && (
+                  <a href={searchUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName("secondary", "sm")}>
+                    Find posting<span aria-hidden>↗</span>
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                )}
+              </>
             )}
             {/* A BA posting with a link of its own still links to its ad on arbeitsagentur.de (#223). */}
             {sourcePage && sourcePage !== link && (
@@ -736,6 +783,12 @@ function PostingDetail({
           )
         }
       />
+
+      {!link && lookupNote && (
+        <p role="note" className="rounded-card bg-track px-4 py-3 text-meta">
+          {lookupNote}
+        </p>
+      )}
 
       {state.applicationId && (
         <p role="note" className="rounded-card bg-track px-4 py-3 text-meta">

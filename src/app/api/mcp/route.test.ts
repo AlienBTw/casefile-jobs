@@ -13,6 +13,20 @@ const db = vi.hoisted(() => ({
   postingSearch: { findUnique: vi.fn() },
   postingFind: { findMany: vi.fn() },
   postingScore: { upsert: vi.fn() },
+  profile: {
+    findMany: vi.fn(async () => [{ id: "first", name: "My profile" }]),
+    findUnique: vi.fn(async () => ({ id: "first" })),
+  },
+  profileField: {
+    findMany: vi.fn(async () => {
+      const { demoProfile } = await import("@/lib/demo-profile");
+      const { city, country } = demoProfile().basics;
+      return [
+        { key: "city", value: city },
+        { key: "country", value: country },
+      ];
+    }),
+  },
   resetOauth: () => {},
 }));
 vi.mock("@/lib/prisma", async () => {

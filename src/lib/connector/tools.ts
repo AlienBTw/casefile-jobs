@@ -14,11 +14,10 @@ import { countryCodeFor, countryName } from "@/lib/job-search/countries";
 import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { fullText } from "@/lib/job-search/find";
 import {
-  DEFAULT_FILTERS,
   DEFAULT_RADIUS_KM,
   EXPERIENCE_LEVELS,
   experienceAskedFor,
-  FOUND_BY_AGENT,
+  linkKey,
   POSTED_WITHIN,
   postingText,
   RADII_KM,
@@ -28,22 +27,43 @@ import {
   type SearchQuery,
   type ShownPosting,
 } from "@/lib/job-search/search";
-import { getJob, startJob } from "@/lib/jobs/runner";
+import { startJob } from "@/lib/jobs/runner";
 import { withoutPrivateParts } from "@/lib/letter-frame";
+import { postingsOfSearch } from "@/lib/library";
 import { FETCH_MESSAGES, fetchPosting } from "@/lib/posting-fetch";
 import { saveScore } from "@/lib/posting-scores";
-import { listLibrary, postingsOfSearch } from "@/lib/library";
 import { loadSearch, runSearch, showMoreFor } from "@/lib/posting-searches";
 import { canonicalFoundPosting, foundFromPosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
+import { loadProfileSettings } from "@/lib/profiles";
 import { withoutSectionsOff } from "@/lib/resume-sections";
-import { listProfiles, loadProfileSettings, profileNamed } from "@/lib/profiles";
 import { statusInfo } from "@/lib/status";
 import { applyStatusChange } from "@/lib/status-changes";
 import { appVersion } from "@/lib/version";
 
 import { connectorDraftJob } from "./draft";
+import {
+  acknowledgeGrant,
+  applicationInGrant,
+  ConnectorProfileError,
+  DRAFT_MISSING,
+  GRANT_ENFORCED_TOOLS,
+  hiddenAsMissing,
+  listGrantedAgentCandidates,
+  pickGrantedFit,
+  PROFILE_GONE,
+  profileAllowed,
+  requireLiveProfile,
+  profilesInGrant,
+  RESUME_BLOCKED,
+  resolveProfile,
+  runWithGrantGate,
+  SAVE_PROFILE_DELETED,
+  SHARED_PROFILE_NOTE,
+  type ConnectorGrant,
+  type ScoreRow,
+} from "./grant";
 import { readPastedPosting } from "./handoff";
 import { scopeAllows } from "./oauth";
 import {
@@ -69,8 +89,8 @@ const failure = (message: string): CallToolResult => ({ content: [{ type: "text"
 const POSTED = POSTED_WITHIN.map((option) => option.value) as [PostedWithin, ...PostedWithin[]];
 const LEVELS = EXPERIENCE_LEVELS.map((option) => option.value) as [ExperienceLevel, ...ExperienceLevel[]];
 
-/** A posting as Claude sees it in a list: numbered, without its whole text. */
-function postingLine(posting: ShownPosting | FoundPosting, number: number) {
+/** A posting as Claude sees it in a list: numbered, without its whole text. `fit` is a number from profiles this grant may see, or absent. */
+function postingLine(posting: ShownPosting | FoundPosting, number: number, mark: { fit?: number; applied?: true }) {
   const state = "state" in posting ? posting.state : null;
   return {
     number,
@@ -83,10 +103,84 @@ function postingLine(posting: ShownPosting | FoundPosting, number: number) {
     via: posting.via || undefined,
     url: posting.url || undefined,
     saved: state?.saved || undefined,
-    applied: state?.applicationId ? true : undefined,
-    fit: state?.score ?? undefined,
+    applied: mark.applied,
+    fit: mark.fit,
     snippet: posting.description.replace(/\s+/g, " ").slice(0, 280),
   };
+}
+
+function postingKey(posting: { source: string; externalId: string }): string {
+  return `${posting.source}\n${posting.externalId}`;
+}
+
+/** Fit and applied, from this grant only. A score of 0 is a score. An application on another profile is not applied. */
+async function grantMarks(grant: ConnectorGrant, postings: readonly (ShownPosting | FoundPosting)[]): Promise<Map<string, { fit?: number; applied?: true }>> {
+  acknowledgeGrant();
+  const marks = new Map<string, { fit?: number; applied?: true }>();
+  if (postings.length === 0) return marks;
+  const refs = postings.map(({ source, externalId }) => ({ source, externalId }));
+  const [scores, stored, profiles, applications] = await Promise.all([
+    prisma.postingScore.findMany({
+      where: { OR: refs },
+      select: {
+        source: true,
+        externalId: true,
+        profileId: true,
+        score: true,
+        reasons: true,
+        redFlags: true,
+        breakdown: true,
+        profile: { select: { sort: true, createdAt: true } },
+      },
+    }),
+    prisma.posting.findMany({ where: { OR: refs }, select: { source: true, externalId: true, applicationId: true } }),
+    prisma.profile.findMany({ select: { id: true } }),
+    prisma.application.findMany({
+      where: { awaitingReview: false, ...(grant.profileIds === "all" ? {} : { profileId: { in: [...grant.profileIds] } }) },
+      select: { id: true, profileId: true, postingUrl: true },
+    }),
+  ]);
+  const currentIds = profiles.map((profile) => profile.id);
+  const rowsOf = new Map<string, ScoreRow[]>();
+  for (const row of scores) {
+    const key = postingKey(row);
+    const list = rowsOf.get(key) ?? [];
+    list.push({
+      profileId: row.profileId,
+      score: row.score,
+      reasons: row.reasons,
+      redFlags: row.redFlags,
+      breakdown: row.breakdown,
+      sort: row.profile.sort,
+      createdAt: row.profile.createdAt,
+    });
+    rowsOf.set(key, list);
+  }
+  const allowedIds = new Set(applications.filter((application) => applicationInGrant(grant, application)).map((application) => application.id));
+  const linked = new Set<string>();
+  for (const application of applications) {
+    if (!allowedIds.has(application.id)) continue;
+    const key = linkKey(application.postingUrl);
+    if (key) linked.add(key);
+  }
+  const storedOf = new Map(stored.map((row) => [postingKey(row), row]));
+  for (const posting of postings) {
+    const key = postingKey(posting);
+    const fit = pickGrantedFit(rowsOf.get(key) ?? [], grant, currentIds);
+    const row = storedOf.get(key);
+    const applied = (row?.applicationId != null && allowedIds.has(row.applicationId)) || linked.has(linkKey(posting.url));
+    marks.set(key, { fit: fit ? fit.score : undefined, applied: applied ? true : undefined });
+  }
+  return marks;
+}
+
+/** A group resume whose profile this grant may see. A missing profile (the row was orphaned) stays visible. */
+function groupResumeVisible(grant: ConnectorGrant, profileId: string | null): boolean {
+  if (profileId == null) {
+    acknowledgeGrant();
+    return true;
+  }
+  return profileAllowed(grant, profileId);
 }
 
 /** "product designer in Berlin (remote only, entry level, minus senior manager, C++)": what search_jobs searched. */
@@ -174,11 +268,25 @@ async function resolvePosting(source: PostingSource): Promise<ResolvedPosting | 
 const profileInput = z.string().max(200).optional().describe("The profile's name, as get_profile lists them; the first profile when left out");
 
 /** Casefile Jobs as an MCP server, for one request; `origin` is the address links in answers point to. */
-export function createDossierServer(origin: string, scope: string): McpServer {
+export function createDossierServer(origin: string, grant: ConnectorGrant): McpServer {
+  const scope = grant.scope;
   const linkTo = (path: string) => `${origin}${path}`;
   const writeDenied = (): CallToolResult =>
     failure("This connection can only read Casefile Jobs. It can't search, save, or change anything. Connect again and allow changes to use this.");
   const readDenied = (): CallToolResult => failure("This connection isn't allowed to read Casefile Jobs.");
+  // A narrowed grant never runs a tool that skipped the grant helper, and never keeps that tool's answer.
+  const guard =
+    <Args>(name: string, need: "read" | "write", run: (args: Args) => Promise<CallToolResult>) =>
+    async (args: Args): Promise<CallToolResult> => {
+      if (grant.profileIds !== "all" && !GRANT_ENFORCED_TOOLS.has(name)) return need === "write" ? writeDenied() : readDenied();
+      const { value, touched } = await runWithGrantGate(() => run(args));
+      if (grant.profileIds !== "all" && !touched) return need === "write" ? writeDenied() : readDenied();
+      return value;
+    };
+  const marked = async (postings: (ShownPosting | FoundPosting)[], start: number) => {
+    const marks = await grantMarks(grant, postings);
+    return postings.map((posting, index) => postingLine(posting, start + index, marks.get(postingKey(posting)) ?? {}));
+  };
   const server = new McpServer(
     { name: "dossier", title: "Casefile Jobs", version: appVersion },
     {
@@ -204,18 +312,29 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       inputSchema: z.object({ profile: profileInput }),
       annotations: { readOnlyHint: true },
     },
-    async (input) => {
+    guard("get_profile", "read", async (input) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
-      const chosen = await profileNamed(input.profile);
+      const chosen = await resolveProfile(grant, input.profile);
       if ("error" in chosen) return failure(chosen.error);
-      const [profile, own, all] = await Promise.all([loadProfile(chosen.id), loadProfileSettings(chosen.id), listProfiles()]);
-      return text({
-        profile: chosen.name,
-        ...(all.length > 1 ? { profiles: all.map((entry) => entry.name) } : {}),
-        ...JSON.parse(profileForPrompt(withoutSectionsOff(profile, own.resumeSections))),
-        link: linkTo(`/profile?profile=${chosen.id}`),
-      });
-    },
+      try {
+        const [profile, own, allowed] = await Promise.all([
+          loadProfile(chosen.id, prisma, true),
+          loadProfileSettings(chosen.id, prisma, true),
+          profilesInGrant(grant),
+        ]);
+        return text({
+          profile: chosen.name,
+          ...(allowed.length > 1 ? { profiles: allowed.map((entry) => entry.name) } : {}),
+          shared: SHARED_PROFILE_NOTE,
+          ...JSON.parse(profileForPrompt(withoutSectionsOff(profile, own.resumeSections))),
+          link: linkTo(`/profile?profile=${chosen.id}`),
+        });
+      } catch (error) {
+        if (error instanceof ConnectorProfileError) return failure(PROFILE_GONE);
+        throw error;
+      }
+    }),
   );
 
   server.registerTool(
@@ -247,9 +366,14 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
-    async (input) => {
+    guard("search_jobs", "write", async (input) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
-      const { basics } = await loadProfile();
+      const fields = await prisma.profileField.findMany({ where: { key: { in: ["city", "country"] } }, select: { key: true, value: true } });
+      const basics = {
+        city: fields.find((field) => field.key === "city")?.value ?? "",
+        country: fields.find((field) => field.key === "country")?.value ?? "",
+      };
       const country = countryCodeFor(input.country ?? basics.country) || (input.country?.trim().length === 2 ? input.country.trim().toLowerCase() : "");
       if (!country) return failure("Say which country to search in, e.g. country: 'Germany'.");
       const remoteOnly = input.remote_only ?? false;
@@ -275,10 +399,10 @@ export function createDossierServer(origin: string, scope: string): McpServer {
         found: search.postings.length,
         filtered_out: totalFiltered > 0 ? totalFiltered : undefined,
         more_available: search.next !== null,
-        postings: search.postings.map((posting, index) => postingLine(posting, index + 1)),
+        postings: await marked(search.postings, 1),
         link: linkTo(`/jobs?search=${search.id}`),
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -290,7 +414,8 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       inputSchema: z.object({ search_id: z.string().min(1).max(100) }),
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
-    async ({ search_id }) => {
+    guard("more_jobs", "write", async ({ search_id }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
       const before = await prisma.postingSearch.findUnique({ where: { id: search_id }, select: { found: true } });
       if (!before) return failure("That search is no longer kept. Search again.");
@@ -300,9 +425,9 @@ export function createDossierServer(origin: string, scope: string): McpServer {
         search_id,
         added: more.postings.length,
         more_available: more.next !== null,
-        postings: more.postings.map((posting, index) => postingLine(posting, before.found + index + 1)),
+        postings: await marked(more.postings, before.found + 1),
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -318,35 +443,19 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ limit, offset }) => {
+    guard("list_agent_candidates", "read", async ({ limit, offset }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
-      const { postings, total } = await listLibrary({ ...DEFAULT_FILTERS, found: FOUND_BY_AGENT, sort: "fit" }, { offset: offset ?? 0 });
+      const page = await listGrantedAgentCandidates(grant, { offset: offset ?? 0, limit: limit ?? 20 });
       return text({
-        total,
-        candidates: postings.slice(0, limit ?? 20).map((posting) => {
-          const applicationId = posting.state.applicationId ?? posting.state.agent?.applicationId ?? undefined;
-          const fit = posting.state.score;
-          const searches = posting.state.agentSearches.filter(Boolean);
-          return {
-            posting_id: posting.state.postingId,
-            title: posting.title,
-            company: posting.company,
-            place: posting.place,
-            remote: posting.remote,
-            salary: posting.salary || undefined,
-            url: posting.url || undefined,
-            score: fit?.score ?? undefined,
-            reasons: fit?.reasons.length ? fit.reasons : undefined,
-            red_flags: fit?.redFlags.length ? fit.redFlags : undefined,
-            searches: searches.length ? searches : undefined,
-            status: posting.state.agent?.status ?? (posting.state.saved ? "SAVED" : posting.state.dismissed ? "DISMISSED" : "OPEN"),
-            application_id: applicationId,
-            application_link: applicationId ? linkTo(`/applications/${applicationId}`) : undefined,
-          };
-        }),
+        total: page.total,
+        candidates: page.candidates.map((candidate) => ({
+          ...candidate,
+          application_link: candidate.application_id ? linkTo(`/applications/${candidate.application_id}`) : undefined,
+        })),
         link: linkTo("/jobs?found=agent"),
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -378,30 +487,37 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
-    async ({ search_id, scores, profile }) => {
+    guard("save_job_scores", "write", async ({ search_id, scores, profile }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
-      // Each posting keeps a score per profile (E25-5).
-      const chosen = await profileNamed(profile);
+      const chosen = await resolveProfile(grant, profile);
       if ("error" in chosen) return failure(chosen.error);
       const search = search_id ? await prisma.postingSearch.findUnique({ where: { id: search_id }, select: { id: true } }) : null;
       if (search_id && !search) return failure("That search is no longer kept. Search again.");
       const kept = search ? await postingsOfSearch(search.id) : [];
       const saved: { number?: number; posting_id?: string; title: string; score: number; band: string }[] = [];
       const missing: (number | string)[] = [];
-      for (const entry of scores) {
-        const row = entry.posting_id ? await prisma.posting.findUnique({ where: { id: entry.posting_id } }) : null;
-        const posting = row ? foundFromPosting(row) : entry.number ? kept[entry.number - 1] : undefined;
-        if (!posting) {
-          missing.push(entry.posting_id ?? entry.number ?? "?");
-          continue;
+      try {
+        for (const entry of scores) {
+          const row = entry.posting_id ? await prisma.posting.findUnique({ where: { id: entry.posting_id } }) : null;
+          const posting = row ? foundFromPosting(row) : entry.number ? kept[entry.number - 1] : undefined;
+          if (!posting) {
+            missing.push(entry.posting_id ?? entry.number ?? "?");
+            continue;
+          }
+          const canonical = await canonicalFoundPosting(posting);
+          const fit = fitFrom({ score: entry.score, reasons: entry.reasons, redFlags: entry.red_flags });
+          // Re-read immediately before the write, so a deleted profile is not scored onto another.
+          await requireLiveProfile(chosen.id, prisma);
+          await saveScore(canonical, fit, WRITTEN_IN_CLAUDE, chosen.id);
+          saved.push({ number: entry.number, posting_id: entry.posting_id, title: canonical.title, score: fit.score, band: fitBand(fit.score) });
         }
-        const canonical = await canonicalFoundPosting(posting);
-        const fit = fitFrom({ score: entry.score, reasons: entry.reasons, redFlags: entry.red_flags });
-        await saveScore(canonical, fit, WRITTEN_IN_CLAUDE, chosen.id);
-        saved.push({ number: entry.number, posting_id: entry.posting_id, title: canonical.title, score: fit.score, band: fitBand(fit.score) });
+      } catch (error) {
+        if (error instanceof ConnectorProfileError) return failure(PROFILE_GONE);
+        throw error;
       }
       return text({ saved, not_found: missing.length > 0 ? missing : undefined, link: linkTo(search_id ? `/jobs?search=${search_id}` : "/jobs?view=saved") });
-    },
+    }),
   );
 
   server.registerTool(
@@ -417,10 +533,16 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ status, include_archived, limit, offset }) => {
+    guard("list_applications", "read", async ({ status, include_archived, limit, offset }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
       const rows = await prisma.application.findMany({
-        where: { awaitingReview: false, ...(status ? { status } : {}), ...(include_archived ? {} : { archivedAt: null }) },
+        where: {
+          awaitingReview: false,
+          ...(status ? { status } : {}),
+          ...(include_archived ? {} : { archivedAt: null }),
+          ...(grant.profileIds === "all" ? {} : { profileId: { in: [...grant.profileIds] } }),
+        },
         orderBy: { updatedAt: "desc" },
         skip: offset ?? 0,
         take: limit ?? 30,
@@ -433,25 +555,32 @@ export function createDossierServer(origin: string, scope: string): McpServer {
           status: true,
           updatedAt: true,
           postingUrl: true,
+          profileId: true,
           groupResumeId: true,
-          groupResume: { select: { name: true } },
+          groupResume: { select: { name: true, profileId: true } },
         },
       });
       return text(
-        rows.map((row) => ({
-          id: row.id,
-          title: row.title,
-          company: row.company,
-          role: row.role,
-          location: row.location,
-          status: statusInfo(row.status).label,
-          updated: row.updatedAt.toISOString().slice(0, 10),
-          posting: row.postingUrl || undefined,
-          ...(row.groupResumeId ? { group_resume_id: row.groupResumeId, group_resume_name: row.groupResume?.name } : {}),
-          link: linkTo(`/applications/${row.id}`),
-        })),
+        rows.filter((row) => applicationInGrant(grant, row)).map((row) => {
+          const showGroup =
+            grant.profileIds === "all"
+              ? Boolean(row.groupResumeId)
+              : Boolean(row.groupResume && groupResumeVisible(grant, row.groupResume.profileId));
+          return {
+            id: row.id,
+            title: row.title,
+            company: row.company,
+            role: row.role,
+            location: row.location,
+            status: statusInfo(row.status).label,
+            updated: row.updatedAt.toISOString().slice(0, 10),
+            posting: row.postingUrl || undefined,
+            ...(showGroup ? { group_resume_id: row.groupResumeId, group_resume_name: row.groupResume?.name } : {}),
+            link: linkTo(`/applications/${row.id}`),
+          };
+        }),
       );
-    },
+    }),
   );
 
   server.registerTool(
@@ -462,12 +591,14 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       inputSchema: z.object({ id: z.string().min(1).max(100) }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id }) => {
+    guard("get_application", "read", async ({ id }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
       const application = await prisma.application.findUnique({
         where: { id, awaitingReview: false },
         select: {
           id: true,
+          profileId: true,
           title: true,
           company: true,
           role: true,
@@ -481,32 +612,36 @@ export function createDossierServer(origin: string, scope: string): McpServer {
           match: true,
           groupResumeId: true,
           frozenGroupResume: true,
-          groupResume: { select: { id: true, name: true, units: true } },
+          groupResume: { select: { id: true, name: true, units: true, profileId: true } },
           documents: { select: { kind: true, units: true } },
         },
       });
-      if (!application) return failure("That application no longer exists.");
-      const frozenGroup = readFrozenGroupResume(application.frozenGroupResume);
+      if (!application || !applicationInGrant(grant, application)) return failure(hiddenAsMissing());
+      // Another profile's group resume is left out. The application's own document is what remains.
+      const blocked = application.groupResume != null && !groupResumeVisible(grant, application.groupResume.profileId);
+      const frozenGroup = blocked ? null : readFrozenGroupResume(application.frozenGroupResume);
       const doc = (kind: DocumentKind) => {
-        if (kind === DocumentKind.RESUME) {
+        if (kind === DocumentKind.RESUME && !blocked) {
           if (frozenGroup) return documentText(frozenGroup.units);
           if (application.groupResume && application.sentAt === null) return documentText(application.groupResume.units);
         }
         return documentText(application.documents.find((document) => document.kind === kind)?.units);
       };
-      const groupFields = frozenGroup
-        ? {
-            group_resume_id: application.groupResumeId ?? frozenGroup.groupResumeId,
-            group_resume_name: frozenGroup.groupName,
-            group_resume_frozen: true,
-          }
-        : application.groupResume
+      const groupFields = blocked
+        ? {}
+        : frozenGroup
           ? {
-              group_resume_id: application.groupResume.id,
-              group_resume_name: application.groupResume.name,
-              group_resume_frozen: false,
+              group_resume_id: application.groupResumeId ?? frozenGroup.groupResumeId,
+              group_resume_name: frozenGroup.groupName,
+              group_resume_frozen: true,
             }
-          : {};
+          : application.groupResume
+            ? {
+                group_resume_id: application.groupResume.id,
+                group_resume_name: application.groupResume.name,
+                group_resume_frozen: false,
+              }
+            : {};
       return text({
         id: application.id,
         title: application.title,
@@ -524,7 +659,7 @@ export function createDossierServer(origin: string, scope: string): McpServer {
         cover_letter: doc(DocumentKind.COVER_LETTER),
         link: linkTo(`/applications/${application.id}`),
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -542,12 +677,13 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (input) => {
+    guard("get_posting", "read", async (input) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
       const posting = await resolvePosting(input);
       if ("error" in posting) return failure(posting.error);
       return text({ url: posting.url || undefined, title: posting.title, company: posting.company, place: posting.place, text: posting.text });
-    },
+    }),
   );
 
   server.registerTool(
@@ -569,23 +705,31 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
-    async ({ details, resume, cover_letter, match, note, profile, ...source }) => {
+    guard("save_application", "write", async ({ details, resume, cover_letter, match, note, profile, ...source }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
-      const chosen = await profileNamed(profile);
+      const chosen = await resolveProfile(grant, profile);
       if ("error" in chosen) return failure(chosen.error);
       const posting = await resolvePosting(source);
       if ("error" in posting) return failure(posting.error);
-      const saved = await saveWrittenApplication({
-        profileId: chosen.id,
-        posting: posting.text.slice(0, 100_000),
-        postingUrl: posting.url.slice(0, 2000),
-        postingId: posting.postingId,
-        details,
-        resume,
-        letter: cover_letter,
-        match,
-        note: note ?? "",
-      });
+      let saved: Awaited<ReturnType<typeof saveWrittenApplication>>;
+      try {
+        saved = await saveWrittenApplication({
+          profileId: chosen.id,
+          posting: posting.text.slice(0, 100_000),
+          postingUrl: posting.url.slice(0, 2000),
+          postingId: posting.postingId,
+          details,
+          resume,
+          letter: cover_letter,
+          match,
+          note: note ?? "",
+          strict: true,
+        });
+      } catch (error) {
+        if (error instanceof ConnectorProfileError) return failure(SAVE_PROFILE_DELETED);
+        throw error;
+      }
       return text({
         application_id: saved.applicationId,
         status: "Draft",
@@ -593,7 +737,7 @@ export function createDossierServer(origin: string, scope: string): McpServer {
         check_these: saved.unverified.length > 0 ? saved.unverified : undefined,
         next: saved.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile or posting; tell the user to check them." : undefined,
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -614,19 +758,32 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
-    async ({ application_id, change, resume, cover_letter, match }) => {
+    guard("update_application", "write", async ({ application_id, change, resume, cover_letter, match }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
       if (!resume && !cover_letter && !match) return failure("Give the resume, cover_letter or match to change.");
-      const revised = await reviseWrittenApplication(application_id, { resume, letter: cover_letter, match, change });
+      const application = await prisma.application.findUnique({
+        where: { id: application_id },
+        select: { id: true, profileId: true, awaitingReview: true, groupResume: { select: { profileId: true } } },
+      });
+      if (!application || application.awaitingReview || !applicationInGrant(grant, application)) return failure(hiddenAsMissing());
+      const resumeBlocked = Boolean(resume && application.groupResume && !groupResumeVisible(grant, application.groupResume.profileId));
+      if (resumeBlocked && !cover_letter && !match) return failure(RESUME_BLOCKED);
+      const revised = await reviseWrittenApplication(
+        application_id,
+        { resume: resumeBlocked ? undefined : resume, letter: cover_letter, match, change },
+        { strict: true },
+      );
       if ("error" in revised) return failure(revised.error);
       return text({
         application_id,
         status: "Draft",
         link: linkTo(`/applications/${application_id}`),
+        ...(resumeBlocked ? { resume_unchanged: RESUME_BLOCKED } : {}),
         check_these: revised.unverified.length > 0 ? revised.unverified : undefined,
         next: revised.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile or posting; tell the user to check them." : undefined,
       });
-    },
+    }),
   );
 
   server.registerTool(
@@ -643,12 +800,13 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       }),
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
-    async ({ note, profile, ...source }) => {
+    guard("draft_application", "write", async ({ note, profile, ...source }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
       if (!(await isAiUsable())) {
         return failure("Casefile Jobs has no AI model of its own set up. Write the application yourself: get_profile, get_posting, then save_application.");
       }
-      const chosen = await profileNamed(profile);
+      const chosen = await resolveProfile(grant, profile);
       if ("error" in chosen) return failure(chosen.error);
       const posting = await resolvePosting(source);
       if ("error" in posting) return failure(posting.error);
@@ -658,9 +816,10 @@ export function createDossierServer(origin: string, scope: string): McpServer {
         note: note ?? "",
         postingId: posting.postingId,
         profileId: chosen.id,
+        familyId: grant.familyId,
       });
       return text({ draft_id: jobId, status: "started", next: "Call check_draft with this draft_id in a minute or so." });
-    },
+    }),
   );
 
   server.registerTool(
@@ -671,16 +830,25 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       inputSchema: z.object({ draft_id: z.string().min(1).max(100) }),
       annotations: { readOnlyHint: true },
     },
-    async ({ draft_id }) => {
+    guard("check_draft", "read", async ({ draft_id }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
-      const job = await getJob(draft_id);
-      if (!job || job.type !== connectorDraftJob.type) return failure("There's no such draft.");
+      const job = await prisma.job.findUnique({ where: { id: draft_id } });
+      if (!job || job.type !== connectorDraftJob.type) return failure(DRAFT_MISSING);
+      const parsedInput = connectorDraftJob.input.safeParse(job.input);
+      const stored = parsedInput.success ? parsedInput.data.profileId : null;
+      const seesStored = grant.profileIds === "all" || (stored != null && grant.profileIds.includes(stored));
+      if (!seesStored) return failure(DRAFT_MISSING);
       if (job.status === "FAILED") return failure(job.error ?? "The draft couldn't be written.");
       if (job.status !== "DONE") return text({ draft_id, status: "working", step: job.step ?? "Starting", next: "Check again in a little while." });
       const result = connectorDraftJob.result.safeParse(job.result);
       if (!result.success) return failure("The draft finished, but its application couldn't be found.");
+      // A legacy job stored no profile. An all-profiles grant still returns the application it wrote.
+      if (stored == null) return text({ draft_id, status: "done", application_id: result.data.applicationId, link: linkTo(`/applications/${result.data.applicationId}`) });
+      const application = await prisma.application.findUnique({ where: { id: result.data.applicationId }, select: { profileId: true } });
+      if (!application || application.profileId !== stored || !applicationInGrant(grant, application)) return failure(DRAFT_MISSING);
       return text({ draft_id, status: "done", application_id: result.data.applicationId, link: linkTo(`/applications/${result.data.applicationId}`) });
-    },
+    }),
   );
 
   server.registerTool(
@@ -691,17 +859,20 @@ export function createDossierServer(origin: string, scope: string): McpServer {
       inputSchema: z.object({ id: z.string().min(1).max(100), status: z.enum(ApplicationStatus) }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
-    async ({ id, status }) => {
+    guard("set_application_status", "write", async ({ id, status }) => {
+      acknowledgeGrant();
       if (!scopeAllows(scope, "write")) return writeDenied();
-      // A job agent draft waiting for review is approved first, as moving it on the Agent screen does.
+      const application = await prisma.application.findUnique({ where: { id }, select: { id: true, profileId: true } });
+      if (!application || !applicationInGrant(grant, application)) return failure(hiddenAsMissing());
+      // A job agent draft waiting for review is approved first, as moving it on the Agent screen does. Hidden ids never get here.
       if (status !== ApplicationStatus.DRAFT) {
         const pending = await prisma.agentCandidate.findFirst({ where: { applicationId: id, application: { awaitingReview: true } }, select: { id: true } });
         if (pending) await approveCandidate(pending.id);
       }
       const result = await applyStatusChange(prisma, id, status);
-      if (result.outcome === "not-found") return failure("That application no longer exists.");
+      if (result.outcome === "not-found") return failure(hiddenAsMissing());
       return text({ id, status: statusInfo(status).label, changed: result.outcome !== "unchanged" });
-    },
+    }),
   );
 
   return server;

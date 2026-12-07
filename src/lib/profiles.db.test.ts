@@ -9,9 +9,14 @@ vi.mock("@/lib/prisma", async () => {
   return { prisma: db.client };
 });
 
+vi.mock("@/lib/env", () => ({
+  env: { DOSSIER_SECRET: "a".repeat(32), DOSSIER_PASSWORD: "argon2id:m=19456,t=2,p=1:salt:hash" },
+}));
+
 const {
   applicationProfileId,
   copyProfile,
+  createProfile,
   deleteProfile,
   listProfiles,
   loadProfileSettings,
@@ -26,7 +31,8 @@ const {
 } = await import("./profiles");
 const { DEFAULT_WORKPLACE } = await import("./profile-workplace");
 const { loadProfile } = await import("./profile-data");
-const { loadSettings } = await import("./settings-data");
+const { loadSettings, saveSettings } = await import("./settings-data");
+const { challengeOf, connectorRefreshBarrier, exchangeCode, issueCode, refresh, registerClient, verifyAccessToken } = await import("@/lib/connector/oauth");
 
 const prisma = () => db.client!;
 
@@ -115,6 +121,114 @@ describe("profiles (E24-2)", () => {
     expect((await prisma().application.findUniqueOrThrow({ where: { id: application.id } })).profileId).toBeNull();
     expect(await applicationProfileId(application.id)).toBe(TEST_PROFILE_ID);
   });
+
+  it("strips deleted profile from every connector refresh row, revokes empty fixed grants, and keeps SQL NULL", async () => {
+    await saveSettings({ connectorEnabledAt: "2026-10-23T09:00:00.000Z" });
+    const backend = await prisma().profile.create({ data: { name: "Backend", sort: 1 } });
+    const clientId = await registerClient({ name: "Claude", redirectUris: ["https://claude.ai/api/mcp/auth_callback"] });
+
+    const signIn = async (profileIds?: string[]) => {
+      const verifier = "v".repeat(43);
+      const code = await issueCode({
+        clientId,
+        redirectUri: "https://claude.ai/api/mcp/auth_callback",
+        codeChallenge: challengeOf(verifier),
+        resource: "https://dossier.example/api/mcp",
+        profileIds,
+      });
+      return exchangeCode({ code, clientId, redirectUri: "https://claude.ai/api/mcp/auth_callback", verifier });
+    };
+
+    const allTokens = await signIn();
+    const sharedTokens = await signIn([TEST_PROFILE_ID, backend.id]);
+    const rotatedShared = await refresh({ refreshToken: sharedTokens.refresh_token, clientId });
+    const onlyBackendTokens = await signIn([backend.id]);
+
+    const sharedFamily = (await verifyAccessToken(rotatedShared.access_token))!.familyId!;
+    const onlyBackendFamily = (await verifyAccessToken(onlyBackendTokens.access_token))!.familyId!;
+    const allFamily = (await verifyAccessToken(allTokens.access_token))!.familyId!;
+
+    expect(await deleteProfile(backend.id)).toBe("deleted");
+
+    // Rotated and unrotated rows of sharedFamily both had backend.id stripped.
+    const sharedRows = await prisma().connectorRefreshToken.findMany({ where: { familyId: sharedFamily } });
+    expect(sharedRows).toHaveLength(2);
+    for (const row of sharedRows) {
+      expect(row.profileIds).toEqual([TEST_PROFILE_ID]);
+      expect(row.revokedAt).toBeNull();
+    }
+    expect((await verifyAccessToken(rotatedShared.access_token))?.profileIds).toEqual([TEST_PROFILE_ID]);
+
+    // onlyBackendFamily became empty and was revoked (and did not store []).
+    const revokedRows = await prisma().connectorRefreshToken.findMany({ where: { familyId: onlyBackendFamily } });
+    expect(revokedRows).toHaveLength(1);
+    expect(revokedRows[0]!.revokedAt).not.toBeNull();
+    expect(revokedRows[0]!.profileIds).not.toEqual([]);
+    expect(await verifyAccessToken(onlyBackendTokens.access_token)).toBeNull();
+
+    // SQL NULL (all profiles) stays SQL NULL.
+    const allRaw = await prisma().$queryRaw<{ sqlNull?: number | boolean | bigint; sqlnull?: number | boolean | bigint }[]>`
+      SELECT CASE WHEN "profileIds" IS NULL THEN 1 ELSE 0 END AS "sqlNull" FROM "ConnectorRefreshToken" WHERE "familyId" = ${allFamily}
+    `;
+    const flag = allRaw[0]?.sqlNull ?? allRaw[0]?.sqlnull;
+    expect(flag === true || flag === 1 || flag === BigInt(1)).toBe(true);
+    expect((await verifyAccessToken(allTokens.access_token))?.profileIds).toBe("all");
+
+    // Creating a new profile afterwards does not add it to fixed lists, while "all" sees it.
+    const createdId = await createProfile("Mobile");
+    expect((await verifyAccessToken(rotatedShared.access_token))?.profileIds).toEqual([TEST_PROFILE_ID]);
+    expect((await verifyAccessToken(allTokens.access_token))?.profileIds).toBe("all");
+    expect(createdId).toBeTruthy();
+  });
+
+  it("serializes deleteProfile with refresh under the family lock so a rotated copy cannot resurrect the deleted id", async () => {
+    if (process.env.DATABASE_URL?.startsWith("file:")) return;
+    await saveSettings({ connectorEnabledAt: "2026-10-23T09:00:00.000Z" });
+    const backend = await prisma().profile.create({ data: { name: "Backend", sort: 1 } });
+    const clientId = await registerClient({ name: "Claude", redirectUris: ["https://claude.ai/api/mcp/auth_callback"] });
+    const verifier = "v".repeat(43);
+    const code = await issueCode({
+      clientId,
+      redirectUri: "https://claude.ai/api/mcp/auth_callback",
+      codeChallenge: challengeOf(verifier),
+      resource: "https://dossier.example/api/mcp",
+      profileIds: [TEST_PROFILE_ID, backend.id],
+    });
+    const tokens = await exchangeCode({ code, clientId, redirectUri: "https://claude.ai/api/mcp/auth_callback", verifier });
+    const familyId = (await verifyAccessToken(tokens.access_token))!.familyId!;
+
+    let release: () => void = () => {};
+    let entered: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    connectorRefreshBarrier.wait = async () => {
+      entered();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    try {
+      const refreshing = refresh({ refreshToken: tokens.refresh_token, clientId });
+      await waiting;
+      const deleting = deleteProfile(backend.id);
+      await vi.waitFor(async () => {
+        const locks = await prisma().$queryRaw<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        expect(Number(locks[0]?.n)).toBeGreaterThan(0);
+      });
+      release();
+      const nextTokens = await refreshing;
+      expect(await deleting).toBe("deleted");
+      const rows = await prisma().connectorRefreshToken.findMany({ where: { familyId } });
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row.profileIds).toEqual([TEST_PROFILE_ID]);
+      }
+      expect((await verifyAccessToken(nextTokens.access_token))?.profileIds).toEqual([TEST_PROFILE_ID]);
+    } finally {
+      connectorRefreshBarrier.wait = null;
+    }
+  }, 15_000);
 });
 
 describe("a profile for the connector and agent searches (E24-6)", () => {
