@@ -397,7 +397,7 @@ test("manages connected apps in Settings, edits grants, disconnects immediately,
   await claude.dispose();
 });
 
-test("switches through all 10 Connect a client tabs, passes axe in light and dark, and captures screenshots", async ({ page }) => {
+test("switches through all 10 Connect a client tabs and passes axe in light and dark", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/settings?section=connector");
   const toggle = page.getByRole("switch", { name: "Let apps connect" });
@@ -406,41 +406,37 @@ test("switches through all 10 Connect a client tabs, passes axe in light and dar
   }
 
   const clientTabs = [
-    { name: "Claude", slug: "claude" },
-    { name: "Cursor", slug: "cursor" },
-    { name: "VS Code", slug: "vscode" },
-    { name: "T3 Code", slug: "t3-code" },
-    { name: "Codex", slug: "codex" },
-    { name: "Gemini CLI", slug: "gemini-cli" },
-    { name: "Antigravity", slug: "antigravity" },
-    { name: "Windsurf", slug: "windsurf" },
-    { name: "ChatGPT", slug: "chatgpt" },
-    { name: "Other", slug: "other" },
+    "Claude",
+    "Cursor",
+    "VS Code",
+    "T3 Code",
+    "Codex",
+    "Gemini CLI",
+    "Antigravity",
+    "Windsurf",
+    "ChatGPT",
+    "Other",
   ];
 
-  const rendersDir = "C:/Users/User/agent-tools/renders/jh16";
   const tablist = page.getByRole("tablist", { name: "MCP clients" });
   await expect(tablist).toBeVisible();
 
-  for (const { name, slug } of clientTabs) {
+  for (const name of clientTabs) {
     const tab = tablist.getByRole("tab", { name, exact: true });
     await tab.click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("tabpanel")).toBeVisible();
-    await page.screenshot({ path: `${rendersDir}/jh16-s3-tab-${slug}.png`, fullPage: false });
   }
 
   // Dark theme example on Cursor tab
   await tablist.getByRole("tab", { name: "Cursor", exact: true }).click();
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
-  await page.screenshot({ path: `${rendersDir}/jh16-s3-tab-cursor-dark.png`, fullPage: false });
   await expectAccessible(page);
   await page.evaluate(() => delete document.documentElement.dataset.theme);
 
   // Mobile width example on VS Code tab
   await page.setViewportSize({ width: 390, height: 844 });
   await tablist.getByRole("tab", { name: "VS Code", exact: true }).click();
-  await page.screenshot({ path: `${rendersDir}/jh16-s3-tab-vscode-mobile.png`, fullPage: false });
   await page.setViewportSize({ width: 1280, height: 720 });
 
   await expectAccessible(page);
