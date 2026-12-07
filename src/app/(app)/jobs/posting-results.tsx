@@ -538,13 +538,11 @@ function PostingList({
         return (
           <li key={key} className="relative flex w-full min-w-0 items-start">
             {chosen && (
-              <input
-                type="checkbox"
+              <Checkbox
                 aria-label={`Select “${title}”`}
                 checked={chosen.has(key)}
                 onChange={() => onChoose(key)}
-                // 24px square: size-4 is 16px, under the WCAG 2.2 target-size minimum.
-                className="mt-5 ml-5 size-6 shrink-0 accent-primary"
+                className="mt-5 ml-5"
               />
             )}
             <ListingRow
