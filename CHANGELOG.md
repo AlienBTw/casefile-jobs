@@ -9,30 +9,23 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
-## [Unreleased] - 2026-12-04
+## [1.16.0] - 2026-12-07
 
 ### Added
-- **Posting link fallback & on-demand lookup (JH-17)**:
+- **Posting link fallback & on-demand lookup**:
   - **Search fallback (`Find posting`)**: when a posting in **Positions** or **Job agent** has no saved link, Casefile Jobs renders a **Find posting** button that opens a web search (`https://www.google.com/search?q=...`) with the quoted title, company, and optional location.
   - **On-demand real posting link lookup (`Look up posting link`)**: added `src/lib/posting-lookup.ts` and authenticated Server Actions (`lookupPostingLink` in `src/app/(app)/jobs/actions.ts`, `lookupCandidateLink` in `src/app/(app)/agent/actions.ts`) to discover candidate URLs from enabled job-search portals and the posting text on demand, rank known ATS / company career pages above job boards, fetch candidates through the SSRF-guarded `fetchHtml` (`src/lib/posting-fetch.ts`), verify `https://` final URLs and both normalized title and company (rejecting search/listing pages and expired postings), and save `Posting.url` / `AgentCandidate.url` only after verification.
-- **Multi-client MCP connector support (JH-16)**:
+- **Multi-client MCP connector support**:
   - **OAuth redirect allowlist & registration**: expanded `allowedRedirect` and `/api/oauth/register` to support verified callbacks for Claude, Cursor (`cursor://anysphere.cursor-mcp/oauth/callback`, `https://www.cursor.com/agents/mcp/oauth/callback`), VS Code (`https://vscode.dev/redirect`, `https://insiders.vscode.dev/redirect`), Codex (`http://127.0.0.1:<port>/callback/<id>`), Gemini CLI (`http://localhost:<port>/oauth/callback`), Antigravity (`https://antigravity.google/oauth-callback`, `https://antigravity.google.com/oauth/callback`), and ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`), while restricting loopback `http:` paths to known callback paths (`/`, `/callback`, `/callback/<id>`, `/oauth/callback`) and filtering disallowed URIs on registration.
   - **CIMD (Client ID Metadata Documents)**: added `client_id_metadata_document_supported: true` to `/.well-known/oauth-authorization-server` and implemented `src/lib/connector/cimd.ts` to fetch and validate HTTPS metadata documents (enforcing SSRF protections: no private/loopback/link-local IPs including after DNS resolution, no redirects, bounded size/timeout, and `Cache-Control`-bounded caching).
   - **Tabbed "Connect a client" Settings UI**: replaced Claude-only connector setup in Settings → MCP connector with a 10-tab client guide (`Claude`, `Cursor`, `VS Code`, `T3 Code`, `Codex`, `Gemini CLI`, `Antigravity`, `Windsurf`, `ChatGPT`, `Other`) featuring client-specific config snippets, install deeplinks (Cursor, VS Code), and generic **Other** callback guidance for clients without verified OAuth callbacks (T3 Code, Windsurf).
   - **Docs & marketing copy**: updated `README.md`, `CHANGELOG.md`, and `site/index.html` to reflect multi-client MCP connector support, CIMD, and per-profile Allow consent.
-
-## [Unreleased] - 2026-12-03
-
-### Added
 - **MCP connector profile grants**:
   - A connected app's current refresh token can name the profiles it may use (`ConnectorRefreshToken.profileIds`). SQL NULL means every profile, including ones created later. A JSON array means only those profiles. The column is nullable and has no default, so tokens that already exist stay NULL and keep meaning every profile. **Upgrade note:** export a backup in **Settings → Data and backups** (or keep the copy `desktop/server-tools/migrate.mjs` writes) before applying `20261203120000_connector_profile_grants`. Roll back with that migration's `down.sql`. The desktop migrator does not run `down.sql`; restore the database copy it made before the migration.
   - Every connector tool checks that grant on the server. An application, score, draft, or group resume outside the grant is treated as missing, with the same sentence as one that isn't there. A draft keeps the profile it started with: if that profile is deleted, or the app is disconnected, or the grant no longer includes it, the draft fails with a fixed sentence and is not written for another profile.
   - On the OAuth Allow screen (`/oauth/authorize`), users can now choose **Only the profiles I tick** (a fixed list that excludes profiles created later, with **Allow** disabled when nothing is ticked and **Deny** always available) or **All profiles, including ones I create later** (SQL NULL). The consent action validates the choice server-side via `parseGrantChoice` and ignores authorize query parameters. Shared name, city, country, facts, languages, and the posting library stay visible to a connected app either way. Grants are not part of a data export (`EXPORT_SCHEMA_VERSION` stays 21).
   - In **Settings → MCP connector → Connected apps**, users can view every live connected app (client name, scope, and current profile mode), switch an app between **Only the profiles I tick** and **All profiles, including ones I create later** under `connectorFamilyLockKey`, or disconnect a single app immediately (revoking its refresh family so its access token is refused on the next MCP request). A one-time dismissible note (`connectorAllProfilesNoteDismissed`) appears when at least one live app still has all-profiles access. Deleting a profile strips its id from every refresh token row (including rotated rows) under the family lock and revokes any family whose unrotated grant becomes empty.
 
-## [Unreleased] - 2026-12-02
-
-### Added
 - **Profile supporting document uploads**:
   - Added `ProfileDocument` and `ApplicationAttachment` models with additive PostgreSQL and SQLite migrations (`20261202110000_profile_documents`) and bumped `EXPORT_SCHEMA_VERSION` from `20` to `21` (backward-compatible with v1–v20 exports). **Upgrade note:** export a backup in **Settings → Data and backups** (or copy `DOSSIER_DATA_DIR/backups`) before applying migrations.
   - Added safe local storage in `DOSSIER_DATA_DIR/profile-documents` under random UUID keys with strict path containment (`src/lib/profile-documents/storage.ts`), magic-byte content validation allowing PDF, PNG, JPEG, and DOCX up to 8 MB/file and 100 MB / 50 files total (`src/lib/profile-documents/sniffer.ts`), and authenticated Route Handlers (`/api/profile/documents`, `/api/profile/documents/[id]`, `/api/profile/documents/zip`) serving downloads with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
@@ -56,19 +49,14 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
   - `search_jobs` and `more_jobs` describe the portals switched on in Settings and that searches are kept in Positions. `list_applications` takes an `offset` from 0 to 10000.
 - **Profile document import and downloads**: Import preview counts uploaded profile documents and warns when an older export would replace existing document records. After import, and when a ZIP of uploaded documents or application PDFs leaves out files missing from the server's data directory, **Settings → Data and backups** keeps a warning on screen explaining how many files were omitted and to re-upload them on **Profile → Documents** or copy the `profile-documents` folder. The application Email tab no longer re-renders endlessly when supporting documents are omitted.
 - **Job agent daily cap**: when enabled searches need more requests to one portal than the daily cap allows, the Agent screen, **Settings → Job agent**, and the Settings overview say the run is blocked and tell you to raise the daily cap or disable a search.
-
-## [Unreleased] - 2026-12-01
-
-### Fixed
 - **Real recruiter email lookup (`RecruiterContact` provenance & site search)**:
   - Replaced blind slug+TLD+MX domain guessing with verified company-domain resolution (`src/lib/recruiter/domain.ts`, `domainBelongsToCompany`) and polite, `robots.txt`-respecting, SSRF-safe public website lookup (`src/lib/recruiter/site-lookup.ts`) scanning `/`, `/contact`, `/careers`, `/jobs`, `/team`, `/about`, `/imprint`, `/impressum`, same-domain contact links, `mailto:` links, JSON-LD `ContactPoint`/`Organization`/`Person` data, and `[at]`/`[dot]` obfuscated emails, with an 11-page cap and immediate stop on HTTP `403`/`429`.
   - Treated DNS MX records strictly as a confidence signal (`mxStatus: "valid" | "none" | "unknown"`), never proof of mailbox existence and never performing SMTP probing.
   - Added `sourceUrl` and `mxStatus` provenance columns on `RecruiterContact` (additive PostgreSQL and SQLite migrations `20261201100000_recruiter_provenance`) and bumped `EXPORT_SCHEMA_VERSION` from `19` to `20` with backward-compatible v19 imports. **Upgrade note:** export a backup in **Settings → Data and backups** (or copy `DOSSIER_DATA_DIR/backups`) before applying migrations.
   - Kept pattern guesses strictly out of saved `"found"` contacts: `recruiterContactFinderJob` never saves pattern guesses to `RecruiterContact`, and `RecruiterCard` (`src/components/recruiter-card.tsx`) renders `"Found"` contacts with clickable `sourceUrl` links and MX badges separately from an **Unverified guesses (not found)** section with an explicit disclaimer (including any legacy `"guess"`/`"pattern"` rows from earlier versions).
 
-## [Unreleased] - 2026-11-27
-
 ### Changed
+- **Positions listing checkbox restyle**: updated the appearance and state styling of posting multi-select checkboxes in **Positions** while preserving the 24px accessible target size.
 - Rebranded the standalone project identity to **Casefile Jobs** (`AlienBTw/casefile-jobs`) across the web app, desktop app, static site, documentation, package manifests, Docker Compose, and GitHub workflows.
 - Updated the brand mark to the Newsreader serif **"C" mark** across `BrandMark`, `src/app/icon.svg`, `src/app/favicon.ico`, `src/app/apple-icon.png`, `desktop/assets/icon.png`, `site/index.html`, and `site/og.png`.
 - Replaced legacy Dossier screenshots and `demo.gif` in `.github/images/` with optimized Casefile Jobs demo screenshots (dashboard, applications board, application detail with recruiter contacts card, base resume with ATS check, profile, positions, new application, and settings) and updated `README.md` and `site/og.png`.
