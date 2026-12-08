@@ -57,10 +57,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          object=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')
-          notes=""
-          if [ -n "$object" ]; then notes=$(gh api "repos/$GH_REPO/git/tags/$object" --jq .message); fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Casefile Jobs ${GITHUB_REF_NAME#v}" --notes "${notes:-Casefile Jobs ${GITHUB_REF_NAME#v}}"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; reusing it."
+          else
+            object=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')
+            notes=""
+            if [ -n "$object" ]; then notes=$(gh api "repos/$GH_REPO/git/tags/$object" --jq .message); fi
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Casefile Jobs ${GITHUB_REF_NAME#v}" --notes "${notes:-Casefile Jobs ${GITHUB_REF_NAME#v}}"
+          fi
 
   # The downloads, and then the release is published (desktop.yml). If this
   # fails, start Desktop app by hand for the tag: no new tag needed.

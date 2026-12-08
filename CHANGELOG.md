@@ -9,6 +9,12 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [1.16.1] - 2026-12-08
+
+### Fixed
+- **Desktop Linux `.deb` packaging**: set the Linux package maintainer in `desktop/electron-builder.yml` so the `.deb` installer builds cleanly.
+- **Release workflow**: reuse an existing GitHub release for a tag instead of creating a duplicate draft release when the tag already has one, and clarify the desktop workflow failure message when a release is already published.
+
 ## [1.16.0] - 2026-12-07
 
 ### Added

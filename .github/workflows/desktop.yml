@@ -118,4 +118,4 @@ jobs:
 
       - name: Say what's left when it fails
         if: failure()
-        run: echo "::error::The desktop app's downloads failed, so the release $TAG is still a draft and the update notice doesn't offer it yet. The image is released. Fix the build and start this workflow again for $TAG (Actions → Desktop app → Run workflow), or publish the draft from the Releases page without downloads."
+        run: echo "::error::The desktop app's downloads failed for $TAG. If the release is still a draft, the update notice doesn't offer it yet; if it's already published, it has no desktop downloads yet. The image is released. Fix the build and start this workflow again for $TAG (Actions → Desktop app → Run workflow), or publish the draft from the Releases page without downloads."

@@ -15,6 +15,7 @@ artifactName: Casefile-Jobs-${version}-${os}-${arch}.${ext}
 publish: null
 linux:
   category: Office
+  maintainer: "Ahmed Louay Araour <100525331+AlienBTw@users.noreply.github.com>"
   # The window belongs to the menu entry the .deb installs, casefile-jobs-desktop.desktop.
   syncDesktopName: true
   icon: assets/icon.png
