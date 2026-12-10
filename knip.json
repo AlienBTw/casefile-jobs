@@ -3,9 +3,6 @@
   "tags": [
     "-lintignore"
   ],
-  "ignore": [
-    "design/**"
-  ],
   "workspaces": {
     ".": {
       "entry": [
@@ -17,11 +14,15 @@
         "e2e/readme-{images,video}.ts",
         "site/main.js",
         "site/style.css",
-        "telemetry/src/server.ts",
-        "telemetry/vitest.config.mts"
+        "e2e/fake-{ai,google,jobs}.mts",
+        "scripts/record-tour.ts"
       ],
       "ignoreDependencies": [
         "@prisma/client"
+      ],
+      "ignoreBinaries": [
+        "ffmpeg",
+        "prepare-server"
       ]
     },
     "desktop": {
@@ -32,24 +33,8 @@
         "start/*.{js,css}",
         "bar/*.{js,css}"
       ],
-      "ignoreDependencies": [
-        "electron-builder"
-      ],
-      "ignoreBinaries": [
-        "electron-builder"
-      ],
       "ignoreUnresolved": [
         "./server.js"
-      ]
-    },
-    "desktop/dev": {
-      "entry": [
-        "e2e/**/*.spec.ts",
-        "test/**/*.ts"
-      ],
-      "ignoreBinaries": [
-        "openssl",
-        "xdotool"
       ]
     }
   }
