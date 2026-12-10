@@ -9,6 +9,17 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [1.16.2] - 2026-12-10
+
+### Changed
+- **ESLint 10**: upgraded from ESLint 9.39.5, the last 9.x release, which `yarn npm audit` flagged as deprecated. The repository lints clean, and the bundled React, TypeScript, Next.js and jsx-a11y rules and the `skipDuplicates` rule still report violations. `eslint-config-next` 16.4.6 still lists ESLint 9 in some bundled plugins' peer ranges, so `yarn install` prints peer-dependency warnings; they are harmless.
+- **Dead code**: removed `export` from 27 symbols that only their own file uses, and deleted the unused `USAGE_PING_HOST` and `scopeList`. No behaviour changes.
+
+### Fixed
+- **`yarn generate`** now always builds both Prisma clients. `prisma7.config.ts` picks the schema from `DATABASE_URL`, so with an SQLite `DATABASE_URL` the PostgreSQL client stayed stale and typecheck failed on newer models. A small script (`scripts/generate.mjs`) runs both generations.
+- **Tests in other time zones**: the vitest and Playwright configs, the end-to-end app server and the browser context now run in UTC, so the four tests that expected UTC times pass on any machine, not just CI.
+- **Tooling**: `scripts/record-tour.ts` imports the declared `playwright-core` instead of the undeclared `playwright`, and `knip.json` no longer lists paths that don't exist and knows the end-to-end fake servers and the tour script.
+
 ## [1.16.1] - 2026-12-08
 
 ### Fixed
