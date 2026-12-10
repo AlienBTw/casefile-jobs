@@ -12,7 +12,6 @@ import { appVersion } from "@/lib/version";
 // Casefile Jobs sets no default telemetry receiver so installs never contact
 // external telemetry servers unless DOSSIER_USAGE_PING_TEST_URL is configured.
 
-export const USAGE_PING_HOST = "";
 export const USAGE_PING_URL: string | null = null;
 
 /** The host the usage ping points at when configured (e.g. via DOSSIER_USAGE_PING_TEST_URL), else empty. */

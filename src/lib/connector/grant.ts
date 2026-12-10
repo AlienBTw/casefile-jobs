@@ -39,7 +39,7 @@ export const GRANT_ENFORCED_TOOLS = new Set([
   "set_application_status",
 ]);
 
-export const APPLICATION_MISSING = "That application no longer exists.";
+const APPLICATION_MISSING = "That application no longer exists.";
 export const DRAFT_MISSING = "There's no such draft.";
 export const PROFILE_GONE = "That profile no longer exists.";
 export const SAVE_PROFILE_DELETED = "That profile was deleted, so this application was not saved.";
@@ -87,7 +87,7 @@ type GrantFrame = { touched: boolean };
 const frames = new AsyncLocalStorage<GrantFrame>();
 
 /** Marks the grant helper as having run, for the narrowed-grant gate around each tool. */
-export function touchGrant(): void {
+function touchGrant(): void {
   const frame = frames.getStore();
   if (frame) frame.touched = true;
 }

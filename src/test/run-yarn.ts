@@ -9,7 +9,7 @@ import path from "node:path";
  * own JavaScript entry runs under Node on every platform.
  */
 
-export type YarnCommand = { command: string; args: string[] };
+type YarnCommand = { command: string; args: string[] };
 
 const COREPACK_JS = ["node_modules", "corepack", "dist", "corepack.js"];
 
@@ -29,7 +29,7 @@ function corepackBeside(nodePath: string | undefined): YarnCommand | undefined {
 }
 
 /** How to invoke Yarn in `env`. Prefers Corepack beside the Node that launched us. */
-export function yarnCommand(env: NodeJS.ProcessEnv = process.env): YarnCommand {
+function yarnCommand(env: NodeJS.ProcessEnv = process.env): YarnCommand {
   const execpath = env.npm_execpath;
   if (typeof execpath === "string" && existsSync(execpath)) {
     const parsed = parseYarnShim(readFileSync(execpath, "utf8"));

@@ -126,7 +126,7 @@ export function resetLookupRateLimit(): void {
 }
 
 /** Whether `url` is a valid `https:` URL without embedded credentials or search-engine pages. */
-export function isAllowedCandidateUrl(raw: string): boolean {
+function isAllowedCandidateUrl(raw: string): boolean {
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -141,7 +141,7 @@ export function isAllowedCandidateUrl(raw: string): boolean {
   return true;
 }
 
-export function isKnownAtsUrl(url: string): boolean {
+function isKnownAtsUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();
     return KNOWN_ATS_HOSTS.some((ats) => host === ats || host.endsWith(`.${ats}`));
@@ -226,7 +226,7 @@ function hasConflictingRoleOrLevel(a: readonly string[], b: readonly string[]): 
  * Requires either exact normalized match, full subset match, or >= 0.7 Jaccard
  * with >= 2 shared tokens, and rejects conflicting roles/levels.
  */
-export function titlesMatch(targetTitle: string, candidateTitle: string): boolean {
+function titlesMatch(targetTitle: string, candidateTitle: string): boolean {
   const a = titleKey(targetTitle);
   const b = titleKey(candidateTitle);
   if (!a || !b) return false;
@@ -252,7 +252,7 @@ export function titlesMatch(targetTitle: string, candidateTitle: string): boolea
  * Matches target company against candidate company/metadata using `companyKey`
  * (strips legal suffixes like GmbH, SE, AG, Inc, LLC, Ltd, Corp, punctuation, case).
  */
-export function companiesMatch(targetCompany: string, candidateSources: readonly string[], pageUrl: string): boolean {
+function companiesMatch(targetCompany: string, candidateSources: readonly string[], pageUrl: string): boolean {
   const target = companyKey(targetCompany);
   if (!target) return false;
   const targetTokens = tokensOf(target);

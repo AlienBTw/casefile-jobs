@@ -11,7 +11,7 @@ export const READ_PAGE_COLORS = `(() => {
 })()`;
 
 /** "rgb(238, 235, 228)" as "#eeebe4"; null for anything else, or a colour with no opaque background. */
-export function toHex(color: unknown): string | null {
+function toHex(color: unknown): string | null {
   if (typeof color !== "string") return null;
   const match = color.match(/^rgba?\(\s*(\d{1,3})[,\s]+(\d{1,3})[,\s]+(\d{1,3})(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
   if (!match) return null;

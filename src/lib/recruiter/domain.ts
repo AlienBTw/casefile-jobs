@@ -100,7 +100,7 @@ export function apexDomainOf(host: string): string {
   return clean;
 }
 
-export function isFreemailHost(host: string): boolean {
+function isFreemailHost(host: string): boolean {
   return FREEMAIL_HOSTS.has(host);
 }
 

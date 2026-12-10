@@ -13,7 +13,7 @@
  * and capped at MAX_CONTACTS.
  */
 
-export type ExtractContact = {
+type ExtractContact = {
   name: string;
   email: string;
   role: string;

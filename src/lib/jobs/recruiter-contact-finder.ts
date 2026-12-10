@@ -13,7 +13,7 @@ import { loadSettings } from "@/lib/settings-data";
 import { RECRUITER_STEPS } from "./application-steps";
 import { defineJob } from "./runner";
 
-export const foundContactSchema = z.object({
+const foundContactSchema = z.object({
   name: z.string(),
   role: z.string(),
   email: z.string(),

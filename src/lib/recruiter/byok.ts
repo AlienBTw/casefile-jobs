@@ -12,7 +12,7 @@ import { normaliseEmail } from "./find-contacts";
  * mixed_people/api_search); never scrapes behind logins.
  */
 
-export type ByokContact = {
+type ByokContact = {
   name: string;
   role: string;
   email: string;
