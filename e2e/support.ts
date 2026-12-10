@@ -65,6 +65,8 @@ export function appEnv(): Record<string, string> {
     // A production server, so it would ask the project's backend for its notices (E18).
     DOSSIER_API_URL: `http://localhost:${FAKE_JOBS_PORT}/v1`,
     PORT: String(APP_PORT),
+    // Same zone as the browser (playwright.config.ts), so server-rendered times agree.
+    TZ: "UTC",
   };
 }
 
