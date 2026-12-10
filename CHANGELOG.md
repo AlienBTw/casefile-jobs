@@ -13,6 +13,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 
 ### Changed
 - **ESLint 10**: upgraded from ESLint 9.39.5, the last 9.x release, which `yarn npm audit` flagged as deprecated. The repository lints clean, and the bundled React, TypeScript, Next.js and jsx-a11y rules and the `skipDuplicates` rule still report violations. `eslint-config-next` 16.4.6 still lists ESLint 9 in some bundled plugins' peer ranges, so `yarn install` prints peer-dependency warnings; they are harmless.
+- **Third-party notices**: `THIRD_PARTY_NOTICES.md` follows the ESLint 10 dependency changes (32 package versions out, 27 in, all permissively licensed) and the license counts are recomputed.
 - **Dead code**: removed `export` from 27 symbols that only their own file uses, and deleted the unused `USAGE_PING_HOST` and `scopeList`. No behaviour changes.
 
 ### Fixed
