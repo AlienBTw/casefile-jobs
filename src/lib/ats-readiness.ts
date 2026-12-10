@@ -20,8 +20,8 @@ import { bulletLines, isBulletUnit, isVerbatimUnit } from "@/lib/unit-text";
 import { contactHref, validateProfileLinkUrl } from "@/lib/web-link";
 
 export type AtsSeverity = "pass" | "info" | "warning" | "error";
-export type AtsCategory = "contact" | "headings" | "dates" | "layout" | "acronyms" | "keywords" | "content";
-export type AtsFindingOwner = "ai" | "user" | "layout";
+type AtsCategory = "contact" | "headings" | "dates" | "layout" | "acronyms" | "keywords" | "content";
+type AtsFindingOwner = "ai" | "user" | "layout";
 
 export type AtsFinding = {
   id: string;
@@ -42,14 +42,14 @@ export type AtsFinding = {
   autoFixable?: boolean;
 };
 
-export type AtsKeywordItem = {
+type AtsKeywordItem = {
   term: string;
   matched: boolean;
   supportedByProfile: boolean;
   source?: string;
 };
 
-export type AtsKeywordCoverage = {
+type AtsKeywordCoverage = {
   targetLabel: string;
   matched: AtsKeywordItem[];
   missingSupported: AtsKeywordItem[];
@@ -58,7 +58,7 @@ export type AtsKeywordCoverage = {
   total: number;
 };
 
-export type AtsAcronymHint = {
+type AtsAcronymHint = {
   acronym: string;
   longForm: string;
   missing: "acronym" | "long-form";

@@ -55,7 +55,7 @@ export type AgentCandidateView = {
   why?: string;
 };
 
-export type SearchWatermarkView = { portal: string; name: string; at: string };
+type SearchWatermarkView = { portal: string; name: string; at: string };
 
 export type AgentView = {
   /** Recurring search collection, including disabled searches, in run order. */
