@@ -3,6 +3,11 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { configDefaults, defineConfig } from "vitest/config";
 
+// The tests' expected times ("Next run 08:00", "Wed 21 Oct, 08:00 (UTC)") are
+// written for UTC. Set before any worker starts, so each inherits it, and a run
+// on a machine in another zone gives the same answers as CI.
+process.env.TZ = "UTC";
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
