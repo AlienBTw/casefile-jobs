@@ -5,16 +5,16 @@ All third-party components remain under their respective licenses and copyrights
 
 ## License Summary (npm dependencies — app and desktop)
 
-Total resolved package versions: **956**
+Total resolved package versions: **961**
 
 | License | Count |
 |---|---:|
-| MIT | 742 |
+| MIT | 746 |
 | ISC | 76 |
-| Apache-2.0 | 60 |
+| Apache-2.0 | 59 |
 | BSD-2-Clause | 27 |
 | BSD-3-Clause | 16 |
-| BlueOak-1.0.0 | 9 |
+| BlueOak-1.0.0 | 11 |
 | MPL-2.0 | 5 |
 | Unlicense | 3 |
 | 0BSD | 2 |
@@ -106,6 +106,8 @@ Total resolved package versions: **956**
 | @babel/traverse | 7.29.8 | MIT | app |
 | @babel/types | 7.29.8 | MIT | app |
 | @bcoe/v8-coverage | 1.0.2 | MIT | app |
+| @cacheable/memory | 2.2.0 | MIT | app |
+| @cacheable/utils | 2.5.0 | MIT | app |
 | @dnd-kit/accessibility | 3.1.1 | MIT | app |
 | @dnd-kit/core | 6.3.1 | MIT | app |
 | @dnd-kit/sortable | 10.0.0 | MIT | app |
@@ -129,13 +131,11 @@ Total resolved package versions: **956**
 | @eslint-community/eslint-utils | 4.10.1 | MIT | app |
 | @eslint-community/eslint-utils | 4.9.1 | MIT | app |
 | @eslint-community/regexpp | 4.12.2 | MIT | app |
-| @eslint/config-array | 0.21.2 | Apache-2.0 | app |
-| @eslint/config-helpers | 0.4.2 | Apache-2.0 | app |
-| @eslint/core | 0.17.0 | Apache-2.0 | app |
-| @eslint/eslintrc | 3.3.7 | MIT | app |
-| @eslint/js | 9.39.5 | MIT | app |
-| @eslint/object-schema | 2.1.7 | Apache-2.0 | app |
-| @eslint/plugin-kit | 0.4.1 | Apache-2.0 | app |
+| @eslint/config-array | 0.23.7 | Apache-2.0 | app |
+| @eslint/config-helpers | 0.7.0 | Apache-2.0 | app |
+| @eslint/core | 1.2.1 | Apache-2.0 | app |
+| @eslint/object-schema | 3.0.5 | Apache-2.0 | app |
+| @eslint/plugin-kit | 0.7.3 | Apache-2.0 | app |
 | @exodus/bytes | 1.16.0 | MIT | app |
 | @floating-ui/core | 1.8.0 | MIT | app |
 | @floating-ui/dom | 1.8.0 | MIT | app |
@@ -149,11 +149,14 @@ Total resolved package versions: **956**
 | @img/colour | 1.1.0 | MIT | app |
 | @img/sharp-win32-x64 | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later | app |
 | @isaacs/fs-minipass | 4.0.1 | ISC | app, desktop |
+| @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0 | app |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | app |
 | @jridgewell/remapping | 2.3.5 | MIT | app |
 | @jridgewell/resolve-uri | 3.1.2 | MIT | app |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | app |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | app |
+| @keyv/bigmap | 1.3.1 | MIT | app |
+| @keyv/serialize | 1.1.1 | MIT | app |
 | @malept/cross-spawn-promise | 2.0.0 | Apache-2.0 | desktop |
 | @malept/flatpak-bundler | 0.4.0 | MIT | desktop |
 | @modelcontextprotocol/core | 2.4.0 | Apache-2.0 | app |
@@ -297,6 +300,8 @@ Total resolved package versions: **956**
 | @types/d3-time-format | 2.1.0 | MIT | app |
 | @types/debug | 4.1.13 | MIT | desktop |
 | @types/deep-eql | 4.0.2 | MIT | app |
+| @types/esrecurse | 4.3.1 | MIT | app |
+| @types/estree | 1.0.11 | MIT | app |
 | @types/estree | 1.0.9 | MIT | app |
 | @types/fs-extra | 9.0.13 | MIT | desktop |
 | @types/geojson | 7946.0.16 | MIT | app |
@@ -345,17 +350,17 @@ Total resolved package versions: **956**
 | @xmldom/xmldom | 0.9.12 | MIT | desktop |
 | abbrev | 4.0.0 | ISC | desktop |
 | abbrev | 5.0.0 | ISC | app |
-| acorn | 8.18.0 | MIT | app |
+| acorn | 8.19.0 | MIT | app |
 | acorn-jsx | 5.3.2 | MIT | app |
 | agent-base | 7.1.4 | MIT | desktop |
 | ajv | 6.15.0 | MIT | app |
 | ajv | 8.20.0 | MIT | app, desktop |
 | ansi-regex | 5.0.1 | MIT | app, desktop |
-| ansi-styles | 4.3.0 | MIT | app, desktop |
+| ansi-styles | 4.3.0 | MIT | desktop |
 | ansi-styles | 5.2.0 | MIT | app |
 | app-builder-lib | 26.18.1 | MIT | desktop |
 | argparse | 1.0.10 | MIT | app |
-| argparse | 2.0.1 | Python-2.0 | app, desktop |
+| argparse | 2.0.1 | Python-2.0 | desktop |
 | aria-hidden | 1.2.6 | MIT | app |
 | aria-query | 5.3.0 | Apache-2.0 | app |
 | aria-query | 5.3.2 | Apache-2.0 | app |
@@ -399,6 +404,7 @@ Total resolved package versions: **956**
 | brace-expansion | 1.1.21 | MIT | app, desktop |
 | brace-expansion | 2.1.7 | MIT | desktop |
 | brace-expansion | 5.0.12 | MIT | app, desktop |
+| brace-expansion | 5.1.4 | MIT | app |
 | braces | 3.0.3 | MIT | app |
 | browserslist | 4.29.1 | MIT | app |
 | buffer | 5.7.1 | MIT | app |
@@ -407,15 +413,15 @@ Total resolved package versions: **956**
 | builder-util-runtime | 9.7.1 | MIT | desktop |
 | bytestreamjs | 2.0.1 | BSD-3-Clause | desktop |
 | c12 | 3.3.4 | MIT | app |
+| cacheable | 2.5.0 | MIT | app |
 | cacheable-lookup | 5.0.4 | MIT | desktop |
 | cacheable-request | 7.0.4 | MIT | desktop |
 | call-bind | 1.0.9 | MIT | app |
 | call-bind-apply-helpers | 1.0.2 | MIT | app, desktop |
 | call-bound | 1.0.4 | MIT | app |
-| callsites | 3.1.0 | MIT | app |
 | caniuse-lite | 1.0.30001812 | CC-BY-4.0 | app |
 | chai | 6.3.0 | MIT | app |
-| chalk | 4.1.2 | MIT | app, desktop |
+| chalk | 4.1.2 | MIT | desktop |
 | chokidar | 5.0.0 | MIT | app |
 | chownr | 1.1.4 | ISC | app |
 | chownr | 3.0.0 | BlueOak-1.0.0 | app, desktop |
@@ -426,8 +432,8 @@ Total resolved package versions: **956**
 | client-only | 0.0.1 | MIT | app |
 | cliui | 8.0.1 | ISC | desktop |
 | clone-response | 1.0.3 | MIT | desktop |
-| color-convert | 2.0.1 | MIT | app, desktop |
-| color-name | 1.1.4 | MIT | app, desktop |
+| color-convert | 2.0.1 | MIT | desktop |
+| color-name | 1.1.4 | MIT | desktop |
 | combined-stream | 1.0.8 | MIT | desktop |
 | commander | 5.1.0 | MIT | desktop |
 | compare-version | 0.1.2 | MIT | desktop |
@@ -526,7 +532,7 @@ Total resolved package versions: **956**
 | esbuild | 0.28.2 | MIT | app |
 | escalade | 3.2.0 | MIT | app, desktop |
 | escape-string-regexp | 4.0.0 | MIT | app, desktop |
-| eslint | 9.39.5 | MIT | app |
+| eslint | 10.16.0 | MIT | app |
 | eslint-config-next | 16.4.6 | MIT | app |
 | eslint-import-resolver-node | 0.3.10 | MIT | app |
 | eslint-import-resolver-typescript | 3.10.1 | ISC | app |
@@ -535,11 +541,10 @@ Total resolved package versions: **956**
 | eslint-plugin-jsx-a11y | 6.10.2 | MIT | app |
 | eslint-plugin-react | 7.37.5 | MIT | app |
 | eslint-plugin-react-hooks | 7.1.1 | MIT | app |
-| eslint-scope | 8.4.0 | BSD-2-Clause | app |
+| eslint-scope | 9.1.2 | BSD-2-Clause | app |
 | eslint-visitor-keys | 3.4.3 | Apache-2.0 | app |
-| eslint-visitor-keys | 4.2.1 | Apache-2.0 | app |
 | eslint-visitor-keys | 5.0.1 | Apache-2.0 | app |
-| espree | 10.4.0 | BSD-2-Clause | app |
+| espree | 11.2.0 | BSD-2-Clause | app |
 | esquery | 1.7.0 | BSD-3-Clause | app |
 | esrecurse | 4.3.0 | BSD-2-Clause | app |
 | estraverse | 5.3.0 | BSD-2-Clause | app |
@@ -562,14 +567,14 @@ Total resolved package versions: **956**
 | fd-package-json | 2.0.0 | MIT | app |
 | fdir | 6.5.0 | MIT | app, desktop |
 | fflate | 0.8.3 | MIT | app |
-| file-entry-cache | 8.0.0 | MIT | app |
+| file-entry-cache | 11.1.5 | MIT | app |
 | file-uri-to-path | 1.0.0 | MIT | app |
 | filelist | 1.0.6 | Apache-2.0 | desktop |
 | fill-range | 7.1.1 | MIT | app |
 | find-my-way | 9.7.0 | MIT | app |
 | find-up | 5.0.0 | MIT | app |
-| flat-cache | 4.0.1 | MIT | app |
-| flatted | 3.4.4 | ISC | app |
+| flat-cache | 6.1.23 | MIT | app |
+| flatted | 3.6.1 | ISC | app |
 | for-each | 0.3.5 | MIT | app |
 | foreground-child | 3.3.1 | ISC | app |
 | form-data | 4.0.6 | MIT | desktop |
@@ -601,7 +606,6 @@ Total resolved package versions: **956**
 | glob-parent | 5.1.2 | ISC | app |
 | glob-parent | 6.0.2 | ISC | app |
 | global-agent | 3.0.0 | BSD-3-Clause | desktop |
-| globals | 14.0.0 | MIT | app |
 | globals | 16.4.0 | MIT | app |
 | globalthis | 1.0.4 | MIT | app, desktop |
 | gopd | 1.2.0 | MIT | app, desktop |
@@ -610,14 +614,17 @@ Total resolved package versions: **956**
 | grammex | 3.1.13 | MIT | app |
 | graphmatch | 1.1.1 | MIT | app |
 | has-bigints | 1.1.0 | MIT | app |
-| has-flag | 4.0.0 | MIT | app, desktop |
+| has-flag | 4.0.0 | MIT | desktop |
 | has-property-descriptors | 1.0.2 | MIT | app, desktop |
 | has-proto | 1.2.0 | MIT | app |
 | has-symbols | 1.1.0 | MIT | app, desktop |
 | has-tostringtag | 1.0.2 | MIT | app, desktop |
+| hashery | 1.5.1 | MIT | app |
 | hasown | 2.0.4 | MIT | app, desktop |
 | hermes-estree | 0.25.1 | MIT | app |
 | hermes-parser | 0.25.1 | MIT | app |
+| hookified | 1.15.1 | MIT | app |
+| hookified | 2.2.0 | MIT | app |
 | hosted-git-info | 4.1.0 | ISC | desktop |
 | html-encoding-sniffer | 7.0.0 | MIT | app |
 | http-cache-semantics | 4.3.0 | BSD-2-Clause | desktop |
@@ -629,7 +636,6 @@ Total resolved package versions: **956**
 | ignore | 5.3.2 | MIT | app |
 | ignore | 7.0.10 | MIT | app |
 | immediate | 3.0.6 | MIT | app |
-| import-fresh | 3.3.1 | MIT | app |
 | imurmurhash | 0.1.4 | MIT | app |
 | indent-string | 4.0.0 | MIT | app |
 | inflight | 1.0.6 | ISC | desktop |
@@ -683,10 +689,10 @@ Total resolved package versions: **956**
 | jose | 6.2.17 | MIT | app |
 | js-tokens | 10.0.0 | MIT | app |
 | js-tokens | 4.0.0 | MIT | app |
-| js-yaml | 4.3.2 | MIT | app, desktop |
+| js-yaml | 4.3.2 | MIT | desktop |
 | jsdom | 31.0.1 | MIT | app |
 | jsesc | 3.1.0 | MIT | app |
-| json-buffer | 3.0.1 | MIT | app, desktop |
+| json-buffer | 3.0.1 | MIT | desktop |
 | json-schema-to-ts | 3.1.1 | MIT | app |
 | json-schema-traverse | 0.4.1 | MIT | app |
 | json-schema-traverse | 1.0.0 | MIT | app, desktop |
@@ -698,7 +704,8 @@ Total resolved package versions: **956**
 | jsonfile | 6.2.1 | MIT | desktop |
 | jsx-ast-utils | 3.3.5 | MIT | app |
 | jszip | 3.10.2 | (MIT OR GPL-3.0-or-later) | app |
-| keyv | 4.5.4 | MIT | app, desktop |
+| keyv | 4.5.4 | MIT | desktop |
+| keyv | 5.6.0 | MIT | app |
 | knip | 6.45.1 | ISC | app |
 | language-subtag-registry | 0.3.23 | CC0-1.0 | app |
 | language-tags | 1.0.9 | MIT | app |
@@ -709,7 +716,6 @@ Total resolved package versions: **956**
 | lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 | app |
 | locate-path | 6.0.0 | MIT | app |
 | lodash | 4.18.1 | MIT | app, desktop |
-| lodash.merge | 4.6.2 | MIT | app |
 | long | 5.3.2 | Apache-2.0 | app |
 | loose-envify | 1.4.0 | MIT | app |
 | lop | 0.4.2 | BSD-2-Clause | app |
@@ -735,6 +741,7 @@ Total resolved package versions: **956**
 | mimic-response | 3.1.0 | MIT | app, desktop |
 | min-indent | 1.0.1 | MIT | app |
 | minimatch | 10.2.6 | BlueOak-1.0.0 | app, desktop |
+| minimatch | 11.0.12 | BlueOak-1.0.0 | app |
 | minimatch | 3.1.5 | ISC | app, desktop |
 | minimatch | 5.1.9 | ISC | desktop |
 | minimatch | 9.0.9 | ISC | desktop |
@@ -788,7 +795,6 @@ Total resolved package versions: **956**
 | p-locate | 5.0.0 | MIT | app |
 | package-manager-detector | 1.9.0 | MIT | app |
 | pako | 1.0.11 | (MIT AND Zlib) | app |
-| parent-module | 1.0.1 | MIT | app |
 | parse5 | 8.0.1 | MIT | app |
 | parse5 | 8.1.1 | MIT | app |
 | parse5-parser-stream | 8.1.1 | MIT | app |
@@ -845,6 +851,7 @@ Total resolved package versions: **956**
 | pure-rand | 6.1.0 | MIT | app |
 | pvtsutils | 1.3.6 | MIT | desktop |
 | pvutils | 1.2.0 | MIT | desktop |
+| qified | 0.10.1 | MIT | app |
 | queue-microtask | 1.2.3 | MIT | app |
 | quick-lru | 5.1.1 | MIT | desktop |
 | radix-ui | 1.8.1 | MIT | app |
@@ -870,7 +877,6 @@ Total resolved package versions: **956**
 | resedit | 1.7.2 | MIT | desktop |
 | resolve | 2.0.0-next.7 | MIT | app |
 | resolve-alpn | 1.2.1 | MIT | desktop |
-| resolve-from | 4.0.0 | MIT | app |
 | resolve-pkg-maps | 1.0.0 | MIT | app |
 | responselike | 2.0.1 | MIT | desktop |
 | ret | 0.5.0 | MIT | app |
@@ -942,11 +948,10 @@ Total resolved package versions: **956**
 | strip-bom | 3.0.0 | MIT | app |
 | strip-indent | 3.0.0 | MIT | app |
 | strip-json-comments | 2.0.1 | MIT | app |
-| strip-json-comments | 3.1.1 | MIT | app |
 | strip-json-comments | 5.0.3 | MIT | app |
 | styled-jsx | 5.1.6 | MIT | app |
 | sumchecker | 3.0.1 | Apache-2.0 | desktop |
-| supports-color | 7.2.0 | MIT | app, desktop |
+| supports-color | 7.2.0 | MIT | desktop |
 | supports-preserve-symlinks-flag | 1.0.0 | MIT | app |
 | tailwindcss | 4.3.5 | MIT | app |
 | tapable | 2.3.3 | MIT | app |
