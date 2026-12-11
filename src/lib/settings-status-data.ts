@@ -25,6 +25,7 @@ import { scoringProblem } from "@/lib/scoring";
 import { loadScoringConfig } from "@/lib/scoring/config";
 import { SCORER_INFO } from "@/lib/scoring/scorers";
 import type { AgentRun, AiTest, SettingsData } from "@/lib/settings";
+import { connectorSince } from "@/lib/connector/oauth";
 import { loadSettings } from "@/lib/settings-data";
 import { googleView, whenRan } from "@/lib/settings-views";
 import { settingsStatus, type SettingsStatus, type StatusInputs } from "@/lib/settings-status";
@@ -170,7 +171,7 @@ export async function loadSettingsStatus(now = new Date()): Promise<SettingsStat
     recruiter: { hunter: recruiterKeys.hunter === "set", apollo: recruiterKeys.apollo === "set", savedCount: savedContacts },
     google,
     notifications: { channels: channels.map((channel) => ({ name: channel.name, summary: channel.summary, paused: channel.pausedAt !== null })), lastSent: deliveries[0] ? `${deliveries[0].event}, ${deliveries[0].when}` : null },
-    connector: { on: settings.connectorEnabledAt !== null },
+    connector: { on: (await connectorSince()) !== null },
     data: {
       nightly: settings.nightlyBackup,
       retentionDays: env.DOSSIER_BACKUP_RETENTION_DAYS,

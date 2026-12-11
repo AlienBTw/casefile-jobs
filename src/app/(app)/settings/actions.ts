@@ -26,7 +26,8 @@ import { listEntries } from "@/lib/portals/list-field";
 import { cancelJob, startJob } from "@/lib/jobs/runner";
 import { checkForUpdate } from "@/lib/update-check";
 import { parseGrantChoice } from "@/lib/connector/grant";
-import { disconnectConnectorApp as revokeConnectorApp, limitConnectorProfiles, listConnectedApps, redirectProblem } from "@/lib/connector/oauth";
+import { connectorSince, disconnectConnectorApp as revokeConnectorApp, limitConnectorProfiles, listConnectedApps, redirectProblem } from "@/lib/connector/oauth";
+import { isDesktopApp } from "@/lib/desktop";
 import { listProfiles } from "@/lib/profiles";
 import { countTailoredDocuments, deleteAllDownloads, zipPdfsJob } from "@/lib/jobs/zip-pdfs";
 import { deleteAllProfileDocuments } from "@/lib/profile-documents/storage";
@@ -565,13 +566,14 @@ export const checkUpdates = action(z.object({}), async () => {
 
 /** Turns the MCP connector on, or off, which closes its addresses and signs every app out. */
 export const setConnector = action(z.object({ on: z.boolean() }), async ({ on }) => {
+  if (!on && isDesktopApp()) throw new ActionError("In the desktop app the connector is always on. Use Disconnect all apps to sign every app out.");
   await saveSettings({ connectorEnabledAt: on ? new Date().toISOString() : null });
   return { on };
 });
 
 /** "Disconnect all apps": the connector stays on, but Claude and every other app have to connect again. */
 export const disconnectApps = action(z.object({}), async (_input, { toast }) => {
-  if (!(await loadSettings()).connectorEnabledAt) throw new ActionError("The MCP connector is off already.");
+  if (!(await connectorSince())) throw new ActionError("The MCP connector is off already.");
   await saveSettings({ connectorEnabledAt: new Date().toISOString() });
   toast("Every app is disconnected. Connect again from an app to use Casefile Jobs there.");
   return null;

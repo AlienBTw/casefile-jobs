@@ -15,7 +15,7 @@ import { formatDateTime } from "@/lib/dates";
 import { providerOption } from "@/lib/ai/provider-options";
 import { lastNightlyBackup } from "@/lib/backup-schedule";
 import { backupsDir } from "@/lib/backups";
-import { listConnectedApps, mcpUrl } from "@/lib/connector/oauth";
+import { connectorSince, listConnectedApps, mcpUrl } from "@/lib/connector/oauth";
 import { exportFileName } from "@/lib/data-export";
 import { isSqliteUrl } from "@/lib/database";
 import { env } from "@/lib/env";
@@ -266,7 +266,7 @@ async function jobSearchViewWithUpdates() {
 }
 
 async function connectorSectionView(settings: Awaited<ReturnType<typeof loadSettings>>) {
-  const on = settings.connectorEnabledAt !== null;
+  const on = (await connectorSince()) !== null;
   const profiles = on ? await listProfiles() : [];
   const apps = on ? await listConnectedApps(profiles.map((profile) => profile.id)) : [];
   return (
