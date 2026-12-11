@@ -2,7 +2,7 @@
   "name": "casefile-jobs-desktop",
   "productName": "Casefile Jobs",
   "desktopName": "casefile-jobs-desktop.desktop",
-  "version": "1.16.2",
+  "version": "1.16.3",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Casefile Jobs as a desktop app",
