@@ -356,6 +356,16 @@ With an SQLite `DATABASE_URL`, they run against the file next to it with `_test`
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, type-check and tests with coverage, with a Postgres service for the database tests (then runs those again on SQLite), on release branches (`release/1.12.0`), when one is pushed and on each push after that, and shows the coverage in the job summary. A newer push to the same branch cancels the run it replaces. Nothing else runs them: pull requests aren't checked, so run the checks yourself before you open one. The public repository has no release branches: `image.yml` runs the same jobs there after each merge or publish to `main`, before it builds the image. The coverage thresholds in `vitest.config.mts` ratchet: they sit a few points below the coverage when they were set, and CI fails if coverage drops below them. Raise them when you add tests.
 
+### Blocking AI co-author trailers
+
+`.github/workflows/no-ai-coauthors.yml` runs `scripts/check-no-ai-coauthors.sh` on pull requests and pushes to `main`, `develop`, and `release/**`, failing if any commit has an AI `Co-authored-by:` / `Made-with:` trailer, author, or committer matching `claude|anthropic|cursor|cursoragent`. To strip matching trailers automatically on local commits (human co-authors are kept), opt in once:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The local hook only runs on local commits; server-side Cursor cloud-agent commits are caught by the CI check. Run the guard tests with `bash scripts/check-no-ai-coauthors.test.sh`.
+
 ### End-to-end tests
 
 [Playwright](https://playwright.dev) tests in `e2e/` click through the main flows in headless Chromium: signing in, the profile, the theme builder and PDFs, finding a job and applying from it, a new application, refining and undoing, the application email, the board and table, the dashboard, and export, delete and import. `e2e/accessibility.spec.ts` runs [axe](https://github.com/dequelabs/axe-core) on every screen and its open menus and dialogs (no serious or critical WCAG 2.2 AA violations allowed) and checks where keyboard focus goes. They run against a production build, on the standalone server the image uses, so build first:

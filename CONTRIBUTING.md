@@ -41,6 +41,7 @@ I review every pull request myself, and I don't accept bloated code. Before you 
 - **Cut what the change doesn't need:** helpers nothing uses, options nobody asked for, checks for cases that can't happen, comments that repeat the code. Leave out files that aren't part of the change; your editor's and tools' settings belong in your global gitignore, not the project's.
 - **Make one change per pull request,** on top of `main`, not on top of another open pull request.
 - **Run the checks** ([Tests and checks](DEVELOPMENT.md#tests-and-checks)) and say what you tested and what you didn't.
+- **Keep AI tool trailers out of commits:** CI (`no-ai-coauthors.yml`) fails on `Co-authored-by:` or `Made-with:` trailers, authors, or committers referencing Claude, Anthropic, or Cursor. To strip those trailers automatically from local commits, enable the repo hook once: `git config core.hooksPath .githooks` (human co-authors are kept; server-side Cursor cloud-agent commits are caught by CI).
 
 ## What happens to your pull request
 
