@@ -5,11 +5,11 @@ All third-party components remain under their respective licenses and copyrights
 
 ## License Summary (npm dependencies — app and desktop)
 
-Total resolved package versions: **961**
+Total resolved package versions: **966**
 
 | License | Count |
 |---|---:|
-| MIT | 746 |
+| MIT | 751 |
 | ISC | 76 |
 | Apache-2.0 | 59 |
 | BSD-2-Clause | 27 |
@@ -410,6 +410,7 @@ Total resolved package versions: **961**
 | buffer | 5.7.1 | MIT | app |
 | buffer-from | 1.1.2 | MIT | desktop |
 | builder-util | 26.18.1 | MIT | desktop |
+| builder-util-runtime | 9.7.0 | MIT | desktop |
 | builder-util-runtime | 9.7.1 | MIT | desktop |
 | bytestreamjs | 2.0.1 | BSD-3-Clause | desktop |
 | c12 | 3.3.4 | MIT | app |
@@ -506,6 +507,7 @@ Total resolved package versions: **961**
 | electron-builder | 26.18.1 | MIT | desktop |
 | electron-publish | 26.18.1 | MIT | desktop |
 | electron-to-chromium | 1.5.439 | ISC | app |
+| electron-updater | 6.8.11 | MIT | desktop |
 | elkjs | 0.11.1 | EPL-2.0 | app |
 | emoji-regex | 8.0.0 | MIT | desktop |
 | emoji-regex | 9.2.2 | MIT | app |
@@ -716,6 +718,8 @@ Total resolved package versions: **961**
 | lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 | app |
 | locate-path | 6.0.0 | MIT | app |
 | lodash | 4.18.1 | MIT | app, desktop |
+| lodash.escaperegexp | 4.1.2 | MIT | desktop |
+| lodash.isequal | 4.5.0 | MIT | desktop |
 | long | 5.3.2 | Apache-2.0 | app |
 | loose-envify | 1.4.0 | MIT | app |
 | lop | 0.4.2 | BSD-2-Clause | app |
@@ -960,6 +964,7 @@ Total resolved package versions: **961**
 | tar-stream | 2.2.0 | MIT | app |
 | temp-file | 3.4.0 | MIT | desktop |
 | tiny-async-pool | 1.3.0 | MIT | desktop |
+| tiny-typed-emitter | 2.1.0 | MIT | desktop |
 | tinybench | 6.2.2 | MIT | app |
 | tinyexec | 1.3.1 | MIT | app |
 | tinyglobby | 0.2.17 | MIT | app, desktop |

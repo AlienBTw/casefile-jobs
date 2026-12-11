@@ -91,6 +91,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         update={updateNotice(settings)}
         currentVersion={appVersion}
         desktop={isDesktopApp()}
+        platform={isDesktopApp() ? process.platform : null}
         collapsed={parseSidebarCollapsed(jar.get(SIDEBAR_COOKIE)?.value)}
         applicationCollapsed={parseApplicationSidebarCollapsed(jar.get(APPLICATION_SIDEBAR_COOKIE)?.value)}
         counts={{ ...(waiting > 0 ? { "/inbox": waiting } : {}), ...(agent > 0 ? { "/agent": agent } : {}) }}

@@ -189,7 +189,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         <AboutSection
           facts={await aboutFacts()}
           usagePing={await usagePingView()}
-          updates={{ daily: settings.updateCheck, available: availableUpdate(settings) }}
+          updates={{ daily: settings.updateCheck, beta: settings.updateChannel === "beta", available: availableUpdate(settings) }}
         />
       )}
     </SettingsScreen>

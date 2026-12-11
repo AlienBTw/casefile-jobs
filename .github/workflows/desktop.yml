@@ -100,6 +100,17 @@ jobs:
           docker run --rm --security-opt seccomp=unconfined -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD:/repo" -w /repo/desktop "$BUILDER" \
             sh -c 'mkdir -p /tmp/home && node node_modules/electron-builder/cli.js --win --x64 --publish never'
 
+      # What the app's updater reads: latest.yml (Windows) and latest-linux.yml, with
+      # block maps. A pre-release makes beta*.yml, which the updater also looks for
+      # as latest*.yml when someone on a finished version tries the beta channel.
+      - name: Update information
+        working-directory: desktop/release
+        run: |
+          [ -f latest.yml ] || { [ -f beta.yml ] && cp beta.yml latest.yml; } || { echo "::error::No latest.yml was made for the Windows installer."; exit 1; }
+          [ -f latest-linux.yml ] || { [ -f beta-linux.yml ] && cp beta-linux.yml latest-linux.yml; } || { echo "::error::No latest-linux.yml was made for the AppImage."; exit 1; }
+          ls -l *.yml
+          ls -l *.blockmap || echo "No block maps; the updater downloads whole files."
+
       - name: Checksums
         working-directory: desktop/release
         run: |
@@ -113,8 +124,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release upload "$TAG" Casefile-Jobs-*.AppImage Casefile-Jobs-*.deb Casefile-Jobs-*.exe SHA256SUMS.txt --clobber
-          gh release edit "$TAG" --draft=false --latest
+          shopt -s nullglob
+          files=(Casefile-Jobs-*.AppImage Casefile-Jobs-*.deb Casefile-Jobs-*.exe Casefile-Jobs-*.blockmap SHA256SUMS.txt latest*.yml beta*.yml)
+          gh release upload "$TAG" "${files[@]}" --clobber
+          # A version with a "-" (1.17.0-beta.1) is a pre-release: it isn't "latest", so the finished-versions check never offers it.
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --draft=false --prerelease ;;
+            *) gh release edit "$TAG" --draft=false --prerelease=false --latest ;;
+          esac
 
       - name: Say what's left when it fails
         if: failure()

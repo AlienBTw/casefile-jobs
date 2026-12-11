@@ -97,6 +97,8 @@ describe("stored settings", () => {
       latestVersionUrl: null,
       updateCheckDay: null,
       updateDismissed: null,
+      latestVersionNotes: null,
+      updateChannel: "stable",
       announcementFeed: null,
       announcementsDismissed: [],
       googleClientId: null,

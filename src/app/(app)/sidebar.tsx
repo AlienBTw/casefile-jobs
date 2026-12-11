@@ -30,6 +30,7 @@ export function Sidebar({
   update,
   currentVersion,
   desktop,
+  platform,
   collapsed,
   applicationCollapsed,
   colorScheme,
@@ -42,6 +43,8 @@ export function Sidebar({
   currentVersion: string;
   /** Running inside the desktop app, on this computer: there's no password, so nothing to sign out of. */
   desktop: boolean;
+  /** The computer's system ("win32", "linux") in the desktop app, which tells the update notice what to offer. */
+  platform?: string | null;
   /** Collapsed to its icons, as last left. */
   collapsed: boolean;
   /** The same on an application's screen, where it starts collapsed (E27-8). */
@@ -87,7 +90,7 @@ export function Sidebar({
 
       {update && (
         <div className="px-2 pb-2 group-data-collapsed/sidebar:px-1">
-          <UpdateNotice release={update} currentVersion={currentVersion} desktop={desktop} />
+          <UpdateNotice release={update} currentVersion={currentVersion} desktop={desktop} platform={platform} />
         </div>
       )}
 

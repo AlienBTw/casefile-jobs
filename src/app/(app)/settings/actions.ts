@@ -28,6 +28,7 @@ import { checkForUpdate } from "@/lib/update-check";
 import { parseGrantChoice } from "@/lib/connector/grant";
 import { connectorSince, disconnectConnectorApp as revokeConnectorApp, limitConnectorProfiles, listConnectedApps, redirectProblem } from "@/lib/connector/oauth";
 import { isDesktopApp } from "@/lib/desktop";
+import { isPrerelease } from "@/lib/releases";
 import { listProfiles } from "@/lib/profiles";
 import { countTailoredDocuments, deleteAllDownloads, zipPdfsJob } from "@/lib/jobs/zip-pdfs";
 import { deleteAllProfileDocuments } from "@/lib/profile-documents/storage";
@@ -448,9 +449,15 @@ export const updateSettings = action(
     nightlyBackup: z.boolean().optional(),
     jobRetentionHours: z.number().refine(isJobRetention).optional(),
     updateCheck: z.boolean().optional(),
+    /** "Include beta versions" in Settings → About. */
+    updateChannel: z.enum(["stable", "beta"]).optional(),
     archiveAfterDays: z.number().refine(isArchiveDays).optional(),
   }),
   async (changes) => {
+    // Back on stable, a pre-release found on the beta channel is no longer an update to offer.
+    if (changes.updateChannel === "stable" && isPrerelease((await loadSettings()).latestVersion ?? "")) {
+      await saveSettings({ latestVersion: null, latestVersionUrl: null, latestVersionNotes: null });
+    }
     await saveSettings(changes);
     return null;
   },

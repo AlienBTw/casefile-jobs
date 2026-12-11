@@ -61,6 +61,8 @@ export const INSTALL_SETTINGS: readonly string[] = [
   "aiTest",
   "updateCheckDay",
   "updateDismissed",
+  "latestVersionNotes",
+  "updateChannel",
   "announcementFeed",
   "announcementsDismissed",
   "googleClientId",

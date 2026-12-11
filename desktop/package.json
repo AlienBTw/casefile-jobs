@@ -2,7 +2,7 @@
   "name": "casefile-jobs-desktop",
   "productName": "Casefile Jobs",
   "desktopName": "casefile-jobs-desktop.desktop",
-  "version": "1.16.3",
+  "version": "1.17.0-beta.1",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Casefile Jobs as a desktop app",
@@ -36,5 +36,8 @@
       "name": "Ahmed Louay Araour (AlienBTw)",
       "url": "https://github.com/AlienBTw"
     }
-  ]
+  ],
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
 }

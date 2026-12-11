@@ -46,6 +46,10 @@ describe("isNewer", () => {
     expect(isNewer("v0.2.0", "0.1.0")).toBe(true);
     expect(isNewer("0.1.0", "0.1.0")).toBe(false);
     expect(isNewer("0.1.0-beta", "0.1.0")).toBe(false);
+    expect(isNewer("0.1.0", "0.1.0-beta")).toBe(true);
+    expect(isNewer("0.2.0-beta.1", "0.1.0")).toBe(true);
+    expect(isNewer("0.2.0-beta.10", "0.2.0-beta.2")).toBe(true);
+    expect(isNewer("0.2.0-beta.2", "0.2.0-beta.2")).toBe(false);
     expect(isNewer("0.0.9", "0.1.0")).toBe(false);
   });
 });
@@ -71,6 +75,53 @@ describe("latestRelease (E10-9)", () => {
     expect(await latestRelease(vi.fn(async () => Promise.reject(new TypeError("fetch failed"))))).toBeNull();
     expect(await latestRelease(answer(200, { tag_name: "v0.2.0" }))).toBeNull();
     expect(await latestRelease(answer(200, { tag_name: "v0.2.0", html_url: "https://example.com/v0.2.0" }))).toBeNull();
+  });
+});
+
+describe("the beta channel", () => {
+  const list = (...releases: { version: string; draft?: boolean; body?: string }[]) =>
+    answer(200, releases.map((release) => ({ tag_name: `v${release.version}`, html_url: page(release.version), draft: release.draft ?? false, body: release.body })));
+
+  it("asks for the list of releases and offers the newest one, a pre-release too", async () => {
+    const fetch = list({ version: "0.2.0" }, { version: "0.3.0-beta.1" }, { version: "0.1.0" });
+    expect(await latestRelease(fetch, undefined, "beta")).toEqual({ version: "0.3.0-beta.1", url: page("0.3.0-beta.1") });
+    expect(fetch.mock.calls[0][0]).toBe("https://api.github.com/repos/AlienBTw/casefile-jobs/releases?per_page=20");
+  });
+
+  it("prefers the finished version over its own pre-release, and never offers a draft", async () => {
+    expect(await latestRelease(list({ version: "0.3.0-beta.2" }, { version: "0.3.0" }), undefined, "beta")).toMatchObject({ version: "0.3.0" });
+    expect(await latestRelease(list({ version: "0.4.0", draft: true }, { version: "0.3.0" }), undefined, "beta")).toMatchObject({ version: "0.3.0" });
+  });
+
+  it("can't tell from an answer that isn't a list", async () => {
+    expect(await latestRelease(answer(200, { tag_name: "v0.2.0", html_url: page("0.2.0") }), undefined, "beta")).toBeNull();
+    expect(await latestRelease(list(), undefined, "beta")).toBeNull();
+  });
+
+  it("is what a check uses once it's chosen in Settings, and the stable channel stays on the latest release", async () => {
+    await saveSettings({ updateChannel: "beta" });
+    const fetch = list({ version: "0.2.0-beta.1" });
+    expect(await checkForUpdate(fetch, "0.1.0")).toMatchObject({ status: "newer", version: "0.2.0-beta.1" });
+    expect(await loadSettings()).toMatchObject({ latestVersion: "0.2.0-beta.1" });
+    await saveSettings({ updateChannel: "stable" });
+    const stable = releaseOf("0.1.5");
+    await checkForUpdate(stable, "0.1.0");
+    expect(stable.mock.calls[0][0]).toContain("/releases/latest");
+  });
+});
+
+describe("a release's notes", () => {
+  it("are kept, trimmed and cut short, and shown by the notice", async () => {
+    const fetch = answer(200, { tag_name: "v0.2.0", html_url: page("0.2.0"), body: `  - Faster search\r\n${"x".repeat(2000)}` });
+    const release = await latestRelease(fetch);
+    expect(release?.notes?.startsWith("- Faster search\nxxx")).toBe(true);
+    expect(release?.notes).toHaveLength(1500);
+    await checkForUpdate(fetch, "0.1.0");
+    expect(updateNotice(await loadSettings(), "0.1.0")?.notes).toHaveLength(1500);
+  });
+
+  it("are left out when there are none", async () => {
+    expect(await latestRelease(answer(200, { tag_name: "v0.2.0", html_url: page("0.2.0"), body: "  " }))).toEqual({ version: "0.2.0", url: page("0.2.0") });
   });
 });
 

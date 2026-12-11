@@ -1,3 +1,4 @@
+import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -8,6 +9,7 @@ import { barColors, fallbackColors, READ_PAGE_COLORS, type BarColors } from "./b
 import { localBundle, LocalServerError, startLocalServer, type LocalProblem, type RunningServer } from "./local-server";
 import { readPreferences, writePreferences, type Preferences } from "./preferences";
 import { startPrintService, type PrintService } from "./print-service";
+import { startUpdater } from "./updater";
 import { googleConnectPath, mayOpenExternally, navigationFor, permissionAllowed, redirectAllowed } from "./window-rules";
 
 // The desktop app: one window with the app's own top bar, and below it either
@@ -50,6 +52,7 @@ let startScreen: StartScreen = { screen: "choose" };
 let preferences: Preferences = { mode: null, serverOrigin: null };
 /** The server on this computer, while it's running. */
 let local: RunningServer | null = null;
+let stopUpdater: () => void = () => {};
 let printService: PrintService | null = null;
 
 const preferencesFile = () => path.join(app.getPath("userData"), "desktop.json");
@@ -175,6 +178,12 @@ function showServer(origin: string, signInToken?: string) {
 }
 
 const logFile = () => path.join(app.getPath("userData"), "logs", "server.log");
+
+/** What the updater says, kept next to the server's log. */
+function logUpdate(message: unknown) {
+  const file = path.join(app.getPath("userData"), "logs", "updater.log");
+  void mkdir(path.dirname(file), { recursive: true }).then(() => appendFile(file, `${new Date().toISOString()} ${String(message)}\n`)).catch(() => {});
+}
 
 /**
  * Opens `next` on the server on this computer in the system browser, signed
@@ -404,6 +413,7 @@ function start() {
   buildMenu();
   createWindow();
   nativeTheme.on("updated", () => void matchBarToPage());
+  stopUpdater = startUpdater({ server: () => local, window: () => window, log: logUpdate });
   if (preferences.mode === "server" && preferences.serverOrigin) showServer(preferences.serverOrigin);
   else if (preferences.mode === "local" && localBundle(RESOURCES)) void openLocal();
   else showStart({ screen: "choose" });
@@ -422,6 +432,7 @@ if (app.requestSingleInstanceLock()) {
   // Closing the window quits, on every system (decided 5 November 2026).
   app.on("window-all-closed", () => app.quit());
   app.on("will-quit", () => {
+    stopUpdater();
     stopLocal();
     printService?.close();
   });

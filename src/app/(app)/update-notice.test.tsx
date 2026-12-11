@@ -42,6 +42,35 @@ describe("UpdateNotice", () => {
     expect(screen.getByRole("button", { name: "Not now" })).toBeVisible();
   });
 
+  it("offers this computer's installer in the desktop app, with its checksums", () => {
+    const base = "https://github.com/AlienBTw/casefile-jobs/releases/download/v1.6.0";
+    const windows = render(<UpdateNotice release={release} currentVersion="1.5.0" desktop platform="win32" />);
+    expect(screen.getByRole("link", { name: "Download 1.6.0 for Windows (opens in your browser)" })).toHaveAttribute("href", `${base}/Casefile-Jobs-1.6.0-win-x64.exe`);
+    expect(screen.getByRole("link", { name: "Checksums (opens in your browser)" })).toHaveAttribute("href", `${base}/SHA256SUMS.txt`);
+    windows.unmount();
+    render(<UpdateNotice release={release} currentVersion="1.5.0" desktop platform="linux" />);
+    expect(screen.getByRole("link", { name: "Download 1.6.0 (AppImage) (opens in your browser)" })).toHaveAttribute("href", `${base}/Casefile-Jobs-1.6.0-linux-x86_64.AppImage`);
+    expect(screen.getByRole("link", { name: ".deb (opens in your browser)" })).toHaveAttribute("href", `${base}/Casefile-Jobs-1.6.0-linux-amd64.deb`);
+  });
+
+  it("gives a server the Docker command to copy, and the desktop app none", async () => {
+    const user = userEvent.setup();
+    const server = renderNotice();
+    expect(screen.getByText("docker compose pull && docker compose up -d")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Copy the Docker update command" }));
+    expect(toast).toHaveBeenCalled();
+    server.unmount();
+    render(<UpdateNotice release={release} currentVersion="1.5.0" desktop />);
+    expect(screen.queryByText("docker compose pull && docker compose up -d")).toBeNull();
+  });
+
+  it("shows what's new in the release when its notes are known", async () => {
+    const user = userEvent.setup();
+    render(<UpdateNotice release={{ ...release, notes: "- Faster search" }} currentVersion="1.5.0" />);
+    await user.click(screen.getByText("What's new in 1.6.0"));
+    expect(screen.getByText("- Faster search")).toBeVisible();
+  });
+
   it("goes with Not now, until the next release, and focus moves on", async () => {
     const user = userEvent.setup();
     renderNotice();
