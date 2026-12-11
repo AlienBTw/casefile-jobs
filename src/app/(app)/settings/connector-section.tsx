@@ -240,18 +240,28 @@ export function ConnectorSection({
         </p>
       )}
 
-      <Card padding="none" className="px-7 py-4">
-        <Toggle
-          label="Let apps connect"
-          description={
-            on
-              ? "On. Apps connect at the address below, once you've signed in to Casefile Jobs and allowed them."
-              : "Off. The connector's addresses aren't open on this server."
-          }
-          checked={on}
-          onCheckedChange={(checked) => void turn(checked)}
-        />
-      </Card>
+      {inDesktopApp ? (
+        <Card className="text-sm text-pretty">
+          <p className="font-medium text-ink">On while the desktop app runs</p>
+          <p className="mt-1 text-muted">
+            Apps on this computer connect at the address below, once you&apos;ve allowed them. Nothing to turn on, and nothing is reachable once you quit
+            the app.
+          </p>
+        </Card>
+      ) : (
+        <Card padding="none" className="px-7 py-4">
+          <Toggle
+            label="Let apps connect"
+            description={
+              on
+                ? "On. Apps connect at the address below, once you've signed in to Casefile Jobs and allowed them."
+                : "Off. The connector's addresses aren't open on this server."
+            }
+            checked={on}
+            onCheckedChange={(checked) => void turn(checked)}
+          />
+        </Card>
+      )}
 
       {on && (
         <>

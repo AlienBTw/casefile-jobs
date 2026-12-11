@@ -9,6 +9,7 @@ import { passwordFingerprint } from "@/lib/auth/session";
 import { fetchClientMetadata } from "@/lib/connector/cimd";
 import { parseStoredGrant } from "@/lib/connector/grant";
 import { lockForTransaction } from "@/lib/db-lock";
+import { isDesktopApp } from "@/lib/desktop";
 import { deriveKey } from "@/lib/keys";
 import { prisma } from "@/lib/prisma";
 import { isPrivateHost } from "@/lib/private-host";
@@ -121,9 +122,16 @@ const AUDIENCE = { client: "dossier-connector-client", code: "dossier-connector-
 type TokenKind = keyof typeof AUDIENCE;
 const key = (kind: TokenKind) => deriveKey(`connector-${kind}`);
 
-/** When the connector was turned on, or Claude last disconnected; null while it's off. */
+/**
+ * Inside the desktop app the connector is always on, as the app's own MCP
+ * server. Until someone disconnects the apps, tokens carry this fixed stamp, so
+ * they outlive a restart.
+ */
+const DESKTOP_SINCE = "2000-01-01T00:00:00.000Z";
+
+/** When the connector was turned on, or Claude last disconnected; null while it's off (never, in the desktop app). */
 export async function connectorSince(): Promise<string | null> {
-  return (await loadSettings()).connectorEnabledAt;
+  return (await loadSettings()).connectorEnabledAt ?? (isDesktopApp() ? DESKTOP_SINCE : null);
 }
 
 /**

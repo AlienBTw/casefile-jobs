@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 
 import { SignJWT } from "jose";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Prisma } from "@/generated/prisma/client";
 import { passwordFingerprint } from "@/lib/auth/session";
+import { env } from "@/lib/env";
 import { deriveKey } from "@/lib/keys";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID, testsUseSqlite } from "@/test/db";
 
-import { challengeOf, connectorRefreshBarrier, currentFamilyGrant, disconnectConnectorApp, exchangeCode, issueCode, limitConnectorProfiles, listConnectedApps, OAuthError, refresh, registerClient, verifyAccessToken } from "./oauth";
+import { challengeOf, connectorRefreshBarrier, connectorSince, currentFamilyGrant, disconnectConnectorApp, exchangeCode, issueCode, limitConnectorProfiles, listConnectedApps, OAuthError, refresh, registerClient, verifyAccessToken } from "./oauth";
 
 // Authorization codes against the real database: the unique jti insert is what
 // makes a second exchange, including a concurrent one, lose.
@@ -324,5 +325,44 @@ describe("connector profile grants on the refresh token", () => {
     expect(await verifyAccessToken(other.tokens.access_token)).not.toBeNull();
     expect(await disconnectConnectorApp(target.familyId)).toEqual({ ok: false, error: "That app is not connected." });
     expect(await disconnectConnectorApp("missing-family")).toEqual({ ok: false, error: "That app is not connected." });
+  });
+});
+
+describe("the connector in the desktop app", () => {
+  const desktop = env as { DOSSIER_DESKTOP_TOKEN?: string };
+  afterEach(() => {
+    delete desktop.DOSSIER_DESKTOP_TOKEN;
+  });
+
+  it("is on without anyone turning it on, and its tokens survive a restart", async () => {
+    await saveSettings({ connectorEnabledAt: null });
+    expect(await connectorSince()).toBeNull();
+
+    desktop.DOSSIER_DESKTOP_TOKEN = "launch-token";
+    const since = await connectorSince();
+    expect(since).not.toBeNull();
+    const { tokens } = await signInWith();
+    expect(await verifyAccessToken(tokens.access_token)).not.toBeNull();
+
+    // The next launch has another desktop token, and the same stamp.
+    desktop.DOSSIER_DESKTOP_TOKEN = "another-launch-token";
+    expect(await connectorSince()).toBe(since);
+    expect(await verifyAccessToken(tokens.access_token)).not.toBeNull();
+  });
+
+  it("signs apps out when they are disconnected, and stays on", async () => {
+    await saveSettings({ connectorEnabledAt: null });
+    desktop.DOSSIER_DESKTOP_TOKEN = "launch-token";
+    const { tokens } = await signInWith();
+    const since = await connectorSince();
+
+    await saveSettings({ connectorEnabledAt: new Date().toISOString() });
+    expect(await connectorSince()).not.toBe(since);
+    expect(await verifyAccessToken(tokens.access_token)).toBeNull();
+  });
+
+  it("stays off on a server the desktop app didn't start", async () => {
+    await saveSettings({ connectorEnabledAt: null });
+    expect(await connectorSince()).toBeNull();
   });
 });

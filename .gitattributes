@@ -1,3 +1,5 @@
-# Keep generated JSON schema and test snapshots with LF line endings across platforms.
+# Keep generated JSON schema, test snapshots, shell scripts, and git hooks with LF line endings across platforms.
 src/lib/portals/portal-config.schema.json text eol=lf
 *.snap text eol=lf
+*.sh text eol=lf
+.githooks/* text eol=lf

@@ -9,6 +9,13 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [1.16.3] - 2026-12-11
+
+### Changed
+
+- In the desktop app, the MCP connector is on while the app runs. Settings → MCP connector shows it as on and no longer has a switch. Servers and Docker installs keep the switch. Disconnect all apps still signs every app out.
+- Commits and pull requests are checked for AI co-author trailers (a CI check and an opt-in commit-msg hook).
+
 ## [1.16.2] - 2026-12-10
 
 ### Changed
