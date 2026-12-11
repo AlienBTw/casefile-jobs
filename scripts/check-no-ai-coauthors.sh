@@ -2,7 +2,12 @@
 set -eu
 
 # Single source of truth for blocked AI attribution patterns (case-insensitive ERE).
-AI_REGEX='claude|anthropic|cursor|cursoragent'
+# Names match only as whole words (Cursor, Cursor Agent, cursoragent@cursor.com,
+# Claude, Anthropic, noreply@anthropic.com), so "Precursor" or
+# "x@recursor.example.com" are not flagged. \b and \w are not portable, so the
+# boundaries are spelled out: start/end of line or any non-alphanumeric character.
+# Keep this identical to AI_REGEX in .githooks/commit-msg.
+AI_REGEX='(^|[^[:alnum:]])(claude|anthropic|cursor|cursoragent)([^[:alnum:]]|$)'
 ZERO_SHA='0000000000000000000000000000000000000000'
 
 commit_exists() {

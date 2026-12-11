@@ -118,6 +118,40 @@ assert_guard_passes "prose mentioning cursor outside trailer" "$RN" "HEAD~1..HEA
 
 assert_guard_passes "empty commit range" "$RN" "HEAD..HEAD"
 
+# --- Near-miss tests (whole-word matching; guard must pass) ---
+commit_as() {
+  local dir="$1"
+  shift
+  echo "$RANDOM-$RANDOM" >> "$dir/file.txt"
+  git -C "$dir" add file.txt
+  env "$@" git -C "$dir" commit -q -m "feat: clean message"
+}
+
+RM="$TMP_DIR/near-miss"
+init_repo "$RM"
+commit_as "$RM" GIT_AUTHOR_NAME="Bob Precursor"
+assert_guard_passes "author name Bob Precursor" "$RM" "HEAD~1..HEAD"
+commit_as "$RM" GIT_AUTHOR_EMAIL="x@recursor.example.com"
+assert_guard_passes "author email x@recursor.example.com" "$RM" "HEAD~1..HEAD"
+commit_as "$RM" GIT_COMMITTER_NAME="Precursor"
+assert_guard_passes "committer name Precursor" "$RM" "HEAD~1..HEAD"
+commit_with_msg "$RM" $'feat: paired\n\nCo-authored-by: Bob Precursor <bob@example.com>'
+assert_guard_passes "co-author trailer Bob Precursor" "$RM" "HEAD~1..HEAD"
+commit_with_msg "$RM" $'feat: paired\n\nCo-authored-by: Bob <x@recursor.example.com>'
+assert_guard_passes "co-author trailer with recursor email" "$RM" "HEAD~1..HEAD"
+
+# --- More real cases (guard must fail) ---
+RP="$TMP_DIR/pos-more"
+init_repo "$RP"
+commit_as "$RP" GIT_AUTHOR_NAME="Cursor Agent"
+assert_guard_fails "author name Cursor Agent" "$RP" "HEAD~1..HEAD"
+commit_as "$RP" GIT_AUTHOR_NAME="CLAUDE"
+assert_guard_fails "author name CLAUDE (uppercase)" "$RP" "HEAD~1..HEAD"
+commit_with_msg "$RP" $'feat: x\n\nCo-authored-by: Claude'
+assert_guard_fails "trailer Co-authored-by: Claude without email" "$RP" "HEAD~1..HEAD"
+commit_with_msg "$RP" $'feat: x\n\n  Co-Authored-By:   Claude Sonnet 5.5 <noreply@anthropic.com>'
+assert_guard_fails "indented, extra-spaced Claude trailer" "$RP" "HEAD~1..HEAD"
+
 # --- Hook tests (.githooks/commit-msg) ---
 H1="$TMP_DIR/hook-strip.txt"
 cat > "$H1" <<'EOF'
@@ -165,6 +199,38 @@ if cmp -s "$H3" "$H3.orig"; then
   PASS_COUNT=$((PASS_COUNT + 1))
 else
   echo "FAIL [hook]: unrelated message was modified" >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+H4="$TMP_DIR/hook-keep-near-miss.txt"
+cat > "$H4" <<'EOF'
+feat: near misses
+
+Co-authored-by: Bob Precursor <bob@example.com>
+Co-authored-by: Bob <x@recursor.example.com>
+Co-authored-by: Claude
+EOF
+cp "$H4" "$H4.orig"
+sh "$HOOK_SCRIPT" "$H4"
+expected_h4=$'feat: near misses\n\nCo-authored-by: Bob Precursor <bob@example.com>\nCo-authored-by: Bob <x@recursor.example.com>'
+actual_h4="$(cat "$H4")"
+if [ "$actual_h4" = "$expected_h4" ]; then
+  echo "PASS [hook]: keeps Precursor/recursor lines, strips bare Claude"
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  echo "FAIL [hook]: near-miss mismatch: '$actual_h4'" >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+H5="$TMP_DIR/hook-crlf.txt"
+printf 'feat: crlf\r\n\r\nCo-authored-by: Jane Doe <jane@example.com>\r\nCo-Authored-By: Claude <noreply@anthropic.com>\r\n' > "$H5"
+sh "$HOOK_SCRIPT" "$H5"
+printf 'feat: crlf\r\n\r\nCo-authored-by: Jane Doe <jane@example.com>\r\n' > "$H5.expected"
+if cmp -s "$H5" "$H5.expected"; then
+  echo "PASS [hook]: CRLF line endings preserved after stripping"
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  echo "FAIL [hook]: CRLF message not preserved" >&2
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 

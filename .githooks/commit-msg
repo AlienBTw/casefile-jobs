@@ -7,7 +7,12 @@ if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
 fi
 
 # Single source of truth for blocked AI attribution patterns (case-insensitive ERE).
-AI_REGEX='claude|anthropic|cursor|cursoragent'
+# Names match only as whole words (Cursor, Cursor Agent, cursoragent@cursor.com,
+# Claude, Anthropic, noreply@anthropic.com), so "Precursor" or
+# "x@recursor.example.com" are not flagged. \b and \w are not portable, so the
+# boundaries are spelled out: start/end of line or any non-alphanumeric character.
+# Keep this identical to AI_REGEX in scripts/check-no-ai-coauthors.sh.
+AI_REGEX='(^|[^[:alnum:]])(claude|anthropic|cursor|cursoragent)([^[:alnum:]]|$)'
 
 if ! grep -i -E '^[[:space:]]*(co-authored-by|made-with)[[:space:]]*:' "$msg_file" | grep -i -E -q "$AI_REGEX"; then
   exit 0
@@ -47,6 +52,16 @@ END {
   }
 }
 ' "$msg_file" > "$tmp_file"
+
+# Some awk builds (e.g. Git for Windows) drop "\r"; restore CRLF if the original used it.
+cr=$(printf '\r')
+if [ -n "$(tr -cd '\r' < "$msg_file" | head -c 1)" ]; then
+  crlf_file="${tmp_file}.crlf"
+  trap 'rm -f "$tmp_file" "$crlf_file"' EXIT HUP INT TERM
+  if sed -e "s/${cr}\$//" -e "s/\$/${cr}/" "$tmp_file" > "$crlf_file" 2>/dev/null; then
+    mv "$crlf_file" "$tmp_file"
+  fi
+fi
 
 mv "$tmp_file" "$msg_file"
 exit 0
