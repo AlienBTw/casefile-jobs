@@ -12,6 +12,7 @@ vi.mock("@/lib/prisma", async () => {
   db.client = createTestClient();
   return { prisma: db.client };
 });
+vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32) } }));
 vi.mock("@/lib/job-search/find", () => ({ fullText: vi.fn(async () => "The whole text") }));
 vi.mock("@/lib/jobs/zip-pdfs", () => ({ removeOldZips: async () => {} }));
 
