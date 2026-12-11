@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 
 import { APP_PORT, appEnv, FAKE_AI_PORT, FAKE_GOOGLE_PORT, FAKE_JOBS_PORT, STORAGE_STATE } from "./e2e/support";
 
+// The specs' expected times (a 12:00 interview, "tomorrow, 12:00") are written
+// for UTC. Set before any worker starts, so the runner and the workers inherit
+// it, as do the app server (appEnv) and the browser (timezoneId below).
+process.env.TZ = "UTC";
+
 // End-to-end tests (E11-2): a production build (`yarn build` first) with its
 // own database, a fake AI server and fake job sources, in headless Chromium.
 // See DEVELOPMENT.md → "End-to-end tests".
@@ -19,6 +24,7 @@ export default defineConfig({
     baseURL: `http://localhost:${APP_PORT}`,
     trace: "retain-on-failure",
     viewport: { width: 1400, height: 900 },
+    timezoneId: "UTC",
   },
   projects: [
     { name: "setup", testMatch: /setup\.ts$/ },

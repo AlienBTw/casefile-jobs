@@ -1,6 +1,6 @@
 {
   "name": "casefile-jobs",
-  "version": "1.16.1",
+  "version": "1.16.2",
   "private": true,
   "license": "AGPL-3.0-only",
   "scripts": {
@@ -15,7 +15,7 @@
     "test:e2e": "playwright test",
     "hash-password": "tsx scripts/hash-password.ts",
     "postinstall": "node scripts/install-chromium.mjs",
-    "generate": "prisma generate && prisma generate --schema prisma/sqlite/schema.prisma",
+    "generate": "node scripts/generate.mjs",
     "sqlite-schema": "tsx prisma/sqlite/derive.ts",
     "portal-schema": "tsx src/lib/portals/write-schema.ts",
     "portals-snapshot": "tsx src/lib/portals/snapshot.ts",
@@ -64,7 +64,7 @@
     "@vitest/coverage-v8": "^5.1.0",
     "dotenv": "^18.0.10",
     "esbuild": "0.28.2",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-config-next": "16.4.6",
     "jsdom": "^31.0.1",
     "knip": "^6.45.1",

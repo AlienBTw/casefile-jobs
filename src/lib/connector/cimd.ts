@@ -109,7 +109,7 @@ export function validateCimdUrl(rawUrl: string): URL | null {
 }
 
 /** Whether an IPv4 address (dotted quad) falls in any non-public / reserved / private / loopback / CGNAT / multicast / broadcast range. */
-export function isBlockedIpv4(ip: string): boolean {
+function isBlockedIpv4(ip: string): boolean {
   const parts = ip.split(".");
   if (parts.length !== 4) return true;
   const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : -1));

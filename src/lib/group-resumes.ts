@@ -27,7 +27,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 const MAX_GROUP_VERSIONS = 50;
 
-export const frozenGroupResumeSchema = z.object({
+const frozenGroupResumeSchema = z.object({
   groupResumeId: z.string().min(1),
   groupName: z.string(),
   units: unitsSchema,

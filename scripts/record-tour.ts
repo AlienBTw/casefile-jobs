@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page } from "playwright-core";
 
 import { createPrismaClient } from "../src/lib/database";
 

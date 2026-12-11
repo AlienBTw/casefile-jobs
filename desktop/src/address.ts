@@ -25,7 +25,7 @@ export function parseAddress(input: string): Address | null {
 }
 
 /** Whether an answer from /api/health is Casefile Jobs': its status, version and database. */
-export function isDossierHealth(body: unknown): boolean {
+function isDossierHealth(body: unknown): boolean {
   if (typeof body !== "object" || body === null) return false;
   const { status, version, db } = body as Record<string, unknown>;
   return (status === "ok" || status === "unavailable") && typeof version === "string" && (db === "ok" || db === "unreachable");

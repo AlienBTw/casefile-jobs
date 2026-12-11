@@ -54,11 +54,11 @@ const LOOPBACK_CALLBACK_PATHS = new Set(["/", "/callback", "/oauth/callback"]);
 const LOOPBACK_CALLBACK_ID_PATH = /^\/callback\/[A-Za-z0-9._~-]{1,128}$/;
 
 /** Legacy full access. An app that asks for no scope still gets this, so existing clients keep working. */
-export const SCOPE = "dossier";
+const SCOPE = "dossier";
 /** Read profiles, applications and postings. A write token includes this. */
-export const SCOPE_READ = "dossier:read";
+const SCOPE_READ = "dossier:read";
 /** Search, score, save and change status. Includes reading. */
-export const SCOPE_WRITE = "dossier:write";
+const SCOPE_WRITE = "dossier:write";
 export const SCOPES_SUPPORTED = [SCOPE, SCOPE_READ, SCOPE_WRITE] as const;
 const KNOWN_SCOPES = new Set<string>(SCOPES_SUPPORTED);
 
@@ -76,7 +76,7 @@ export function grantScope(requested: string | null | undefined): { scope: strin
 }
 
 /** Scope stored on a token. A missing or unknown scope is not full access. */
-export function tokenScope(value: unknown): string | null {
+function tokenScope(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const granted = grantScope(value);
   return "error" in granted ? null : granted.scope;
@@ -89,8 +89,6 @@ export function scopeAllows(granted: string, need: "read" | "write"): boolean {
   if (need === "read") return parts.has(SCOPE_READ) || parts.has(SCOPE_WRITE);
   return parts.has(SCOPE_WRITE);
 }
-
-export const scopeList = (granted: string) => granted.split(/\s+/).filter(Boolean);
 
 /** What the consent page says the app will be able to do. */
 export function connectionSummary(scope: string): { lead: string; can: string[]; limit: string | null } {
