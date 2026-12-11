@@ -82,6 +82,18 @@ describe("About (E10-9)", () => {
     expect(toggle).toHaveAccessibleDescription("Off. Casefile Jobs only checks when you press Check for updates.");
   });
 
+  it("includes beta versions only when asked", async () => {
+    const user = userEvent.setup();
+    render(<AboutSection facts={facts} usagePing={ping} updates={updates} />);
+    const toggle = screen.getByRole("switch", { name: "Include beta versions" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle);
+    expect(updateSettings).toHaveBeenCalledWith({ updateChannel: "beta" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await user.click(toggle);
+    expect(updateSettings).toHaveBeenLastCalledWith({ updateChannel: "stable" });
+  });
+
   it("switches back when the change isn't saved", async () => {
     const user = userEvent.setup();
     vi.mocked(updateSettings).mockResolvedValueOnce({ ok: false, error: "You seem to be offline." });

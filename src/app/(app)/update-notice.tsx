@@ -4,7 +4,8 @@ import { CircleArrowUp } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { toast } from "@/components/toast";
-import { UPGRADE_GUIDE_URL, type Release } from "@/lib/releases";
+import { copyText } from "@/lib/copy-text";
+import { DOCKER_UPDATE_COMMAND, downloadLinks, UPGRADE_GUIDE_URL, type Release } from "@/lib/releases";
 import { dismissUpdate } from "@/lib/update-actions";
 
 import { useExpandSidebar, useSidebarCollapsed } from "./sidebar-frame";
@@ -12,6 +13,20 @@ import { useExpandSidebar, useSidebarCollapsed } from "./sidebar-frame";
 // Each at least 24 px high (WCAG 2.2 target size), however small the text.
 const TARGET = "inline-flex min-h-6 items-center";
 const LINK = `${TARGET} font-medium text-ink underline underline-offset-2`;
+
+/** What the desktop app offers to download: the installer for this computer, with its checksums. */
+function downloads({ version, url }: Release, platform: string | null): { label: string; href: string }[] {
+  const links = downloadLinks(version);
+  if (platform === "win32") return [{ label: `Download ${version} for Windows`, href: links.windows }, { label: "Checksums", href: links.checksums }];
+  if (platform === "linux") {
+    return [
+      { label: `Download ${version} (AppImage)`, href: links.appImage },
+      { label: ".deb", href: links.deb },
+      { label: "Checksums", href: links.checksums },
+    ];
+  }
+  return [{ label: `Download ${version}`, href: url }];
+}
 
 /** The first link or button after `element` in the sidebar, in document order. */
 function nextControl(element: HTMLElement | null): HTMLElement | null {
@@ -31,11 +46,14 @@ export function UpdateNotice({
   release,
   currentVersion,
   desktop = false,
+  platform = null,
 }: {
   release: Release;
   currentVersion: string;
   /** Running in the desktop app, on this computer: updating is a new download. */
   desktop?: boolean;
+  /** The computer's system ("win32", "linux"), in the desktop app: which download to offer. */
+  platform?: string | null;
 }) {
   const [hidden, setHidden] = useState(false);
   const notice = useRef<HTMLElement>(null);
@@ -95,10 +113,12 @@ export function UpdateNotice({
       </p>
       <div className="flex flex-wrap gap-x-3 text-xs">
         {desktop ? (
-          <a href={release.url} target="_blank" rel="noopener noreferrer" className={LINK}>
-            Download {release.version}{" "}
-            <span className="sr-only">(opens in your browser)</span>
-          </a>
+          downloads(release, platform).map((download) => (
+            <a key={download.href} href={download.href} target="_blank" rel="noopener noreferrer" className={LINK}>
+              {download.label}{" "}
+              <span className="sr-only">(opens in your browser)</span>
+            </a>
+          ))
         ) : (
           <>
             <a href={release.url} target="_blank" rel="noopener noreferrer" className={LINK}>
@@ -115,6 +135,28 @@ export function UpdateNotice({
           Not now
         </button>
       </div>
+      {!desktop && (
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          <span>Docker Compose:</span>
+          <div className="flex items-start gap-2">
+            <code className="min-w-0 flex-1 rounded-control bg-input px-2 py-1 font-mono [overflow-wrap:anywhere]">{DOCKER_UPDATE_COMMAND}</code>
+            <button
+              type="button"
+              aria-label="Copy the Docker update command"
+              onClick={() => void copyText(DOCKER_UPDATE_COMMAND).then((ok) => toast(ok ? "Command copied." : "Couldn't copy it. Select it and copy it instead."))}
+              className={`${TARGET} font-medium text-ink underline underline-offset-2`}
+            >
+              Copy
+            </button>
+          </div>
+        </div>
+      )}
+      {release.notes && (
+        <details className="text-xs">
+          <summary className={`${TARGET} cursor-pointer font-medium text-ink`}>What&apos;s new in {release.version}</summary>
+          <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-line text-muted [overflow-wrap:anywhere]">{release.notes}</p>
+        </details>
+      )}
     </section>
   );
 }

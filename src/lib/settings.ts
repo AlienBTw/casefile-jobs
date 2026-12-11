@@ -300,6 +300,10 @@ const settingsSchema = z.object({
   latestVersionUrl: z.string().nullable().catch(null),
   updateCheckDay: z.string().nullable().catch(null),
   updateDismissed: z.string().nullable().catch(null),
+  /** What the newest release says is new in it (update-check.ts), shown in the sidebar notice. */
+  latestVersionNotes: z.string().nullable().catch(null),
+  /** "Update channel" in Settings → About: only finished releases, or pre-releases too. */
+  updateChannel: z.enum(["stable", "beta"]).catch("stable"),
   // The backend's notices (announcements/check.ts): its last answer, and the
   // ones dismissed here. They belong to the install, not its data, so exports
   // leave them out (INSTALL_SETTINGS).

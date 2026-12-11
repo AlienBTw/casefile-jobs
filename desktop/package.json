@@ -36,5 +36,8 @@
       "name": "Ahmed Louay Araour (AlienBTw)",
       "url": "https://github.com/AlienBTw"
     }
-  ]
+  ],
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
 }

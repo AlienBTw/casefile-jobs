@@ -23,7 +23,7 @@ export async function proxy(request: NextRequest) {
   if (CONNECTOR_PATHS.test(pathname)) return NextResponse.next();
   // The desktop app signing itself in (desktop.ts), and the system browser
   // (desktop-browser.ts, #365): the routes check the token or the one-time code.
-  if (pathname === "/api/desktop/sign-in" || pathname === "/api/desktop/browser-link" || pathname === "/api/desktop/browser-sign-in") {
+  if (pathname === "/api/desktop/sign-in" || pathname === "/api/desktop/browser-link" || pathname === "/api/desktop/update" || pathname === "/api/desktop/browser-sign-in") {
     return NextResponse.next();
   }
 

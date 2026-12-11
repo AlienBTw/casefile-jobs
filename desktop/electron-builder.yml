@@ -11,8 +11,12 @@ files:
 # leaves out every node_modules folder.
 afterPack: scripts/after-pack.mjs
 artifactName: Casefile-Jobs-${version}-${os}-${arch}.${ext}
-# There's no auto-update: people download each new version from the release page.
-publish: null
+# Where the app looks for updates (src/updater.ts): the release's latest.yml, with
+# the installers. CI builds with --publish never and attaches the files itself.
+publish:
+  provider: github
+  owner: AlienBTw
+  repo: casefile-jobs
 linux:
   category: Office
   maintainer: "Ahmed Louay Araour <100525331+AlienBTw@users.noreply.github.com>"

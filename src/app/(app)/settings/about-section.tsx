@@ -21,6 +21,8 @@ export type AboutFacts = { label: string; value: string }[];
 export type UpdatesView = {
   /** "Check for updates daily". */
   daily: boolean;
+  /** "Include beta versions": pre-releases are offered too. */
+  beta?: boolean;
   /** A newer release than this one, if a check has found one. */
   available: Release | null;
 };
@@ -49,6 +51,7 @@ const LINK = "font-medium text-ink underline underline-offset-2";
 export function AboutSection({ facts, usagePing, updates }: { facts: AboutFacts; usagePing: UsagePingView; updates: UpdatesView }) {
   const [check, setCheck] = useState<Check>(updates.available ? { status: "newer", ...updates.available } : { status: "idle" });
   const [daily, setDaily] = useState(updates.daily);
+  const [beta, setBeta] = useState(updates.beta ?? false);
   const [pinging, setPinging] = useState(usagePing.choice === "on");
   const [answered, setAnswered] = useState(usagePing.choice !== null);
   const track = useTrackSave();
@@ -92,6 +95,17 @@ export function AboutSection({ facts, usagePing, updates }: { facts: AboutFacts;
         setDaily(!on);
         toast(result.error);
       }
+    });
+  };
+
+  const switchBeta = (on: boolean) => {
+    setBeta(on);
+    if (on) setCheck({ status: "idle" });
+    void track(updateSettings({ updateChannel: on ? "beta" : "stable" })).then((result) => {
+      if (!result.ok) {
+        setBeta(!on);
+        toast(result.error);
+      } else if (!on) setCheck({ status: "idle" });
     });
   };
 
@@ -146,6 +160,18 @@ export function AboutSection({ facts, usagePing, updates }: { facts: AboutFacts;
           }
           checked={daily}
           onCheckedChange={switchDaily}
+        />
+      </Card>
+      <Card padding="none" className="px-7 py-4">
+        <Toggle
+          label="Include beta versions"
+          description={
+            beta
+              ? "On. The check also offers pre-releases, which are tried less than finished versions and may have bugs."
+              : "Off. Only finished releases are offered."
+          }
+          checked={beta}
+          onCheckedChange={switchBeta}
         />
       </Card>
       <div className="flex flex-wrap items-center gap-3.5">

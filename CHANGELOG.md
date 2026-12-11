@@ -9,6 +9,19 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Added
+
+- Update notice: in the desktop app it links to the installer for your system (Windows, or AppImage and .deb) with its checksums; on a server it shows the Docker Compose command to copy; and it can show what is new in the release.
+- Desktop app: when the daily check finds a newer version, a dialog offers **Download and restart** (Windows installer and AppImage). Nothing is downloaded or installed without a click, and the .deb still downloads by hand.
+- Settings → About: **Include beta versions** offers pre-releases (such as 1.17.0-beta.1). They are marked as pre-releases on GitHub and never tagged `latest`.
+
+### Changed
+
+- A pre-release now counts as older than the version it leads up to (1.17.0-beta.1 is older than 1.17.0).
+- Releases now include `latest.yml`, `latest-linux.yml` and block maps for the updater.
+
 ## [1.16.3] - 2026-12-11
 
 ### Changed

@@ -30,6 +30,9 @@ const OPEN_ROUTES = new Set([
   // has a session. Both answer 404 on a server the desktop app didn't start.
   "src/app/api/desktop/browser-link/route.ts",
   "src/app/api/desktop/browser-sign-in/route.ts",
+  // What the daily update check found, for the desktop app's updater: it asks with
+  // its launch token before it has a session, and only reads. 404 without the token.
+  "src/app/api/desktop/update/route.ts",
 ]);
 
 /** `globSync` uses backslashes on Windows; the allowlists are written with `/`. */
