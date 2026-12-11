@@ -1,0 +1,52 @@
+#!/usr/bin/env sh
+set -eu
+
+msg_file="${1:-}"
+if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
+  exit 0
+fi
+
+# Single source of truth for blocked AI attribution patterns (case-insensitive ERE).
+AI_REGEX='claude|anthropic|cursor|cursoragent'
+
+if ! grep -i -E '^[[:space:]]*(co-authored-by|made-with)[[:space:]]*:' "$msg_file" | grep -i -E -q "$AI_REGEX"; then
+  exit 0
+fi
+
+tmp_file="${msg_file}.tmp.$$"
+trap 'rm -f "$tmp_file"' EXIT HUP INT TERM
+
+awk -v re="$AI_REGEX" '
+{
+  line = $0
+  sub(/\r$/, "", line)
+  low = tolower(line)
+  if (low ~ /^[[:space:]]*(co-authored-by|made-with)[[:space:]]*:/ && low ~ re) {
+    next
+  }
+  kept[++k] = $0
+}
+END {
+  comment_start = k + 1
+  for (i = k; i >= 1; i--) {
+    if (kept[i] ~ /^#/) {
+      comment_start = i
+    } else {
+      break
+    }
+  }
+  while (comment_start > 1 && kept[comment_start - 1] ~ /^[[:space:]]*$/) {
+    for (i = comment_start - 1; i < k; i++) {
+      kept[i] = kept[i + 1]
+    }
+    k--
+    comment_start--
+  }
+  for (i = 1; i <= k; i++) {
+    print kept[i]
+  }
+}
+' "$msg_file" > "$tmp_file"
+
+mv "$tmp_file" "$msg_file"
+exit 0
