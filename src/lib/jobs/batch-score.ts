@@ -75,7 +75,8 @@ export const batchScoreJob = defineJob({
         const prepared = new Map<string, { posting: FoundPosting; profileId: string; lines: string[] }>();
         const requests: BatchPromptRequest[] = [];
 
-        if (!batch.externalBatchId) {
+        // PENDING beside a remote batch is a Retry, which may have to submit again, so it needs full prompts.
+        if (!batch.externalBatchId || batch.items.some((item) => item.status === "PENDING")) {
           await step(`Preparing ${items.length} postings for Cloud Batch`);
           const profileCache = new Map<string, Awaited<ReturnType<typeof loadScoringProfile>>>();
           for (const item of items) {

@@ -485,6 +485,44 @@ describe("cloud batch recovery", () => {
     expect(claim.data).toEqual({ status: "QUEUED", error: null, finishedAt: null });
   });
 
+  it.each([
+    ["with partial output", "out", 1],
+    ["with no output", null, 2],
+  ])("submits what is left of a cancelled batch %s on the first retry", async (_name, outputFileId, resubmitted) => {
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValueOnce(stored).mockResolvedValue({ ...stored, externalBatchId: null, inputFileId: null });
+    const status = new Map([["score-0", "PENDING"], ["score-1", "PENDING"]]);
+    mockPrisma.aiBatchItem.findMany.mockImplementation(async () => [...status].map(([customId, value]) => ({ customId, status: value })));
+    mockPrisma.aiBatchItem.updateMany.mockImplementation(async ({ where, data }) => {
+      if (typeof where.customId === "string") status.set(where.customId, data.status);
+      return { count: 1 };
+    });
+    mockPollOpenAi
+      .mockResolvedValueOnce({ state: "cancelled", outputFileId, errorFileId: null })
+      .mockResolvedValue({ state: "ended", outputFileId: "out_2", errorFileId: null });
+    const rest = { ...ok, customId: "score-1" };
+    mockFetchOpenAi.mockReset().mockResolvedValue(outputFileId ? [rest] : [ok, rest]);
+    // With no output file there is nothing to download from the cancelled batch.
+    if (outputFileId) mockFetchOpenAi.mockResolvedValueOnce([ok]);
+    mockSubmitOpenAi.mockReset().mockResolvedValue({ externalBatchId: "batch_2", inputFileId: "in_2" });
+    const onItemSuccess = vi.fn().mockResolvedValue({});
+
+    await run(onItemSuccess);
+
+    expect(mockSubmitOpenAi).toHaveBeenCalledTimes(1);
+    expect(mockSubmitOpenAi.mock.calls[0][1]).toHaveLength(resubmitted);
+    expect(onItemSuccess.mock.calls.map(([key]) => key)).toEqual(["k0", "k1"]);
+    expect([...status.values()]).toEqual(["SUCCEEDED", "SUCCEEDED"]);
+  });
+
+  it("keeps the input file when polling fails while the batch may still be running", async () => {
+    mockPollOpenAi.mockRejectedValue(AiError.of("auth"));
+
+    await expect(run()).rejects.toThrow(AiError);
+
+    expect(mockCleanupOpenAi).not.toHaveBeenCalled();
+    expect(mockPrisma.aiBatch.updateMany).not.toHaveBeenCalledWith(forgotten);
+  });
+
   it("cleans up the files even when the remote cancel throws", async () => {
     mockCancelOpenAi.mockRejectedValue(new Error("cannot cancel"));
 

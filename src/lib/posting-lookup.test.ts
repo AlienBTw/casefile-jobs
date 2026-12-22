@@ -144,7 +144,28 @@ describe("verifyPostingPage", () => {
     });
   });
 
-  it.each(["Senior Frontend Engineer (Remote)", "Frontend Engineer, Senior, Full-time"])("ignores filler and word order in %s", (pageTitle) => {
+  it.each([
+    ["Remote Sensing Engineer", "Sensing Engineer"],
+    ["Career Coach", "Coach"],
+    ["Job Coach", "Coach"],
+    ["Hybrid Cloud Engineer", "Cloud Engineer"],
+    ["Onsite Support Engineer", "Support Engineer"],
+    ["Full-time Recruiter", "Recruiter"],
+    ["Advisor", "Advisor, Careers"],
+  ])("keeps words that name the job: %s is not %s", (first, second) => {
+    for (const [title, pageTitle] of [[first, second], [second, first]] as const) {
+      const html = jsonLdHtml({ title: pageTitle, company: "Acme GmbH" });
+      expect(verifyPostingPage(html, "https://careers.acme.de/roles/6", { title, company: "Acme GmbH" }).ok).toBe(false);
+    }
+  });
+
+  it.each([
+    "Senior Frontend Engineer (Remote)",
+    "Frontend Engineer, Senior, Full-time",
+    "Senior Frontend Engineer (m/w/d) - Remote",
+    "Senior Frontend Engineer [Hybrid / On-site]",
+    "Senior Frontend Engineer | Careers",
+  ])("ignores decoration and word order in %s", (pageTitle) => {
     const html = jsonLdHtml({ title: pageTitle, company: "Acme GmbH" });
     expect(verifyPostingPage(html, "https://careers.acme.de/roles/5", target).ok).toBe(true);
   });

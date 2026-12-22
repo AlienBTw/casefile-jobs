@@ -55,8 +55,10 @@ const SEARCH_QUERY_KEYS = ["q", "query", "keywords", "k", "was", "search"];
 
 const NON_POSTING_URL_RE = /\.(?:png|jpe?g|gif|svg|webp|css|js|pdf|zip|docx?)(?:[?#]|$)|\/(?:privacy|datenschutz|imprint|impressum|cookie|terms|agb|login|signin)(?:[/?#]|$)/i;
 
-/** Words a page may add to or drop from a title without naming a different job. */
-const TITLE_FILLER_WORDS = new Set(["remote", "hybrid", "onsite", "fulltime", "parttime", "job", "jobs", "career", "careers"]);
+// Words a page may tack onto a title, in brackets or after a separator, without
+// naming a different job. Elsewhere they are part of it ("Career Coach").
+const WORK_MODE_WORDS = new Set(["remote", "hybrid", "onsite", "fulltime", "parttime"]);
+const PAGE_WORDS = new Set(["job", "jobs", "career", "careers"]);
 
 export const LOOKUP_MESSAGES = {
   notFound: "Casefile couldn't find a verified posting link for this role. You can use Find posting to search the web.",
@@ -166,23 +168,37 @@ function tokensOf(normalized: string): string[] {
   return normalized.split(" ").filter(Boolean);
 }
 
-/** The words of a normalized title that say which job it is. */
-function jobWords(normalized: string): Set<string> {
-  const joined = normalized.replace(/\b(full|part) time\b/g, "$1time").replace(/\bon site\b/g, "onsite");
-  return new Set(tokensOf(joined).filter((word) => !TITLE_FILLER_WORDS.has(word)));
+/** The words of a title, with "full time", "part time" and "on site" as one word each. */
+function jobWords(title: string): string[] {
+  return tokensOf(titleKey(title).replace(/\b(full|part) time\b/g, "$1time").replace(/\bon site\b/g, "onsite"));
+}
+
+function isDecoration(text: string, pageWordsAllowed: boolean): boolean {
+  const list = jobWords(text);
+  return list.length > 0 && list.every((word) => WORK_MODE_WORDS.has(word) || (pageWordsAllowed && PAGE_WORDS.has(word)));
+}
+
+/** Drops "(Remote)", ", Full-time" or "| Careers" from a title; the first part always stays. */
+function withoutDecoration(title: string): string {
+  const unbracketed = title.replace(/[([]([^()[\]]*)[)\]]/g, (group, inner: string) => (isDecoration(inner, true) ? " " : group));
+  // Odd entries are the separators. After a comma, "Careers" may be a specialty.
+  const pieces = unbracketed.split(/(\s+[-–—]\s+|\s*[,|]\s*)/);
+  return pieces
+    .filter((piece, i) => i === 0 || (i % 2 === 0 && !isDecoration(piece, !pieces[i - 1]!.includes(","))))
+    .join(" ");
 }
 
 /**
  * Matches target title against candidate page title using normalized tokens
  * (`titleKey`: case-insensitive, strips gender tags like `(m/w/d)` and punctuation,
  * normalizes `Sr.` -> `senior`, `Front-End` -> `frontend`).
- * Both titles must have the same words, in any order, apart from filler like
- * "remote". A level or specialty word on only one side is a different job, and
+ * Both titles must have the same words, in any order, apart from decoration like
+ * "(Remote)". A level or specialty word on only one side is a different job, and
  * a wrong "verified" link is worse than none.
  */
 function titlesMatch(targetTitle: string, candidateTitle: string): boolean {
-  const a = jobWords(titleKey(targetTitle));
-  const b = jobWords(titleKey(candidateTitle));
+  const a = new Set(jobWords(withoutDecoration(targetTitle)));
+  const b = new Set(jobWords(withoutDecoration(candidateTitle)));
   return a.size > 0 && a.size === b.size && [...a].every((word) => b.has(word));
 }
 
@@ -285,7 +301,7 @@ export function verifyPostingPage(
     const parts = docTitle.split(/\s+(?:[-|–—@]|at|bei)\s+/i).map((part) => part.trim()).filter(Boolean);
     candidateCompanies.push(...parts);
     // Only the company and site names come off. Another part may be a specialty ("Engineer - Payments").
-    candidateTitles.push(parts.filter((part) => part !== ogSiteName && !companiesMatch(target.company, [part], "")).join(" "));
+    candidateTitles.push(parts.filter((part) => part !== ogSiteName && !companiesMatch(target.company, [part], "")).join(" - "));
   }
 
   if (ogSiteName) candidateCompanies.push(ogSiteName);

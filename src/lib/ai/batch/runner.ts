@@ -249,8 +249,9 @@ async function finalizeBatchStatus(batchId: string, cancelled = false, explicitE
 
 /**
  * Marks any active items and the batch itself as FAILED/PARTIAL on an uncaught error.
- * The uploaded input file is deleted, but the remote batch ID and any output are kept
- * so that Retry can still collect them.
+ * The remote batch ID and any output are kept so that Retry can still collect them.
+ * The uploaded input file is deleted only when no remote batch can still be reading
+ * it: none was submitted, or `remoteEnded` says the provider finished it.
  */
 export async function failActiveBatch(
   batchId: string,
@@ -258,8 +259,12 @@ export async function failActiveBatch(
   model = "",
   config?: AiConfig,
   extraFileIds: readonly (string | null | undefined)[] = [],
+  remoteEnded = false,
 ): Promise<void> {
-  const existing = await prisma.aiBatch.findUnique({ where: { id: batchId }, select: { status: true, provider: true, inputFileId: true } });
+  const existing = await prisma.aiBatch.findUnique({
+    where: { id: batchId },
+    select: { status: true, provider: true, inputFileId: true, externalBatchId: true },
+  });
   if (!existing || (TERMINAL_BATCH_STATUSES as readonly string[]).includes(existing.status)) return;
   const message = safeBatchErrorMessage(error, model);
   await prisma.aiBatchItem.updateMany({
@@ -267,7 +272,8 @@ export async function failActiveBatch(
     data: { status: "FAILED", error: message, finishedAt: new Date() },
   });
   await finalizeBatchStatus(batchId, false, message);
-  if (config && config.provider === existing.provider && supportsCloudBatchApi(config)) {
+  const inputUnused = remoteEnded || !existing.externalBatchId;
+  if (inputUnused && config && config.provider === existing.provider && supportsCloudBatchApi(config)) {
     await cleanupProviderFiles(config, existing.provider, [existing.inputFileId, ...extraFileIds]);
   }
 }
@@ -496,6 +502,7 @@ export async function executeCloudPromptBatch(params: {
   const batch = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
   let externalBatchId = batch.externalBatchId;
   let inputFileId = batch.inputFileId;
+  let remoteEnded = false;
 
   try {
     if (config.provider !== batch.provider || !supportsCloudBatchApi(config)) {
@@ -570,6 +577,15 @@ export async function executeCloudPromptBatch(params: {
       delay = Math.min(delay + 2_500, 30_000);
     }
 
+    remoteEnded = true;
+
+    // Items still PENDING beside a remote batch are a Retry: collect what it finished, then submit the rest.
+    const pendingIds = async () => {
+      const items = await prisma.aiBatchItem.findMany({ where: { batchId }, select: { customId: true, status: true } });
+      return new Set(items.filter((item) => item.status === "PENDING").map((item) => item.customId));
+    };
+    const retrying = Boolean(batch.externalBatchId) && (await pendingIds()).size > 0;
+
     // Fetch & apply results. Expired, failed and cancelled batches can still hold paid-for output.
     const ended = pollState.state === "ended";
     const { outputFileId, errorFileId } = pollState;
@@ -586,7 +602,8 @@ export async function executeCloudPromptBatch(params: {
     for (const res of results) {
       const req = byCustomId.get(res.customId);
       // When the batch didn't end normally, items without output get the batch's own reason below.
-      if (!req || (!ended && !res.ok)) continue;
+      // A Retry leaves unfinished items PENDING, to be submitted again.
+      if (!req || ((!ended || retrying) && !res.ok)) continue;
       if (res.ok) {
         recordUsage({
           task,
@@ -616,6 +633,17 @@ export async function executeCloudPromptBatch(params: {
     }
 
     // Remote files are deleted only now that their results are saved.
+    if (retrying) {
+      const waiting = await pendingIds();
+      const remaining = requests.filter((r) => waiting.has(r.customId));
+      if (remaining.length > 0) {
+        await forgetRemoteBatch(batchId);
+        await cleanupProviderFiles(config, config.provider, [inputFileId, outputFileId, errorFileId]);
+        // Not awaited: the new run handles its own errors.
+        return executeCloudPromptBatch({ ...params, requests: remaining });
+      }
+    }
+
     if (pollState.state === "cancelled") {
       await markBatchCancelled(batchId, config, [outputFileId, errorFileId]);
       await forgetRemoteBatch(batchId);
@@ -638,7 +666,7 @@ export async function executeCloudPromptBatch(params: {
       return;
     }
     if (externalBatchId && isGoneError(error)) await forgetRemoteBatch(batchId);
-    await failActiveBatch(batchId, error, config.model ?? "", config, [inputFileId]);
+    await failActiveBatch(batchId, error, config.model ?? "", config, [inputFileId], remoteEnded);
     throw error;
   }
 }
