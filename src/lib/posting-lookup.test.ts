@@ -129,6 +129,26 @@ describe("verifyPostingPage", () => {
     });
   });
 
+  it.each([
+    ["Product Designer", "Senior Product Designer"],
+    ["Product Designer", "Lead Product Designer"],
+    ["Senior Product Designer", "Product Designer"],
+    ["Software Engineer", "Software Engineer, Payments"],
+    ["Software Engineer", "Software Engineer - Payments"],
+    ["Senior Machine Learning Platform Engineer", "Senior Machine Learning Engineer"],
+  ])("rejects %s against a page for %s", (title, pageTitle) => {
+    const html = jsonLdHtml({ title: pageTitle, company: "Acme GmbH" });
+    expect(verifyPostingPage(html, "https://careers.acme.de/roles/4", { title, company: "Acme GmbH" })).toEqual({
+      ok: false,
+      reason: "mismatch",
+    });
+  });
+
+  it.each(["Senior Frontend Engineer (Remote)", "Frontend Engineer, Senior, Full-time"])("ignores filler and word order in %s", (pageTitle) => {
+    const html = jsonLdHtml({ title: pageTitle, company: "Acme GmbH" });
+    expect(verifyPostingPage(html, "https://careers.acme.de/roles/5", target).ok).toBe(true);
+  });
+
   it("rejects search results and multi-job listing pages", () => {
     const multiJsonLd = `<!doctype html><html><head><script type="application/ld+json">${JSON.stringify([
       { "@type": "JobPosting", title: "Senior Frontend Engineer", hiringOrganization: { name: "Acme" } },

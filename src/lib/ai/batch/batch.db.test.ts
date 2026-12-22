@@ -271,6 +271,27 @@ describe("AiBatch DB integration", () => {
     expect(view?.items[0].result).toMatchObject({ applicationId: app.id, reused: true });
   });
 
+  it("fails a tailor item whose chosen profile was deleted, without drafting from another", async () => {
+    const batchId = await createAiBatch({
+      kind: "tailor",
+      provider: "LOCAL",
+      mode: "queue",
+      concurrency: 1,
+      profileId: "deleted-profile",
+      items: [{ itemKey: "t1", input: { posting: samplePosting, profileId: "deleted-profile", write: "resume" } }],
+    });
+
+    const result = await batchTailorJob.run(
+      { batchId },
+      { id: "job-tailor-gone", signal: new AbortController().signal, step: async () => {} },
+    );
+
+    expect(result).toMatchObject({ status: "FAILED", succeeded: 0, failed: 1 });
+    expect(await prisma().application.count()).toBe(0);
+    const view = await getBatchView(batchId);
+    expect(view?.items[0].error).toBe("That profile was deleted, so this draft was not written.");
+  });
+
   it("sweeps old finished AiBatch rows in sweepFinishedJobs", async () => {
     const now = new Date("2026-12-02T12:00:00Z");
     const oldDate = new Date(now.getTime() - 30 * 60 * 60 * 1000);
