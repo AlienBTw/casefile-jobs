@@ -3,11 +3,12 @@ import "server-only";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import http from "node:http";
 import https from "node:https";
-import { BlockList, isIP, type LookupFunction } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 import zlib from "node:zlib";
 
 import { parse, type HTMLElement, type Node } from "node-html-parser";
 
+import { isPublicAddress } from "@/lib/public-address";
 import { appVersion } from "@/lib/version";
 
 // "Fetch" on a new application (E7-8, NEW-9): the server downloads the
@@ -46,48 +47,8 @@ export type FetchedPosting = { ok: true; text: string; source: "structured" | "p
 
 // ─── Where requests may go ───────────────────────────────────────────────────
 
-const blocked = new BlockList();
-for (const [network, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.0.0.0", 24],
-  ["192.0.2.0", 24],
-  ["192.168.0.0", 16],
-  ["198.18.0.0", 15],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["224.0.0.0", 4],
-  ["240.0.0.0", 4],
-] as const) {
-  blocked.addSubnet(network, prefix, "ipv4");
-}
-for (const [network, prefix] of [
-  ["::", 128],
-  ["::1", 128],
-  ["64:ff9b::", 96],
-  ["100::", 64],
-  ["2001:db8::", 32],
-  ["fc00::", 7],
-  ["fe80::", 10],
-  ["ff00::", 8],
-] as const) {
-  blocked.addSubnet(network, prefix, "ipv6");
-}
-
-/** Whether an IP address is on the public internet, not a private, local or reserved network. */
-export function isPublicAddress(address: string): boolean {
-  const version = isIP(address);
-  if (version === 4) return !blocked.check(address, "ipv4");
-  if (version !== 6) return false;
-  // An IPv4 address written as IPv6 (::ffff:10.0.0.1) is checked as IPv4.
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped) return isPublicAddress(mapped[1]);
-  return !blocked.check(address, "ipv6");
-}
+// The list is shared with the Claude connector's fetches (public-address.ts).
+export { isPublicAddress };
 
 /** DNS lookup that refuses private answers, checked when connecting, so a redirect or a DNS trick can't get around it. */
 export const guardedLookup: LookupFunction = (hostname, options, callback) => {
@@ -222,7 +183,12 @@ export async function fetchHtml(
     const location = response.headers.location;
     if (response.status >= 300 && response.status < 400 && location) {
       if (redirects >= MAX_REDIRECTS) return { ok: false, error: FETCH_MESSAGES.unreachable };
-      url = new URL(location, url);
+      // The site can send anything here, "http://[bad" included.
+      try {
+        url = new URL(location, url);
+      } catch {
+        return { ok: false, error: FETCH_MESSAGES.unreachable };
+      }
       continue;
     }
     if (response.status >= 400) return { ok: false, error: FETCH_MESSAGES.failed(response.status), status: response.status };

@@ -113,6 +113,8 @@ describe("fetchPosting (E7-8)", () => {
           return response.writeHead(301, { location: "/job" }).end();
         case "/loop":
           return response.writeHead(302, { location: "/loop" }).end();
+        case "/bad-location":
+          return response.writeHead(302, { location: "http://[bad" }).end();
         case "/pdf":
           return response.writeHead(200, { "content-type": "application/pdf" }).end("%PDF-");
         case "/huge":
@@ -144,6 +146,10 @@ describe("fetchPosting (E7-8)", () => {
     expect(await fetchPosting(`${base}/pdf`, { lookup })).toEqual({ ok: false, error: FETCH_MESSAGES.notPage });
     expect(await fetchPosting(`${base}/huge`, { lookup })).toEqual({ ok: false, error: FETCH_MESSAGES.tooBig });
     expect(await fetchPosting(`${base}/slow`, { lookup, timeoutMs: 300 })).toEqual({ ok: false, error: FETCH_MESSAGES.unreachable });
+  });
+
+  it("says the site couldn't be reached when it redirects to a malformed address", async () => {
+    expect(await fetchPosting(`${base}/bad-location`, { lookup })).toEqual({ ok: false, error: FETCH_MESSAGES.unreachable });
   });
 
   it("never goes to the server's own network, however the address is written", async () => {

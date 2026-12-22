@@ -7,6 +7,8 @@ import { isIP, type LookupFunction } from "node:net";
 import { Agent, fetch as undiciFetch } from "undici";
 import { z } from "zod";
 
+import { isPublicAddress } from "@/lib/public-address";
+
 const CIMD_TIMEOUT_MS = 5_000;
 const CIMD_MAX_BYTES = 64 * 1024;
 const CIMD_MAX_URL_LENGTH = 2048;
@@ -108,117 +110,9 @@ export function validateCimdUrl(rawUrl: string): URL | null {
   return url;
 }
 
-/** Whether an IPv4 address (dotted quad) falls in any non-public / reserved / private / loopback / CGNAT / multicast / broadcast range. */
-function isBlockedIpv4(ip: string): boolean {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return true;
-  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : -1));
-  if (octets.some((n) => n < 0 || n > 255)) return true;
-  const [a, b, c] = octets as [number, number, number, number];
-
-  if (a === 0) return true; // 0.0.0.0/8 (unspecified / this network)
-  if (a === 10) return true; // 10.0.0.0/8 (RFC 1918 private)
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT RFC 6598)
-  if (a === 127) return true; // 127.0.0.0/8 (loopback)
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local)
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC 1918 private)
-  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF protocol assignments)
-  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 (TEST-NET-1)
-  if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 (deprecated 6to4 relay anycast, RFC 7526)
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC 1918 private)
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmarking)
-  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 (TEST-NET-2)
-  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 (TEST-NET-3)
-  if (a >= 224) return true; // 224.0.0.0/4 (multicast) + 240.0.0.0/4 (reserved + 255.255.255.255 broadcast)
-
-  return false;
-}
-
-function parseIpv6Groups(rawIp: string): number[] | null {
-  if (rawIp.includes("%")) return null; // Zone ID (link-local/scoped) is never valid public IP
-  let ip = rawIp.toLowerCase();
-
-  // Handle trailing IPv4 dotted-quad (e.g. ::ffff:127.0.0.1)
-  const lastColon = ip.lastIndexOf(":");
-  if (lastColon !== -1 && ip.slice(lastColon + 1).includes(".")) {
-    const ipv4Part = ip.slice(lastColon + 1);
-    const octets = ipv4Part.split(".").map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1));
-    if (octets.length !== 4 || octets.some((n) => n < 0 || n > 255)) return null;
-    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
-    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
-    ip = `${ip.slice(0, lastColon)}:${hi}:${lo}`;
-  }
-
-  const halves = ip.split("::");
-  if (halves.length > 2) return null;
-
-  const left = halves[0] ? halves[0].split(":") : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
-
-  if (halves.length === 1 && left.length !== 8) return null;
-  if (halves.length === 2 && left.length + right.length >= 8) return null;
-
-  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
-  const groups = [...left, ...Array<string>(missing).fill("0"), ...right];
-  if (groups.length !== 8) return null;
-
-  const nums: number[] = [];
-  for (const g of groups) {
-    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
-    nums.push(Number.parseInt(g, 16));
-  }
-  return nums;
-}
-
-function ipv4FromWords(hi: number, lo: number): string {
-  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-}
-
-/** Whether an IPv4 or IPv6 address is non-public (loopback, private, link-local, CGNAT, unspecified, multicast, broadcast, reserved, or mapped IPv6). */
+/** Whether an address must not be fetched from: anything not on the public internet (public-address.ts). */
 export function isBlockedIp(ip: string): boolean {
-  const version = isIP(ip);
-  if (version === 4) return isBlockedIpv4(ip);
-  if (version !== 6) return true;
-
-  const g = parseIpv6Groups(ip);
-  if (!g) return true;
-
-  const [g0, g1, g2, g3, g4, g5, g6, g7] = g as [number, number, number, number, number, number, number, number];
-
-  // ::/128 (unspecified) and ::1/128 (loopback)
-  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) {
-    return true;
-  }
-
-  // ::ffff:0:0/96 (IPv4-mapped IPv6) and ::/96 (deprecated IPv4-compatible)
-  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
-    return isBlockedIpv4(ipv4FromWords(g6, g7));
-  }
-
-  // 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64)
-  if (g0 === 0x0064 && g1 === 0xff9b) return true;
-
-  // 100::/64 (discard-only)
-  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
-
-  // 2001::/32 (Teredo), 2001:2::/48 (benchmarking), 2001:db8::/32 (documentation)
-  if (g0 === 0x2001 && (g1 === 0x0000 || (g1 === 0x0002 && g2 === 0x0000) || g1 === 0x0db8)) return true;
-
-  // 2002::/16 (6to4): check embedded IPv4 in g1, g2
-  if (g0 === 0x2002) {
-    return isBlockedIpv4(ipv4FromWords(g1, g2));
-  }
-
-  // fc00::/7 (unique local / private)
-  if ((g0 & 0xfe00) === 0xfc00) return true;
-
-  // fe80::/10 (link-local) and fec0::/10 (deprecated site-local)
-  if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
-
-  // ff00::/8 (multicast)
-  if ((g0 & 0xff00) === 0xff00) return true;
-
-  return false;
+  return !isPublicAddress(ip);
 }
 
 // --- Pinned Lookup & Bounded Read ---
