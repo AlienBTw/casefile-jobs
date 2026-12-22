@@ -159,6 +159,14 @@ describe("Nightly backups (E10-7)", () => {
     expect(toggle).toHaveAccessibleDescription("Kept for 14 days in /data/backups. Last one ran today at 03:00.");
   });
 
+  it("lets a long folder path and error wrap, so they don't widen the page", () => {
+    const dir = "C:\\Users\\someone\\AppData\\Roaming\\CasefileJobs\\data\\backups";
+    render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={{ ...backups, dir, problem: `EACCES: ${dir}` }} />);
+    // jsdom lays nothing out: the class is what lets a word break anywhere.
+    expect(screen.getByText(dir)).toHaveClass("wrap-anywhere");
+    expect(screen.getByRole("alert")).toHaveClass("wrap-anywhere");
+  });
+
   it("says when the first one will run", () => {
     render(<DataSection jobRetentionHours={24} hasApiKey={false} exportName="x.json" backups={{ ...backups, lastRun: null }} />);
     expect(screen.getByRole("switch")).toHaveAccessibleDescription("Kept for 14 days in /data/backups. The first one runs tonight at 03:00.");

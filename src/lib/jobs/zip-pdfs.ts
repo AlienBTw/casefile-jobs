@@ -21,7 +21,9 @@ import { loadSettings } from "@/lib/settings-data";
 import { defineJob } from "./runner";
 
 /** Where finished zips wait to be downloaded, in DOSSIER_DATA_DIR. */
-export const downloadsDir = () => path.join(env.DOSSIER_DATA_DIR, "downloads");
+// turbopackIgnore, here and below: keeps the build from tracing every
+// "downloads" folder in the project (see backups.ts).
+export const downloadsDir = () => path.join(/* turbopackIgnore: true */ env.DOSSIER_DATA_DIR, "downloads");
 
 /** Zips nobody downloaded are removed after this long. */
 const KEEP_MS = 60 * 60 * 1000;
@@ -50,19 +52,19 @@ function unique(name: string, taken: Set<string>): string {
 /** Removes zips nobody downloaded in time; the job sweep calls it too. */
 export async function removeOldZips(now: number): Promise<void> {
   const dir = downloadsDir();
-  const names = await readdir(dir).catch(() => []);
+  const names = await readdir(/* turbopackIgnore: true */ dir).catch(() => []);
   await Promise.all(
     names.map(async (name) => {
-      const file = path.join(dir, name);
-      const { mtimeMs } = await stat(file).catch(() => ({ mtimeMs: now }));
-      if (now - mtimeMs > KEEP_MS) await unlink(file).catch(() => {});
+      const file = path.join(/* turbopackIgnore: true */ dir, name);
+      const { mtimeMs } = await stat(/* turbopackIgnore: true */ file).catch(() => ({ mtimeMs: now }));
+      if (now - mtimeMs > KEEP_MS) await unlink(/* turbopackIgnore: true */ file).catch(() => {});
     }),
   );
 }
 
 /** Removes every zip waiting to be downloaded (Delete everything, E10-8). */
 export async function deleteAllDownloads(): Promise<void> {
-  await rm(downloadsDir(), { recursive: true, force: true });
+  await rm(/* turbopackIgnore: true */ downloadsDir(), { recursive: true, force: true });
 }
 
 /** The documents that are printed: an application's email isn't. */
@@ -175,9 +177,9 @@ export const zipPdfsJob = defineJob({
         files[`${folder}/${fileName}`] = [bytes, { level: 0 }];
       }
     }
-    await mkdir(downloadsDir(), { recursive: true });
+    await mkdir(/* turbopackIgnore: true */ downloadsDir(), { recursive: true });
     const file = `${randomUUID()}.zip`;
-    await writeFile(path.join(downloadsDir(), file), zipSync(files));
+    await writeFile(path.join(/* turbopackIgnore: true */ downloadsDir(), file), zipSync(files));
     return { file, fileName: zipFileName(now), documents: documents.length, missingAttachments };
   },
 });

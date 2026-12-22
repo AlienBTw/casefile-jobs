@@ -4,7 +4,9 @@ name: Pages
 # screenshots, icons and fonts it takes from the app, change on main, and
 # once a day so the Docker image's download count on it keeps up (build.sh
 # reads it from the package page). Settings → Pages → Source must be
-# "GitHub Actions".
+# "GitHub Actions", and the repository variable PAGES_ENABLED (Settings →
+# Secrets and variables → Actions → Variables) must be "true". Without it the
+# job is skipped, so a copy of the repository without Pages doesn't fail daily.
 
 on:
   push:
@@ -35,6 +37,7 @@ concurrency:
 jobs:
   deploy:
     name: Publish the website
+    if: vars.PAGES_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

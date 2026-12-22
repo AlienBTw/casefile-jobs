@@ -340,17 +340,23 @@ export function DataSection({
           <Toggle
             label="Nightly backups"
             description={
-              nightly
-                ? `Kept for ${backups.retentionDays} days in ${backups.dir}. ${
-                    backups.lastRun ? `Last one ran ${backups.lastRun}.` : "The first one runs tonight at 03:00."
-                  }${backups.onlyWhileOpen ? " On this computer, they only run while Casefile Jobs is open: a night it was closed is made up soon after you open it." : ""}`
-                : "Off. You'll only have what you export yourself."
+              nightly ? (
+                <>
+                  {/* A folder path has nowhere to wrap, and pushed the whole page sideways. */}
+                  Kept for {backups.retentionDays} days in{" "}
+                  <span className="wrap-anywhere">{backups.dir}</span>.{" "}
+                  {backups.lastRun ? `Last one ran ${backups.lastRun}.` : "The first one runs tonight at 03:00."}
+                  {backups.onlyWhileOpen ? " On this computer, they only run while Casefile Jobs is open: a night it was closed is made up soon after you open it." : ""}
+                </>
+              ) : (
+                "Off. You'll only have what you export yourself."
+              )
             }
             checked={nightly}
             onCheckedChange={switchBackups}
           />
           {nightly && backups.problem && (
-            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
+            <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta wrap-anywhere text-error">
               The last backup failed: {backups.problem}
             </p>
           )}
