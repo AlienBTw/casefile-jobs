@@ -12,7 +12,10 @@ import { prisma } from "@/lib/prisma";
 
 export type BackupReason = "before-import" | "nightly";
 
-export const backupsDir = () => path.join(env.DOSSIER_DATA_DIR, "backups");
+// The turbopackIgnore comments here and below keep the build's file tracing
+// off the data folder: its path is only known at run time, so the tracing took
+// every "backups" folder in the project, real data and all, into the build.
+export const backupsDir = () => path.join(/* turbopackIgnore: true */ env.DOSSIER_DATA_DIR, "backups");
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -26,20 +29,20 @@ function backupFileName(reason: BackupReason, now: Date): string {
 /** Writes an export of everything to the backups folder; returns the file's name. */
 export async function writeBackup(reason: BackupReason, now = new Date()): Promise<string> {
   const data = await buildExport(prisma, { now });
-  await mkdir(backupsDir(), { recursive: true });
+  await mkdir(/* turbopackIgnore: true */ backupsDir(), { recursive: true });
   const name = backupFileName(reason, now);
-  await writeFile(path.join(backupsDir(), name), JSON.stringify(data, null, 2));
+  await writeFile(path.join(/* turbopackIgnore: true */ backupsDir(), name), JSON.stringify(data, null, 2));
   return name;
 }
 
 /** The backup files, newest first. */
 export async function listBackups(): Promise<{ name: string; modified: Date }[]> {
-  const names = (await readdir(backupsDir()).catch(() => [])).filter((name) => /^dossier-backup-.*\.json$/.test(name));
-  const files = await Promise.all(names.map(async (name) => ({ name, modified: (await stat(path.join(backupsDir(), name))).mtime })));
+  const names = (await readdir(/* turbopackIgnore: true */ backupsDir()).catch(() => [])).filter((name) => /^dossier-backup-.*\.json$/.test(name));
+  const files = await Promise.all(names.map(async (name) => ({ name, modified: (await stat(path.join(/* turbopackIgnore: true */ backupsDir(), name))).mtime })));
   return files.sort((a, b) => b.modified.getTime() - a.modified.getTime());
 }
 
 /** Deletes every backup file (Delete everything, E10-8). */
 export async function deleteAllBackups(): Promise<void> {
-  await rm(backupsDir(), { recursive: true, force: true });
+  await rm(/* turbopackIgnore: true */ backupsDir(), { recursive: true, force: true });
 }

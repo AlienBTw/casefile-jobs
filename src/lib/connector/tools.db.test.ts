@@ -6,6 +6,7 @@ import { askSource } from "@/lib/job-search/find";
 import type { FoundPosting } from "@/lib/job-search/search";
 import { startJob } from "@/lib/jobs/runner";
 import { keepFound } from "@/lib/library";
+import { FETCH_MESSAGES } from "@/lib/posting-fetch";
 import { copyProfile } from "@/lib/profiles";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID } from "@/test/db";
@@ -28,7 +29,10 @@ vi.mock("@/lib/prisma", async () => {
 vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "s".repeat(40), DOSSIER_PASSWORD: "argon2id:m=19456,t=2,p=1:c2FsdA:aGFzaA" } }));
 const fake = vi.hoisted(() => ({ aiUsable: false, fetched: { ok: true, text: "Fetched posting text", url: "https://jobs.example/fetched" } as Record<string, unknown> }));
 vi.mock("@/lib/ai/config", () => ({ isAiUsable: async () => fake.aiUsable }));
-vi.mock("@/lib/posting-fetch", () => ({ fetchPosting: vi.fn(async () => fake.fetched) }));
+vi.mock("@/lib/posting-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/posting-fetch")>()),
+  fetchPosting: vi.fn(async () => fake.fetched),
+}));
 vi.mock("@/lib/job-search/find", () => ({
   fullText: vi.fn(async () => "The whole posting from its source"),
   askSource: vi.fn(async () => ({ ok: true, source: "JSEARCH", postings: [found("p3", "Page two posting")], next: null })),
@@ -167,8 +171,131 @@ describe("the Claude connector's tools (#221)", () => {
 
     expect((await tool("get_posting", { posting_url: "https://jobs.example/fetched" })).json).toMatchObject({ text: "Fetched posting text" });
     fake.fetched = { ok: false, error: "That page couldn't be reached." };
-    expect((await tool("get_posting", { posting_url: "https://jobs.example/broken" })).text).toBe("That page couldn't be reached. Paste the posting's text as posting_text instead.");
-    expect(await tool("get_posting")).toMatchObject({ isError: true, text: "Give posting_id, paste_id, search_id and number, posting_url, or posting_text." });
+    expect((await tool("get_posting", { posting_url: "https://jobs.example/broken" })).text).toBe(
+      "That page couldn't be reached. Ask the user for the posting's text, and pass it as posting_text to save_application or draft_application.",
+    );
+    expect(await tool("get_posting")).toMatchObject({ isError: true, text: "Give posting_id, paste_id, search_id and number, or posting_url." });
+  });
+
+  it("names only inputs get_posting has when it can't read a posting, and keeps the other tools' messages", async () => {
+    const ask = "Ask the user for the posting's text, and pass it as posting_text to save_application or draft_application.";
+    const gone = "00000000-0000-0000-0000-000000000000";
+    const url = "https://jobs.example/broken";
+    const written = {
+      details: { company: "Acme", role: "Designer" },
+      resume: { summary: "", roles: [], skills: [] },
+      cover_letter: { paragraphs: [{ text: "Hi" }] },
+    };
+    expect((await tool("get_posting", { paste_id: gone })).text).toBe(`That pasted posting is no longer kept. ${ask}`);
+    expect((await tool("save_application", { ...written, paste_id: gone })).text).toBe("That pasted posting is no longer kept. Paste it into New application again, or here as posting_text.");
+    // get_posting drops a posting_text it's sent, so it must not ask for one.
+    expect((await tool("get_posting", { posting_text: "Designer at Acme" })).text).toBe("Give posting_id, paste_id, search_id and number, or posting_url.");
+    expect((await tool("save_application", written)).text).toBe("Give posting_id, paste_id, search_id and number, posting_url, or posting_text.");
+
+    fake.fetched = { ok: true, text: "Home About", url, doubtful: true };
+    expect((await tool("get_posting", { posting_url: url })).text).toBe(`${FETCH_MESSAGES.doubtful} ${ask}`);
+    expect((await tool("save_application", { ...written, posting_url: url })).text).toBe(`${FETCH_MESSAGES.doubtful} Paste the posting's text as posting_text instead.`);
+  });
+
+  it("says what a score is missing when there's nothing to look it up by, and saves the rest", async () => {
+    const search = await storeSearch([found("p1", "Product Designer")]);
+    const score = { score: 70, reasons: ["Figma."] };
+    const needsSearch = "Not saved: number 1. A numbered posting needs the search_id it came from.";
+    const needsPosting = "Not saved: 1 score with no posting named. Each needs number with search_id, or posting_id.";
+
+    expect(await tool("save_job_scores", { scores: [{ number: 1, ...score }] })).toMatchObject({ isError: true, text: needsSearch });
+    expect(await tool("save_job_scores", { scores: [score] })).toMatchObject({ isError: true, text: needsPosting });
+    expect(await tool("save_job_scores", { search_id: search.id, scores: [score] })).toMatchObject({ isError: true, text: needsPosting });
+    expect(await prisma().postingScore.count()).toBe(0);
+
+    const row = await prisma().posting.findFirstOrThrow({ where: { externalId: "p1" } });
+    const mixed = await tool("save_job_scores", { scores: [{ posting_id: row.id, ...score }, { number: 1, ...score }, score, { posting_id: "gone", ...score }] });
+    expect(mixed.isError).toBe(false);
+    expect(mixed.json).toMatchObject({ saved: [{ posting_id: row.id, score: 70 }], not_found: ["gone"], not_looked_up: `${needsSearch} ${needsPosting}` });
+    expect(await prisma().postingScore.count()).toBe(1);
+
+    // A posting that really isn't there is still answered as not found.
+    const absent = await tool("save_job_scores", { search_id: search.id, scores: [{ number: 9, ...score }] });
+    expect(absent).toMatchObject({ isError: false, json: { saved: [], not_found: [9] } });
+    expect(absent.json).not.toHaveProperty("not_looked_up");
+  });
+
+  it("keeps the requirements with a score, so it counts as coverage, and takes a score without them", async () => {
+    const search = await storeSearch([found("p1", "Product Designer"), found("p2", "Brand Designer")]);
+    const saved = await tool("save_job_scores", {
+      search_id: search.id,
+      scores: [
+        {
+          number: 1,
+          score: 88,
+          reasons: ["Figma at Northwind."],
+          requirements: [
+            { text: "Figma", must_have: true, covered: true, evidence: "Figma (skill)" },
+            { text: "Dutch", must_have: false, covered: false },
+          ],
+        },
+        { number: 2, score: 60, reasons: ["Some brand work."] },
+      ],
+    });
+    expect(saved.isError).toBe(false);
+    const rows = await prisma().postingScore.findMany({ orderBy: { externalId: "asc" }, select: { breakdown: true } });
+    expect(rows[0].breakdown).toEqual({
+      factors: [],
+      cap: null,
+      requirements: [
+        { text: "Figma", mustHave: true, covered: true, evidence: "Figma (skill)" },
+        { text: "Dutch", mustHave: false, covered: false, evidence: null },
+      ],
+    });
+    expect(rows[1].breakdown).toBeNull();
+    const many = Array.from({ length: 31 }, (_, index) => ({ text: `R${index}`, must_have: false, covered: false }));
+    expect((await tool("save_job_scores", { search_id: search.id, scores: [{ number: 1, score: 1, reasons: ["?"], requirements: many }] })).isError).toBe(true);
+  });
+
+  it("says when the posting already had an application, and never names one outside the grant", async () => {
+    const args = {
+      posting_url: "https://jobs.example/fetched",
+      details: { company: "Acme", role: "Product Designer" },
+      resume: { summary: "Designer who ships calm products.", roles: [], skills: ["Figma"] },
+      cover_letter: { paragraphs: [{ text: "I'd like to help Acme." }] },
+    };
+    const first = await tool("save_application", args);
+    expect(first.json).not.toHaveProperty("earlier_application");
+    const id = first.json.application_id as string;
+
+    const again = await tool("save_application", args);
+    expect(again.json).toMatchObject({ status: "Draft", earlier_application: { application_id: id, link: `https://dossier.example/applications/${id}`, note: expect.stringContaining("update_application") } });
+    expect(again.json.application_id).not.toBe(id);
+
+    // Pasted text, which has no address, is known by the text.
+    const pasted = { ...args, posting_url: undefined, posting_text: "Brand Designer at Acme" };
+    const one = await tool("save_application", pasted);
+    expect((await tool("save_application", pasted)).json).toMatchObject({ earlier_application: { application_id: one.json.application_id } });
+
+    // A connection limited to another profile sees none of them.
+    const backend = await copyProfile(TEST_PROFILE_ID, "Backend");
+    const clientId = await registerClient({ name: "Claude", redirectUris: [CLAUDE] });
+    const verifier = "v".repeat(50);
+    const code = await issueCode({ clientId, redirectUri: CLAUDE, codeChallenge: challengeOf(verifier), resource: "", profileIds: [backend] });
+    const limited = (await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier })).access_token;
+    const hidden = await tool("save_application", args, limited);
+    expect(hidden.json).toMatchObject({ status: "Draft" });
+    expect(hidden.json).not.toHaveProperty("earlier_application");
+  });
+
+  it("gives one instruction when an address can't be read", async () => {
+    for (const error of [FETCH_MESSAGES.unreadable, FETCH_MESSAGES.unreachable, FETCH_MESSAGES.failed(403)]) {
+      fake.fetched = { ok: false, error };
+      // A tool that takes posting_text; get_posting's wording is tested above.
+      const { text } = await tool("save_application", {
+        posting_url: "https://jobs.example/broken",
+        details: { company: "Acme", role: "Designer" },
+        resume: { summary: "", roles: [], skills: [] },
+        cover_letter: { paragraphs: [{ text: "Hi" }] },
+      });
+      expect(text.match(/paste/gi), text).toHaveLength(1);
+      expect(text).toMatch(/\. Paste the posting's text as posting_text instead\.$/);
+    }
   });
 
   it("saves an application Claude wrote, linked to the posting it came from", async () => {

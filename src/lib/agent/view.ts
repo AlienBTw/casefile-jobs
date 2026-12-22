@@ -2,6 +2,7 @@ import "server-only";
 
 import { AgentCandidateStatus, JobStatus } from "@/generated/prisma/enums";
 import { formatDateTime } from "@/lib/dates";
+import { fitBand } from "@/lib/fit";
 import { loadJobSearchConfig } from "@/lib/job-search/config";
 import { postedAgo } from "@/lib/job-search/search";
 import { sourceInfo } from "@/lib/job-search/sources";
@@ -41,6 +42,8 @@ export type AgentCandidateView = {
   url: string;
   /** Its best profile's coverage (E32-2). */
   coverage: Coverage;
+  /** Its score's band in words; null when a run left it unscored. */
+  band: string | null;
   reasons: string[];
   redFlags: string[];
   /** Why the last try at a draft failed. */
@@ -169,6 +172,8 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     source: candidate.source,
     url: candidate.url,
     coverage: candidateCoverage(candidate),
+    // An unscored row holds a 0 that nothing gave it: only skipReason tells it from a real one.
+    band: candidate.skipReason === null ? fitBand(candidate.score) : null,
     reasons: stringsOf(candidate.reasons),
     redFlags: stringsOf(candidate.redFlags),
     error: candidate.error,
@@ -203,11 +208,12 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
   const covers = agentCoversOf(settings);
   const bestFirst = (rows: typeof scored) => rows.map((candidate) => ({ candidate, coverage: candidateCoverage(candidate), at: candidate.createdAt.getTime() })).sort(byBestFit).map(({ candidate }) => candidate);
   const finds = bestFirst(scored.filter((candidate) => passes(candidateCoverage(candidate), covers))).map(view);
+  // 0 of 0 is a score without a list, or with an empty one; the row can't tell which, so the words fit both.
   const under = scored
     .filter((candidate) => !passes(candidateCoverage(candidate), covers))
     .map((candidate) => ({
       at: candidate.createdAt.getTime(),
-      view: { ...view(candidate), why: candidate.requirements > 0 ? `Covers ${candidate.covered} of ${candidate.requirements}: under your cut-off (${COVERS_LABELS[covers].toLowerCase()})` : "Lists no requirements to check" },
+      view: { ...view(candidate), why: candidate.requirements > 0 ? `Covers ${candidate.covered} of ${candidate.requirements}: under your cut-off (${COVERS_LABELS[covers].toLowerCase()})` : "Scored without requirements to check" },
     }));
   const skips = skippedRows.map((candidate) => ({ at: candidate.createdAt.getTime(), view: { ...view(candidate), why: SKIP_WORDS[candidate.skipReason as SkipReason] ?? "Not scored" } }));
   const skipped = [...under, ...skips].sort((a, b) => b.at - a.at).map((entry) => entry.view);

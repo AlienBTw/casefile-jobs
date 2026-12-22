@@ -149,6 +149,34 @@ export async function runConcurrentQueue<T, R>(items: readonly QueueTask<T>[], o
   let failed = 0;
   let cancelled = 0;
 
+  // The AI call is paid for by now, so only the save is tried again, never runItem.
+  const save = async (itemKey: string, result: R, attempts: number) => {
+    for (let saveAttempt = 1; ; saveAttempt++) {
+      try {
+        await options.onItemSuccess?.(itemKey, result, attempts);
+        succeeded++;
+        return;
+      } catch (error) {
+        if (!options.signal?.aborted) {
+          if (saveAttempt >= maxAttempts) {
+            failed++;
+            await options.onItemFailure?.(itemKey, safeBatchErrorMessage(error), attempts);
+            return;
+          }
+          try {
+            await sleepWithSignal(baseDelayMs * 2 ** (saveAttempt - 1), options.signal);
+            continue;
+          } catch {
+            // Aborted while waiting: cancelled, below.
+          }
+        }
+        cancelled++;
+        await options.onItemCancel?.(itemKey);
+        return;
+      }
+    }
+  };
+
   const worker = async () => {
     for (;;) {
       if (options.signal?.aborted) return;
@@ -158,6 +186,7 @@ export async function runConcurrentQueue<T, R>(items: readonly QueueTask<T>[], o
 
       let attempt = 0;
       let finished = false;
+      let done: { result: R } | undefined;
       while (attempt < maxAttempts && !finished) {
         if (options.signal?.aborted) {
           cancelled++;
@@ -174,8 +203,7 @@ export async function runConcurrentQueue<T, R>(items: readonly QueueTask<T>[], o
           const result = await withConcurrencyGate(options.poolKey, concurrency, itemController.signal, () =>
             options.runItem(task.data, itemController.signal, attempt),
           );
-          succeeded++;
-          await options.onItemSuccess?.(task.itemKey, result, attempt);
+          done = { result };
           finished = true;
         } catch (error) {
           if (options.signal?.aborted || itemController.signal.aborted) {
@@ -204,6 +232,7 @@ export async function runConcurrentQueue<T, R>(items: readonly QueueTask<T>[], o
           options.signal?.removeEventListener("abort", onParentAbort);
         }
       }
+      if (done) await save(task.itemKey, done.result, attempt);
     }
   };
 

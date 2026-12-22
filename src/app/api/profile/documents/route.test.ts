@@ -11,6 +11,8 @@ const { getSessionMock, prismaMock, saveDocumentBytesMock, readDocumentBytesMock
       findUnique: vi.fn(),
       delete: vi.fn(),
     },
+    // The upload creates its row in a transaction; here that's the same mock.
+    $transaction: vi.fn(),
   },
   saveDocumentBytesMock: vi.fn(),
   readDocumentBytesMock: vi.fn(),
@@ -20,6 +22,7 @@ const { getSessionMock, prismaMock, saveDocumentBytesMock, readDocumentBytesMock
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth/session", () => ({ getSession: getSessionMock }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/db-lock", () => ({ lockForTransaction: vi.fn() }));
 vi.mock("@/lib/profile-documents/storage", () => ({
   saveDocumentBytes: saveDocumentBytesMock,
   readDocumentBytes: readDocumentBytesMock,
@@ -45,6 +48,7 @@ describe("/api/profile/documents", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getSessionMock.mockResolvedValue({ user: "owner" });
+    prismaMock.$transaction.mockImplementation((run: (tx: unknown) => unknown) => run(prismaMock));
     prismaMock.profileDocument.aggregate.mockResolvedValue({
       _count: { _all: 0 },
       _sum: { sizeBytes: 0 },

@@ -424,8 +424,17 @@ function AgentPreview({
           <div className="flex items-center gap-3.5">
             <ScoreRing hit={candidate.coverage.hit} total={candidate.coverage.total} size="lg" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <p className="text-[15px] font-medium text-ink">{candidate.coverage.total === 0 && tab === "skipped" ? "Not scored" : fitWords(candidate.coverage)}</p>
-              <p className="text-meta text-muted">{candidate.coverage.total > 0 ? `${candidate.coverage.hit} of ${candidate.coverage.total} requirements covered` : "No requirements counted"}</p>
+              {/* One scored at 0 of 0 has its score's band: it mustn't read as unscored, or as a posting that asks for nothing. */}
+              <p className="text-[15px] font-medium text-ink">{candidate.coverage.total > 0 ? fitWords(candidate.coverage) : (candidate.band ?? "Not scored")}</p>
+              <p className="text-meta text-muted">
+                {candidate.coverage.total > 0
+                  ? `${candidate.coverage.hit} of ${candidate.coverage.total} requirements covered`
+                  : candidate.band === null
+                    ? "No requirements counted"
+                    : tab === "skipped"
+                      ? "Scored without requirements to check"
+                      : "Scored without a list of requirements"}
+              </p>
             </div>
           </div>
           {reasons.length > 0 && <PreviewReasons reasons={reasons} />}

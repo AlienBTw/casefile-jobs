@@ -117,6 +117,28 @@ describe("AiBatch DB integration", () => {
     expect(retried?.items.find((i) => i.itemKey === "k2")?.status).toBe("PENDING");
   });
 
+  it("keeps a saved item succeeded and counted once when a progress update fails", async () => {
+    const batchId = await createAiBatch({ kind: "score", provider: "LOCAL", mode: "queue", concurrency: 1, items: [{ itemKey: "p1", input: { posting: samplePosting } }] });
+    const view = await getBatchView(batchId);
+    const processItem = vi.fn(async () => ({ ok: true }));
+    const step = vi.fn(async () => {
+      throw new Error("progress write failed");
+    });
+
+    await executeQueueBatch({
+      batchId,
+      concurrency: 1,
+      signal: new AbortController().signal,
+      step,
+      items: view!.items.map((i) => ({ id: i.id, itemKey: i.itemKey, data: i.itemKey })),
+      processItem,
+    });
+
+    expect(processItem).toHaveBeenCalledTimes(1);
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(await getBatchView(batchId)).toMatchObject({ status: "DONE", succeeded: 1, failed: 0 });
+  });
+
   it("does not overwrite terminal DONE batch on late cancel and handles failActiveBatch", async () => {
     const doneId = await createAiBatch({
       kind: "score",

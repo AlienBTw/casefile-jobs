@@ -194,6 +194,27 @@ function searchedLine(query: SearchQuery, country: string): string {
   return `${query.keywords} in ${query.place || country}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
 }
 
+/**
+ * The newest application this posting already has and this connection may see,
+ * by the posting it's linked to, its address or its text: a client that didn't
+ * get an answer saves again (C4). One outside the grant is never named.
+ */
+async function earlierApplication(grant: ConnectorGrant, posting: ResolvedPosting): Promise<string | null> {
+  const row = posting.postingId ? await prisma.posting.findUnique({ where: { id: posting.postingId }, select: { applicationId: true } }) : null;
+  const key = linkKey(posting.url);
+  const [linked, sameText] = await Promise.all([
+    prisma.application.findMany({ where: { awaitingReview: false }, orderBy: { createdAt: "desc" }, select: { id: true, profileId: true, postingUrl: true } }),
+    prisma.application.findMany({ where: { awaitingReview: false, postingText: posting.text.slice(0, 100_000) }, select: { id: true } }),
+  ]);
+  const sameTextIds = new Set(sameText.map((application) => application.id));
+  const found = linked.find(
+    (application) =>
+      (application.id === row?.applicationId || sameTextIds.has(application.id) || (key !== "" && linkKey(application.postingUrl) === key)) &&
+      applicationInGrant(grant, application),
+  );
+  return found?.id ?? null;
+}
+
 /** The text of a tailored document's parts, in order. */
 function documentText(units: unknown): string {
   const parsed = unitsSchema.safeParse(units);
@@ -216,8 +237,12 @@ const postingSource = {
 type PostingSource = { posting_id?: string; paste_id?: string; search_id?: string; number?: number; posting_url?: string; posting_text?: string };
 type ResolvedPosting = { text: string; url: string; postingId: string | null; title?: string; company?: string; place?: string };
 
-/** The whole text of a posting from a search, one handed over, a link or pasted text, or what's wrong. */
-async function resolvePosting(source: PostingSource): Promise<ResolvedPosting | { error: string }> {
+/** get_posting takes no posting_text, so asking it for one gets the same error again: this is what works. */
+const ASK_FOR_TEXT = "Ask the user for the posting's text, and pass it as posting_text to save_application or draft_application.";
+
+/** The whole text of a posting from a search, one handed over, a link or pasted text, or what's wrong. `takesText` is whether the calling tool has posting_text. */
+async function resolvePosting(source: PostingSource, { takesText = true } = {}): Promise<ResolvedPosting | { error: string }> {
+  const giveText = takesText ? "Paste the posting's text as posting_text instead." : ASK_FOR_TEXT;
   if (source.posting_id) {
     const row = await prisma.posting.findUnique({ where: { id: source.posting_id } });
     if (!row) return { error: "That posting is no longer in Casefile Jobs. Open it again from Find jobs." };
@@ -228,7 +253,7 @@ async function resolvePosting(source: PostingSource): Promise<ResolvedPosting | 
   }
   if (source.paste_id) {
     const pasted = await readPastedPosting(source.paste_id);
-    if (!pasted) return { error: "That pasted posting is no longer kept. Paste it into New application again, or here as posting_text." };
+    if (!pasted) return { error: `That pasted posting is no longer kept. ${takesText ? "Paste it into New application again, or here as posting_text." : ASK_FOR_TEXT}` };
     return { text: pasted.text, url: pasted.url, postingId: null };
   }
   if (source.search_id) {
@@ -256,12 +281,13 @@ async function resolvePosting(source: PostingSource): Promise<ResolvedPosting | 
   if (source.posting_text?.trim()) return { text: source.posting_text.trim(), url: source.posting_url ?? "", postingId: null };
   if (source.posting_url) {
     const fetched = await fetchPosting(source.posting_url);
-    if (!fetched.ok) return { error: `${fetched.error} Paste the posting's text as posting_text instead.` };
+    // The web app's messages end in "paste the posting instead"; an MCP client gets one instruction, naming the input.
+    if (!fetched.ok) return { error: `${fetched.error.replace(/\s*[^.]*\bpaste the posting instead\.$/i, "")} ${giveText}` };
     // Menus or links rather than a posting (#232): nothing to write from.
-    if (fetched.doubtful) return { error: `${FETCH_MESSAGES.doubtful} Paste the posting's text as posting_text instead.` };
+    if (fetched.doubtful) return { error: `${FETCH_MESSAGES.doubtful} ${giveText}` };
     return { text: fetched.text, url: fetched.url, postingId: null };
   }
-  return { error: "Give posting_id, paste_id, search_id and number, posting_url, or posting_text." };
+  return { error: takesText ? "Give posting_id, paste_id, search_id and number, posting_url, or posting_text." : "Give posting_id, paste_id, search_id and number, or posting_url." };
 }
 
 /** Which of the user's profiles a tool reads (E24-6), by name or id. */
@@ -346,7 +372,11 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         "Each portal asked uses one search from that portal's plan. Returns a search_id and numbered postings; pass both to get_posting, save_job_scores or save_application, or the search_id to more_jobs. The link opens the search in Positions.",
       inputSchema: z.object({
         keywords: z.string().trim().min(1).max(200).describe("Job title, skill or company, e.g. 'product designer'"),
-        place: z.string().max(200).optional().describe("City or region. Defaults to the profile's city. Use '' for the whole country."),
+        place: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("City or region. Defaults to the profile's city, or to the whole country when country isn't the profile's country. Use '' for the whole country."),
         country: z.string().max(60).optional().describe("Country name or ISO code, e.g. 'Germany' or 'de'. Defaults to the profile's country."),
         remote_only: z.boolean().optional().describe("Only remote postings."),
         radius_km: z.literal(RADII_KM).optional(),
@@ -375,11 +405,22 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         country: fields.find((field) => field.key === "country")?.value ?? "",
       };
       const country = countryCodeFor(input.country ?? basics.country) || (input.country?.trim().length === 2 ? input.country.trim().toLowerCase() : "");
-      if (!country) return failure("Say which country to search in, e.g. country: 'Germany'.");
+      if (!country) {
+        // "Say which country" reads as if none was given, so a client sends the same one again.
+        const given = (input.country ?? basics.country).trim();
+        return failure(
+          given
+            ? `The country "${given}" wasn't recognised. Give its name or two-letter code, e.g. country: 'Germany' or 'de'.`
+            : "Say which country to search in, e.g. country: 'Germany'.",
+        );
+      }
       const remoteOnly = input.remote_only ?? false;
+      // The profile's city isn't in another country: searching for it there finds nothing and still uses the portal's quota.
+      const home = countryCodeFor(basics.country);
+      const city = home && home !== country ? "" : basics.city;
       const query: SearchQuery = {
         keywords: input.keywords,
-        place: remoteOnly ? "" : (input.place ?? basics.city).trim(),
+        place: remoteOnly ? "" : (input.place ?? city).trim(),
         country,
         radiusKm: input.radius_km ?? DEFAULT_RADIUS_KM,
         remoteOnly,
@@ -468,6 +509,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         "Score each from 0 to 100 against the profile from get_profile: 85-100 excellent (clearly meets the core requirements), 70-84 good (most core requirements, a gap or two), 50-69 possible (meaningful gaps or a stretch), 0-49 poor. " +
         "Judge skills and experience, seniority and scope, location, remote work and language, and salary when both say something. " +
         "Give one to four short reasons, each tying a requirement to a specific role, project, skill or degree, and up to three real red flags. " +
+        "Always give requirements too: what the posting asks for, each with must_have, and covered only when the profile gives evidence for it (say which in evidence). " +
+        "Casefile Jobs shows and sorts by how many are covered. " +
         "Never invent experience, and never use age, gender, nationality or any other protected characteristic.",
       inputSchema: z.object({
         search_id: z.string().max(100).optional().describe("The search the numbered postings are from"),
@@ -479,6 +522,19 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
               score: z.number().int().min(0).max(100),
               reasons: z.array(z.string().max(300)).min(1).max(4),
               red_flags: z.array(z.string().max(300)).max(3).default([]),
+              // Optional, so clients from before it still work.
+              requirements: z
+                .array(
+                  z.object({
+                    text: z.string().trim().min(1).max(300).describe("One thing the posting asks for"),
+                    must_have: z.boolean().describe("Required, rather than nice to have"),
+                    covered: z.boolean().describe("True only with evidence from the profile"),
+                    evidence: z.string().max(300).nullable().optional().describe("The role, project, skill or degree that covers it"),
+                  }),
+                )
+                .max(30)
+                .optional()
+                .describe("The posting's requirements, and whether the profile covers each"),
             }),
           )
           .min(1)
@@ -497,16 +553,23 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       const kept = search ? await postingsOfSearch(search.id) : [];
       const saved: { number?: number; posting_id?: string; title: string; score: number; band: string }[] = [];
       const missing: (number | string)[] = [];
+      // Entries with nothing to look up by: the call left something out, which is not the same as not found.
+      const noSearch: number[] = [];
+      let noPosting = 0;
       try {
         for (const entry of scores) {
           const row = entry.posting_id ? await prisma.posting.findUnique({ where: { id: entry.posting_id } }) : null;
           const posting = row ? foundFromPosting(row) : entry.number ? kept[entry.number - 1] : undefined;
           if (!posting) {
-            missing.push(entry.posting_id ?? entry.number ?? "?");
+            if (entry.posting_id) missing.push(entry.posting_id);
+            else if (!entry.number) noPosting += 1;
+            else if (!search) noSearch.push(entry.number);
+            else missing.push(entry.number);
             continue;
           }
           const canonical = await canonicalFoundPosting(posting);
-          const fit = fitFrom({ score: entry.score, reasons: entry.reasons, redFlags: entry.red_flags });
+          const requirements = entry.requirements?.map(({ text, must_have, covered, evidence }) => ({ text, mustHave: must_have, covered, evidence: evidence ?? null }));
+          const fit = fitFrom({ score: entry.score, reasons: entry.reasons, redFlags: entry.red_flags, requirements });
           // Re-read immediately before the write, so a deleted profile is not scored onto another.
           await requireLiveProfile(chosen.id, prisma);
           await saveScore(canonical, fit, WRITTEN_IN_CLAUDE, chosen.id);
@@ -516,7 +579,19 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         if (error instanceof ConnectorProfileError) return failure(PROFILE_GONE);
         throw error;
       }
-      return text({ saved, not_found: missing.length > 0 ? missing : undefined, link: linkTo(search_id ? `/jobs?search=${search_id}` : "/jobs?view=saved") });
+      const notLookedUp = [
+        noSearch.length > 0 ? `Not saved: number ${noSearch.join(", ")}. A numbered posting needs the search_id it came from.` : "",
+        noPosting > 0 ? `Not saved: ${noPosting} ${noPosting === 1 ? "score" : "scores"} with no posting named. Each needs number with search_id, or posting_id.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (notLookedUp && saved.length === 0 && missing.length === 0) return failure(notLookedUp);
+      return text({
+        saved,
+        not_found: missing.length > 0 ? missing : undefined,
+        not_looked_up: notLookedUp || undefined,
+        link: linkTo(search_id ? `/jobs?search=${search_id}` : "/jobs?view=saved"),
+      });
     }),
   );
 
@@ -680,7 +755,7 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
     guard("get_posting", "read", async (input) => {
       acknowledgeGrant();
       if (!scopeAllows(scope, "read")) return readDenied();
-      const posting = await resolvePosting(input);
+      const posting = await resolvePosting(input, { takesText: false });
       if ("error" in posting) return failure(posting.error);
       return text({ url: posting.url || undefined, title: posting.title, company: posting.company, place: posting.place, text: posting.text });
     }),
@@ -712,6 +787,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       if ("error" in chosen) return failure(chosen.error);
       const posting = await resolvePosting(source);
       if ("error" in posting) return failure(posting.error);
+      // Looked up before saving, so it isn't the one saved now. Saving again stays allowed.
+      const earlier = await earlierApplication(grant, posting);
       let saved: Awaited<ReturnType<typeof saveWrittenApplication>>;
       try {
         saved = await saveWrittenApplication({
@@ -736,6 +813,13 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         link: linkTo(`/applications/${saved.applicationId}`),
         check_these: saved.unverified.length > 0 ? saved.unverified : undefined,
         next: saved.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile or posting; tell the user to check them." : undefined,
+        earlier_application: earlier
+          ? {
+              application_id: earlier,
+              link: linkTo(`/applications/${earlier}`),
+              note: "This posting already had this application, and now it has another. If this was a change to it, use update_application on it instead of saving again, and tell the user there are two.",
+            }
+          : undefined,
       });
     }),
   );

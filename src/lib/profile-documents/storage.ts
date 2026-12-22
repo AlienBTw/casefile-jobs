@@ -10,7 +10,9 @@ import { PROFILE_DOCUMENT_STORAGE_KEY_RE } from "./constants";
 import type { AllowedDocumentType } from "./sniffer";
 
 /** Where uploaded profile documents live on disk, outside public/. */
-export const profileDocumentsDir = () => path.join(env.DOSSIER_DATA_DIR, "profile-documents");
+// turbopackIgnore, here and below: keeps the build from tracing every
+// "profile-documents" folder in the project (see backups.ts).
+export const profileDocumentsDir = () => path.join(/* turbopackIgnore: true */ env.DOSSIER_DATA_DIR, "profile-documents");
 
 /**
  * Resolves a storageKey inside `profileDocumentsDir()` and verifies strict
@@ -20,8 +22,8 @@ export function resolveContainedDocumentPath(storageKey: string): string {
   if (!PROFILE_DOCUMENT_STORAGE_KEY_RE.test(storageKey)) {
     throw new Error("Invalid document storage key.");
   }
-  const base = path.resolve(profileDocumentsDir());
-  const resolved = path.resolve(base, storageKey);
+  const base = path.resolve(/* turbopackIgnore: true */ profileDocumentsDir());
+  const resolved = path.resolve(/* turbopackIgnore: true */ base, storageKey);
   if (!resolved.startsWith(`${base}${path.sep}`)) {
     throw new Error("Document path escapes storage directory.");
   }
@@ -36,8 +38,8 @@ export async function saveDocumentBytes(
   const storageKey = `${randomUUID()}.${ext}`;
   const target = resolveContainedDocumentPath(storageKey);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  await mkdir(profileDocumentsDir(), { recursive: true });
-  await writeFile(target, bytes);
+  await mkdir(/* turbopackIgnore: true */ profileDocumentsDir(), { recursive: true });
+  await writeFile(/* turbopackIgnore: true */ target, bytes);
   return { storageKey, sha256, sizeBytes: bytes.byteLength };
 }
 
@@ -45,7 +47,7 @@ export async function saveDocumentBytes(
 export async function readDocumentBytes(storageKey: string): Promise<Uint8Array | null> {
   try {
     const target = resolveContainedDocumentPath(storageKey);
-    return new Uint8Array(await readFile(target));
+    return new Uint8Array(await readFile(/* turbopackIgnore: true */ target));
   } catch {
     return null;
   }
@@ -56,7 +58,7 @@ export async function countMissingDocumentFiles(storageKeys: Iterable<string>): 
   let missing = 0;
   for (const storageKey of storageKeys) {
     try {
-      await access(resolveContainedDocumentPath(storageKey));
+      await access(/* turbopackIgnore: true */ resolveContainedDocumentPath(storageKey));
     } catch {
       missing += 1;
     }
@@ -68,7 +70,7 @@ export async function countMissingDocumentFiles(storageKeys: Iterable<string>): 
 export async function removeDocumentBytes(storageKey: string): Promise<void> {
   try {
     const target = resolveContainedDocumentPath(storageKey);
-    await unlink(target).catch(() => {});
+    await unlink(/* turbopackIgnore: true */ target).catch(() => {});
   } catch {
     // Ignore invalid key on cleanup
   }
@@ -76,5 +78,5 @@ export async function removeDocumentBytes(storageKey: string): Promise<void> {
 
 /** Removes the entire profile-documents directory (used by Delete everything). */
 export async function deleteAllProfileDocuments(): Promise<void> {
-  await rm(profileDocumentsDir(), { recursive: true, force: true });
+  await rm(/* turbopackIgnore: true */ profileDocumentsDir(), { recursive: true, force: true });
 }

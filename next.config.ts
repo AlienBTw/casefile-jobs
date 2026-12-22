@@ -7,6 +7,11 @@ const nextConfig: NextConfig = {
   // playwright-core reads some of its own files by computed paths, which the
   // tracing can't follow (browsers.json for one), so all of it goes along.
   outputFileTracingIncludes: { "/**": ["./node_modules/playwright-core/**/*"] },
+  // Never copy local data into the build: DOSSIER_DATA_DIR in development
+  // (backups hold full exports), scratch files and coverage reports. A second
+  // guard behind the turbopackIgnore comments (backups.ts). The key is "**",
+  // not "/**", so it also covers instrumentation, which isn't a route.
+  outputFileTracingExcludes: { "**": ["./data/**/*", "./scratch/**/*", "./coverage/**/*"] },
   logging: {
     // In development, Next.js logs every Server Action call with its
     // arguments, which would print the sign-in password (AUTH-1), API keys

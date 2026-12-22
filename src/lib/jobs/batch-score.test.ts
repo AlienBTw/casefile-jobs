@@ -163,6 +163,50 @@ describe("batchScoreJob", () => {
     expect(mockCloud).toHaveBeenCalledWith(expect.objectContaining({ requests: [expect.objectContaining({ system: "", messages: [], customId: "score-0" })] }));
   });
 
+  it("applies a retried batch's old answers to the text it was submitted with", async () => {
+    // The fetch failed at submission, and would work now.
+    const snippet = { ...posting, complete: false };
+    mockPrisma.aiBatch.findUniqueOrThrow
+      .mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [{ id: "item-1", itemKey: "k1", customId: "score-0", status: "PENDING", input: { posting: snippet, profileId: "first" } }] }))
+      .mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
+    mockFullText.mockResolvedValue("- Ten other lines\n- come first now\n" + description);
+
+    await batchScoreJob.run({ batchId: "batch-1" }, job);
+
+    expect(mockFullText).not.toHaveBeenCalled();
+    expect(mockPrisma.aiBatchItem.update).not.toHaveBeenCalled();
+    expect(mockSaveScore).toHaveBeenCalledWith(snippet, fitFromAnswers(factorsFrom(answer, postingLines(description))), SCORE_POSTING_VERSION, "first");
+  });
+
+  it("keeps the submitted text when the posting was since merged into one with other text", async () => {
+    mockPrisma.posting.findUnique.mockResolvedValueOnce({ id: "p1", source: "JSEARCH", externalId: "posting-1", mergedIntoId: "p2" }).mockResolvedValueOnce({
+      id: "p2",
+      source: "JSEARCH",
+      externalId: "canonical",
+      title: posting.title,
+      company: posting.company,
+      place: posting.place,
+      remote: false,
+      salary: "",
+      postedAt: null,
+      url: posting.url,
+      via: "",
+      description: "- Newer text\n- with other lines",
+      complete: true,
+      mergedIntoId: null,
+    });
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1" })).mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
+
+    await batchScoreJob.run({ batchId: "batch-1" }, job);
+
+    expect(mockSaveScore).toHaveBeenCalledWith(
+      expect.objectContaining({ externalId: "canonical", description }),
+      fitFromAnswers(factorsFrom(answer, postingLines(description))),
+      SCORE_POSTING_VERSION,
+      "first",
+    );
+  });
+
   it("refuses a cloud batch when the AI provider no longer matches", async () => {
     mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue(batch());
     mockLoadAiConfig.mockResolvedValue({ ...anthropic, provider: "LOCAL", baseUrl: "http://localhost:11434", apiKey: null });

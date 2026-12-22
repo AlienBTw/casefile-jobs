@@ -52,7 +52,9 @@ describe("handing work to Claude chat (#221)", () => {
     expect(write).toMatch(/^https:\/\/claude\.ai\/new\?q=/);
     expect(promptOf(write)).toContain(`posting_id "${stored.id}" (Product Designer at Acme)`);
     expect(promptOf(write)).toContain("save_application");
-    expect(promptOf(await handOffFoundPosting(posting, "score"))).toContain("save_job_scores");
+    const score = promptOf(await handOffFoundPosting(posting, "score"));
+    expect(score).toContain("save_job_scores");
+    expect(score).toContain("requirements, marking one covered only with evidence from my profile");
     expect(write.length).toBeLessThan(2000);
   });
 

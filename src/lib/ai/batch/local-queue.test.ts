@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AiProvider } from "@/generated/prisma/enums";
 import { AiError } from "@/lib/ai/errors";
@@ -6,6 +6,63 @@ import { runConcurrentQueue, withConcurrencyGate } from "@/lib/ai/batch/local-qu
 import { clampConcurrency, resolveBatchPlan } from "@/lib/ai/batch/types";
 
 describe("runConcurrentQueue", () => {
+  it("retries only the save when saving a result fails, counting the item once", async () => {
+    let runs = 0;
+    let saves = 0;
+    const onItemFailure = vi.fn();
+
+    const summary = await runConcurrentQueue([{ itemKey: "a", data: 1 }], {
+      concurrency: 1,
+      baseDelayMs: 1,
+      runItem: async () => ++runs,
+      onItemSuccess: () => {
+        if (++saves === 1) throw new AiError("busy", "Database is busy.");
+      },
+      onItemFailure,
+    });
+
+    expect({ runs, saves }).toEqual({ runs: 1, saves: 2 });
+    expect(summary).toEqual({ total: 1, succeeded: 1, failed: 0, cancelled: 0 });
+    expect(onItemFailure).not.toHaveBeenCalled();
+  });
+
+  it("marks the item failed, not also succeeded, when saving keeps failing", async () => {
+    const runItem = vi.fn(async () => "paid");
+    const onItemSuccess = vi.fn(() => {
+      throw new Error("disk full");
+    });
+    const onItemFailure = vi.fn();
+
+    const summary = await runConcurrentQueue([{ itemKey: "a", data: 1 }], { concurrency: 1, maxAttempts: 3, baseDelayMs: 1, runItem, onItemSuccess, onItemFailure });
+
+    expect(runItem).toHaveBeenCalledTimes(1);
+    expect(onItemSuccess).toHaveBeenCalledTimes(3);
+    expect(onItemFailure).toHaveBeenCalledTimes(1);
+    expect(summary).toEqual({ total: 1, succeeded: 0, failed: 1, cancelled: 0 });
+  });
+
+  it("stops retrying a save once the run is aborted", async () => {
+    const controller = new AbortController();
+    const onItemSuccess = vi.fn(() => {
+      setTimeout(() => controller.abort(), 5);
+      throw new Error("locked");
+    });
+    const onItemCancel = vi.fn();
+
+    const summary = await runConcurrentQueue([{ itemKey: "a", data: 1 }], {
+      concurrency: 1,
+      baseDelayMs: 60_000,
+      signal: controller.signal,
+      runItem: async () => "paid",
+      onItemSuccess,
+      onItemCancel,
+    });
+
+    expect(onItemSuccess).toHaveBeenCalledTimes(1);
+    expect(onItemCancel).toHaveBeenCalledTimes(1);
+    expect(summary).toEqual({ total: 1, succeeded: 0, failed: 0, cancelled: 1 });
+  });
+
   it("never exceeds the configured concurrency (e.g. 1 for Ollama)", async () => {
     let active = 0;
     let maxActive = 0;

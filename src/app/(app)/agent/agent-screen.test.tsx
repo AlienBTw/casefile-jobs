@@ -32,6 +32,7 @@ const card = (id: string, score: number, extra: Partial<AgentCandidateView> = {}
   source: "JSEARCH",
   url: `https://jobs.example/${id}`,
   coverage: { hit: Math.round(score / 20), total: 5, mustMissing: 0 },
+  band: "Good fit",
   description: `The whole posting ${id}.`,
   reasons: [`Reason for ${id}`],
   redFlags: [],
@@ -64,7 +65,7 @@ const view: AgentView = {
   runJobId: null,
   drafts: [card("d1", 91, { applicationId: "app-1", redFlags: ["German required"] })],
   finds: [card("f1", 80, { searches: [{ searchId: "one", searchName: "Design" }] }), card("f2", 60)],
-  skipped: [card("s1", 0, { coverage: { hit: 0, total: 0, mustMissing: 0 }, why: "Past the run's scoring limit: it stays in Positions unscored" })],
+  skipped: [card("s1", 0, { coverage: { hit: 0, total: 0, mustMissing: 0 }, band: null, why: "Past the run's scoring limit: it stays in Positions unscored" })],
   waiting: 2,
 };
 const open = (changes: Partial<AgentView> = {}, tab?: "drafts" | "finds" | "skipped") => render(<AgentScreen view={{ ...view, ...changes }} tab={tab} />);
@@ -131,6 +132,33 @@ describe("AgentScreen (E16-6)", () => {
     open({}, "skipped");
     expect(within(screen.getByRole("list", { name: "Skipped" })).getByRole("button")).toHaveTextContent("Past the run's scoring limit: it stays in Positions unscored");
     expect(screen.getByRole("region", { name: "How it fits" })).toHaveTextContent("Not scored");
+  });
+
+  it.each(["drafts", "finds"] as const)("doesn't tell one scored without a list of requirements that the posting lists none (%s)", (tab) => {
+    const bare = card("b1", 0, { coverage: { hit: 0, total: 0, mustMissing: 0 }, applicationId: tab === "drafts" ? "app-1" : null });
+    open({ [tab]: [bare] }, tab);
+    const fit = screen.getByRole("region", { name: "How it fits" });
+    expect(fit).toHaveTextContent("Scored without a list of requirements");
+    expect(fit).not.toHaveTextContent("No requirements to check");
+    expect(fit).not.toHaveTextContent("No requirements counted");
+  });
+
+  it.each(["drafts", "finds", "skipped"] as const)("heads one scored without a list of requirements with its band, never a number out of 100 (%s)", (tab) => {
+    const bare = card("b1", 0, { coverage: { hit: 0, total: 0, mustMissing: 0 }, band: "Possible fit", applicationId: tab === "drafts" ? "app-1" : null });
+    open({ [tab]: [bare] }, tab);
+    const fit = screen.getByRole("region", { name: "How it fits" });
+    expect(within(fit).getByText("Possible fit")).toBeInTheDocument();
+    expect(fit).not.toHaveTextContent("Not scored");
+    expect(fit).not.toHaveTextContent("No requirements counted");
+    expect(fit).not.toHaveTextContent("100");
+  });
+
+  it.each(["drafts", "finds"] as const)("keeps Not scored for one a run never scored (%s)", (tab) => {
+    const unscored = card("u1", 0, { coverage: { hit: 0, total: 0, mustMissing: 0 }, band: null, applicationId: tab === "drafts" ? "app-1" : null });
+    open({ [tab]: [unscored] }, tab);
+    const fit = screen.getByRole("region", { name: "How it fits" });
+    expect(within(fit).getByText("Not scored")).toBeInTheDocument();
+    expect(fit).not.toHaveTextContent("Scored without");
   });
 
   it("lists drafts to review, resume and letter ready, with Review draft, Approve and Dismiss", async () => {

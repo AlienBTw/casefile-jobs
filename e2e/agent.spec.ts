@@ -37,7 +37,7 @@ test("finds, scores, drafts and dismisses, and never brings a posting back", asy
   const tabs = page.getByRole("navigation", { name: "What it found" });
   await expect(tabs.getByRole("link", { name: /^Best finds/ })).toHaveText("Best finds 2");
   await tabs.getByRole("link", { name: /^Skipped/ }).click();
-  await expect(page.getByRole("list", { name: "Skipped" }).getByRole("button", { name: /^UX Designer/ })).toContainText("Lists no requirements to check");
+  await expect(page.getByRole("list", { name: "Skipped" }).getByRole("button", { name: /^UX Designer/ })).toContainText("Scored without requirements to check");
   // What it found is in Positions too, best fit first, the one under the cut-off too (E22-8).
   await page.goto("/jobs?found=agent");
   const list = page.getByRole("list", { name: "Postings" });

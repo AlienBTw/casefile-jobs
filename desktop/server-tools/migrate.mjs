@@ -55,20 +55,23 @@ const hasUnfinished = (db, names) => {
 /**
  * A copy of the file from before this update, keeping the last few. An existing
  * copy is never overwritten: it may be the only good one. After a failed
- * migration nothing is copied or removed, and this version's copy is named.
+ * migration nothing is copied or removed, and this version's copy is named, or
+ * else the newest one, made by the version that failed first.
  */
 function keepCopy(file, version, unfinished) {
   if (!existsSync(file) || statSync(file).size === 0) return null;
   const folder = path.dirname(file);
   const stem = `${path.basename(file)}.before-`;
   let copy = path.join(folder, `${stem}${version}`);
-  if (unfinished) return existsSync(copy) ? copy : null;
+  const newestFirst = () =>
+    readdirSync(folder)
+      .filter((name) => name.startsWith(stem))
+      .map((name) => path.join(folder, name))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  if (unfinished) return existsSync(copy) ? copy : (newestFirst()[0] ?? null);
   for (let n = 2; existsSync(copy); n++) copy = path.join(folder, `${stem}${version}-${n}`);
   copyFileSync(file, copy);
-  const older = readdirSync(folder)
-    .filter((name) => name.startsWith(stem))
-    .map((name) => path.join(folder, name))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  const older = newestFirst();
   for (const stale of older.slice(COPIES_KEPT)) rmSync(stale, { force: true });
   return copy;
 }

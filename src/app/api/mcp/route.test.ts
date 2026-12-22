@@ -170,6 +170,28 @@ describe("the Claude connector at /api/mcp (#221)", () => {
     expect(searches.ran.at(-1)).not.toHaveProperty("experience");
   });
 
+  it("searches the whole country when it isn't the profile's, unless a place is given", async () => {
+    const { city } = demoProfile().basics;
+    await tool("search_jobs", { keywords: "designer", country: "Germany" });
+    expect(searches.ran.at(-1)).toMatchObject({ country: "de", place: "" });
+    await tool("search_jobs", { keywords: "designer", country: "Germany", place: "Hamburg" });
+    expect(searches.ran.at(-1)).toMatchObject({ country: "de", place: "Hamburg" });
+    // The profile's own country keeps its city.
+    await tool("search_jobs", { keywords: "designer", country: "nl" });
+    expect(searches.ran.at(-1)).toMatchObject({ country: "nl", place: city });
+  });
+
+  it("names a country it doesn't recognise, and asks for one only when there is none", async () => {
+    expect(await tool("search_jobs", { keywords: "designer", country: "Narnia" })).toEqual({
+      isError: true,
+      text: `The country "Narnia" wasn't recognised. Give its name or two-letter code, e.g. country: 'Germany' or 'de'.`,
+    });
+    // Neither the call nor the profile has one.
+    db.profileField.findMany.mockResolvedValueOnce([]);
+    expect((await tool("search_jobs", { keywords: "designer" })).text).toBe("Say which country to search in, e.g. country: 'Germany'.");
+    expect(searches.ran).toHaveLength(0);
+  });
+
   it("searches for an experience level, as Find jobs' Level does (public issue 100)", async () => {
     const { isError, text } = await tool("search_jobs", { keywords: "data analyst", experience: "junior", remote_only: true });
     expect(isError).toBe(false);
@@ -191,7 +213,8 @@ describe("the Claude connector at /api/mcp (#221)", () => {
       excludeKeywords: ["senior manager", "C++"],
     });
     expect(JSON.parse(text)).toMatchObject({
-      searched: `software engineer in ${demoProfile().basics.city} (minus senior manager, C++)`,
+      // Germany isn't the profile's country, so its city isn't searched there.
+      searched: "software engineer in Germany (minus senior manager, C++)",
     });
 
     expect(await tool("search_jobs", { keywords: "engineer", exclude_keywords: ["   "] })).toMatchObject({ isError: true });

@@ -205,15 +205,6 @@ export const setGroupFitToPage = action(
   },
 );
 
-export const listGroupVersions = action(z.object({ id: z.string().min(1) }), async ({ id }) => {
-  const versions = await prisma.groupResumeVersion.findMany({
-    where: { groupResumeId: id },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, cause: true, detail: true, createdAt: true },
-  });
-  return versions.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() }));
-});
-
 export const restoreGroupVersion = action(
   z.object({ id: z.string().min(1), versionId: z.string().min(1) }),
   async ({ id, versionId }) => {

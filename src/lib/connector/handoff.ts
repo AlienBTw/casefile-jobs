@@ -48,7 +48,8 @@ function promptFor(kind: Handoff, ref: string, about: string, profile = ""): str
   if (kind === "score") {
     return (
       `Using my Casefile Jobs connector: score how well ${what} fits my profile. ` +
-      "Read it with get_posting and my profile with get_profile, give a score from 0 to 100 with the reasons and any red flags, and save it with save_job_scores."
+      "Read it with get_posting and my profile with get_profile, give a score from 0 to 100 with the reasons and any red flags, " +
+      "list the posting's requirements, marking one covered only with evidence from my profile, and save it all with save_job_scores."
     );
   }
   return (

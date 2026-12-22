@@ -2,10 +2,12 @@ import "server-only";
 
 import { zipSync, type Zippable } from "fflate";
 
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
 import {
   documentDownloadFileName,
+  formatDocumentBytes,
   isProfileDocumentCategory,
   PROFILE_DOCUMENT_MAX_FILES,
   PROFILE_DOCUMENT_QUOTA_BYTES,
@@ -74,8 +76,8 @@ export async function listProfileDocuments(): Promise<ProfileDocumentView[]> {
 }
 
 /** Current count and byte usage against the profile documents quota. */
-export async function getProfileDocumentQuota(): Promise<ProfileDocumentQuota> {
-  const agg = await prisma.profileDocument.aggregate({
+export async function getProfileDocumentQuota(db: Prisma.TransactionClient = prisma): Promise<ProfileDocumentQuota> {
+  const agg = await db.profileDocument.aggregate({
     _count: { _all: true },
     _sum: { sizeBytes: true },
   });
@@ -85,6 +87,17 @@ export async function getProfileDocumentQuota(): Promise<ProfileDocumentQuota> {
     maxFiles: PROFILE_DOCUMENT_MAX_FILES,
     maxTotalBytes: PROFILE_DOCUMENT_QUOTA_BYTES,
   };
+}
+
+/** Why a file of `bytes` doesn't fit in what's left, or null when it does. */
+export function profileDocumentQuotaRefusal(quota: ProfileDocumentQuota, bytes: number): string | null {
+  if (quota.count >= PROFILE_DOCUMENT_MAX_FILES) {
+    return `You already have ${PROFILE_DOCUMENT_MAX_FILES} uploaded documents. Delete one you no longer need before uploading another.`;
+  }
+  if (quota.totalBytes + bytes > PROFILE_DOCUMENT_QUOTA_BYTES) {
+    return `That would exceed the ${formatDocumentBytes(PROFILE_DOCUMENT_QUOTA_BYTES)} document storage limit. Delete an older document first.`;
+  }
+  return null;
 }
 
 /** Lists all profile documents with whether each is attached to `applicationId`. */

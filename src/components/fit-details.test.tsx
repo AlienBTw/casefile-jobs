@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { fitFromAnswers } from "@/lib/fit";
+import { breakdownSchema, fitFrom, fitFromAnswers } from "@/lib/fit";
 
 import { FitDetails } from "./fit-details";
 
@@ -40,7 +40,25 @@ describe("FitDetails (E25-6, E32-2)", () => {
   it("shows the reasons of a score without a breakdown, without their points, and says when it's an older one", () => {
     render(<FitDetails fit={{ score: 72, reasons: ["Requirements 30/35: Knows Figma."], redFlags: ["Capped at 69: Dutch is required."], breakdown: null }} older />);
     expect(screen.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["✓In favour: Requirements: Knows Figma.", "–Against: Dutch is required."]);
-    expect(screen.getByText("The posting lists none to check")).toBeInTheDocument();
+    expect(screen.getByText("Scored without a list of requirements")).toBeInTheDocument();
     expect(screen.getByText(/An older score/)).toBeInTheDocument();
+  });
+
+  it("gives the band in words for a score without a breakdown, never saying the posting has no requirements", () => {
+    const { container } = render(<FitDetails fit={{ score: 88, reasons: ["Knows Figma."], redFlags: [], breakdown: null }} note="For Design" />);
+    expect(screen.getByText("Excellent fit")).toBeInTheDocument();
+    expect(screen.getByText(/^Scored without a list of requirements · For Design$/)).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/No requirements|lists none|88/);
+  });
+
+  it("keeps the reasons of a score with requirements but no factors, as Claude chat saves it", () => {
+    const written = fitFrom({ score: 88, reasons: ["Knows Figma."], redFlags: ["Dutch is required."], requirements: [{ text: "Figma", mustHave: true, covered: true, evidence: "Skill" }] });
+    // What's stored reads back.
+    expect(breakdownSchema.safeParse(written.breakdown).success).toBe(true);
+    render(<FitDetails fit={written} />);
+    expect(screen.getByRole("img", { name: "1 of 1 requirements covered" })).toBeInTheDocument();
+    expect(screen.getByText("Strong fit")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["✓In favour: Knows Figma.", "–Against: Dutch is required."]);
   });
 });

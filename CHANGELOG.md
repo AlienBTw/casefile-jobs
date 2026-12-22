@@ -9,6 +9,50 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [1.17.0-beta.2] - 2026-12-22
+
+### Added
+
+- Scores saved over MCP (`save_job_scores`) can include the posting's requirements and whether your profile covers each one.
+- The connect page says when Casefile Jobs can't check the name an app chose for itself.
+
+### Changed
+
+- A score without a list of requirements shows its fit in words in Positions, instead of saying the posting lists none.
+- The Agent screen shows the fit of a posting scored without requirements in words, such as "Good fit", and says "Not scored" only for postings it didn't score.
+- A batch draft stops if the profile you chose for it has been deleted, instead of writing from another one.
+- Looking up a posting link now needs the page's title to have the same words as the posting's, apart from labels such as "(Remote)".
+- `save_application` over MCP says when the posting already had an application.
+- The website workflow runs only where the repository variable `PAGES_ENABLED` is `true`.
+- The privacy notice says that the MCP connector is on by default in the desktop app while it runs.
+
+### Fixed
+
+- A cloud batch that expires, fails or is cancelled keeps the results it had already finished.
+- Temporary errors while collecting a cloud batch are retried, and temporary files at the provider are cleaned up more reliably.
+- Retry on a cloud batch collects what the earlier run finished and submits only the rest.
+- Retrying a cloud scoring batch no longer matches earlier answers to the wrong posting text.
+- A batch result that can't be saved is retried without running the AI again, and counted once.
+- A batch draft no longer creates a second application if you started one meanwhile.
+- A desktop database update no longer overwrites an earlier copy of your database.
+- When a desktop database update fails again after installing another version, the error says where the backup is.
+- Uploading several documents at once can't exceed the file or storage limit.
+- A job site that redirects to a broken address shows "couldn't be reached" instead of an error.
+- Searching another country over MCP searches the whole country, not your profile's city.
+- A posting link that can't be read gives an MCP client one instruction instead of two.
+- When an MCP client can't read a posting with `get_posting`, the message now says to ask you for its text and save or draft with it.
+- MCP errors now say when a score is missing its search or posting, and name a country that isn't recognised.
+- Settings → Data and backups no longer scrolls sideways because of a long folder path.
+
+### Security
+
+- On the desktop app, Delete everything signs out connected MCP apps.
+- Delete everything also deletes recruiter contacts.
+- A connector refresh token whose stored record was deleted can't be used again.
+- Fetching links and connector details refuses the same private and reserved addresses, including several that were let through.
+- Building the app no longer copies backups, scratch files or coverage reports into the output.
+- A local Docker build skips scratch files, `password.txt` and local databases.
+
 ## [1.17.0-beta.1] - 2026-12-11
 
 ### Added

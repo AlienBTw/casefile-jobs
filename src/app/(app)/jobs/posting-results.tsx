@@ -9,6 +9,7 @@ import { ScoreMenu } from "@/components/score-menu";
 import { listingList, listingPreview, ListingRow, listingSplit, PreviewBody, PreviewCard, PreviewFacts, PreviewHeader, RowTag } from "@/components/listing";
 import { ScoreRing } from "@/components/score-ring";
 import { coverageOf } from "@/lib/posting-coverage";
+import { fitBand } from "@/lib/fit";
 import { linksAttribution, SourceAttribution } from "@/components/source-attribution";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -550,10 +551,15 @@ function PostingList({
               selected={key === selectedKey}
               dimmed={posting.state.dismissed}
               onClick={() => onSelect(key, { reveal: true })}
-              // The coverage ring (E32-2); an empty one until it's scored.
+              // The coverage ring (E32-2); an empty one until it's scored. A score without a list of
+              // requirements has nothing to fill it with, and mustn't say the posting has none.
               lead={
-                fit ? (
+                fit?.breakdown ? (
                   <ScoreRing {...coverageOf(fit)} />
+                ) : fit ? (
+                  <span role="img" aria-label="Scored without a list of requirements" className="grid h-7 w-11 flex-none place-items-center rounded-full border border-line-field bg-card font-mono text-xs text-muted">
+                    –
+                  </span>
                 ) : (
                   <span aria-hidden="true" className={cn("block h-7 w-11 rounded-full border border-dashed border-line-strong", Boolean(scoring[key]) && "motion-safe:animate-pulse")} />
                 )
@@ -572,6 +578,7 @@ function PostingList({
                   : posting.via || portalNames([posting.source]),
                 posting.salary,
                 foundByAgent(posting.state),
+                fit && !fit.breakdown ? fitBand(fit.score) : "",
                 fit ? (fit.profileName ? `fits ${fit.profileName} best` : "") : scoring[key] ? "scoring…" : "not scored yet",
               ]
                 .filter(Boolean)
