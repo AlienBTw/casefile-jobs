@@ -186,7 +186,7 @@ export const batchScoreJob = defineJob({
         const final = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
         return { batchId, status: final.status, succeeded: final.succeeded, failed: final.failed, total: final.total };
       }
-      await failActiveBatch(batchId, error, activeConfig?.model ?? "");
+      await failActiveBatch(batchId, error, activeConfig?.model ?? "", activeConfig);
       throw error;
     } finally {
       signal.removeEventListener("abort", onAbort);

@@ -23,10 +23,14 @@ function authHeaders(apiKey: string | null): Record<string, string> {
   return { Authorization: `Bearer ${apiKey}` };
 }
 
+/** Every 5xx counts as temporary, so polls and downloads are tried again. */
+function httpError(res: Response, model: string): AiError {
+  if (res.status >= 500) return AiError.of("busy", String(res.status));
+  return toAiError({ status: res.status, message: res.statusText }, { model });
+}
+
 async function checkedJson<T>(res: Response, model: string): Promise<T> {
-  if (!res.ok) {
-    throw toAiError({ status: res.status, message: res.statusText }, { model });
-  }
+  if (!res.ok) throw httpError(res, model);
   return (await res.json()) as T;
 }
 
@@ -167,7 +171,7 @@ export async function fetchMistralBatchResults(
 
   const readFile = async (fileId: string): Promise<MistralBatchOutputLine[]> => {
     const res = await doFetch(`${base}/files/${encodeURIComponent(fileId)}/content`, { headers, signal });
-    if (!res.ok) throw toAiError({ status: res.status, message: res.statusText }, { model: config.model ?? "" });
+    if (!res.ok) throw httpError(res, config.model ?? "");
     return parseJsonl<MistralBatchOutputLine>(await res.text());
   };
 

@@ -68,6 +68,7 @@ import {
   getBatchView,
   getLatestVisibleBatch,
   markBatchCancelled,
+  prepareRetryFailedItems,
   recoverInterruptedBatches,
   registerBatchController,
 } from "./runner";
@@ -245,7 +246,7 @@ describe("cloud batch paths", () => {
   it("cancels a cloud batch when the provider reports it cancelled", async () => {
     mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue({ id: "cxl", provider: "ANTHROPIC", externalBatchId: "msgbatch_1", inputFileId: null, startedAt: new Date() });
     mockPrisma.aiBatch.findUnique.mockResolvedValue({ status: "SUBMITTED", externalBatchId: "msgbatch_1", inputFileId: null, provider: "ANTHROPIC", jobId: null });
-    mockPollAnthropic.mockResolvedValue({ state: "cancelled", outputFileId: "out", errorFileId: "err" });
+    mockPollAnthropic.mockResolvedValue({ state: "cancelled" });
     const controller = new AbortController();
     registerBatchController("cxl", controller);
 
@@ -379,6 +380,118 @@ describe("cloud batch paths", () => {
     expect(mockPrisma.aiBatchItem.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ error: "The cloud batch returned no result for this item." }) }),
     );
+  });
+});
+
+describe("cloud batch recovery", () => {
+  const openai = (): AiConfig => ({ ...anthropic(), provider: AiProvider.OPENAI, baseUrl: "https://api.openai.com/v1", model: "gpt-5" });
+  const stored = { id: "rec", status: "SUBMITTED", provider: "OPENAI", externalBatchId: "batch_1", inputFileId: "in", startedAt: new Date(), jobId: null };
+  const second = { ...request, customId: "score-1", itemKey: "k1" };
+  const ok = { customId: "score-0", ok: true, text: "{}", tokens: { input: 1, output: 1 }, model: "gpt-5" };
+  const forgotten = { where: { id: "rec" }, data: { externalBatchId: null, inputFileId: null } };
+
+  const run = (onItemSuccess = vi.fn().mockResolvedValue({})) =>
+    executeCloudPromptBatch({
+      batchId: "rec",
+      config: openai(),
+      task: "score-posting",
+      requests: [request, second],
+      signal: new AbortController().signal,
+      onItemSuccess,
+      pollIntervalMs: 1,
+    });
+
+  beforeEach(() => {
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue(stored);
+    mockPrisma.aiBatch.findUnique.mockResolvedValue(stored);
+    mockPollOpenAi.mockReset().mockResolvedValue({ state: "ended", outputFileId: "out", errorFileId: "err" });
+    mockFetchOpenAi.mockReset().mockResolvedValue([ok]);
+    mockCancelOpenAi.mockReset();
+  });
+
+  it.each([
+    ["failed", "The OpenAI batch expired after 24 hours.", "FAILED"],
+    ["cancelled", "Cancelled.", "CANCELLED"],
+  ])("saves partial output from a %s batch before closing the other items", async (state, error, status) => {
+    mockPollOpenAi.mockResolvedValue({ state, error, outputFileId: "out", errorFileId: "err" });
+    mockFetchOpenAi.mockResolvedValue([ok, { customId: "score-1", ok: false, error: "Couldn't process.", retryable: false }]);
+    const onItemSuccess = vi.fn().mockResolvedValue({});
+
+    await run(onItemSuccess);
+
+    expect(onItemSuccess).toHaveBeenCalledExactlyOnceWith("k0", "{}");
+    const writes = mockPrisma.aiBatchItem.updateMany.mock.calls.map(([args]) => args);
+    expect(writes.map((args) => args.data.status)).toEqual(["SUCCEEDED", status]);
+    expect(writes[1]).toMatchObject({ where: { status: { in: ["PENDING", "RUNNING"] } }, data: { error } });
+    expect(mockCleanupOpenAi).toHaveBeenCalledWith(expect.anything(), ["in", "out", "err"]);
+    expect(mockPrisma.aiBatch.updateMany).toHaveBeenCalledWith(forgotten);
+  });
+
+  it("deletes the remote files only after the results are saved", async () => {
+    const onItemSuccess = vi.fn().mockResolvedValue({});
+
+    await run(onItemSuccess);
+
+    expect(mockCleanupOpenAi).toHaveBeenCalledTimes(1);
+    const cleanedAt = mockCleanupOpenAi.mock.invocationCallOrder[0];
+    expect(cleanedAt).toBeGreaterThan(onItemSuccess.mock.invocationCallOrder[0]);
+    expect(cleanedAt).toBeGreaterThan(Math.max(...mockPrisma.aiBatchItem.updateMany.mock.invocationCallOrder));
+  });
+
+  it("keeps the remote output when saving is interrupted", async () => {
+    // Both the success write and the per-item failure write fail, as with a lost database.
+    mockPrisma.aiBatchItem.updateMany.mockRejectedValueOnce(new Error("db down")).mockRejectedValueOnce(new Error("db down"));
+
+    await expect(run()).rejects.toThrow("db down");
+
+    expect(mockCleanupOpenAi).not.toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(["out"]));
+    expect(mockPrisma.aiBatch.updateMany).not.toHaveBeenCalledWith(forgotten);
+  });
+
+  it("retries a transient download failure instead of abandoning the batch", async () => {
+    mockFetchOpenAi.mockRejectedValueOnce(Object.assign(new Error("bad gateway"), { status: 502 }));
+    const onItemSuccess = vi.fn().mockResolvedValue({});
+
+    await run(onItemSuccess);
+
+    expect(mockFetchOpenAi).toHaveBeenCalledTimes(2);
+    expect(onItemSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up after a few attempts, deleting the input but keeping the batch and its output", async () => {
+    mockFetchOpenAi.mockRejectedValue(AiError.of("busy"));
+
+    await expect(run()).rejects.toThrow(AiError);
+
+    expect(mockFetchOpenAi).toHaveBeenCalledTimes(4);
+    expect(mockCleanupOpenAi).toHaveBeenCalledExactlyOnceWith(expect.anything(), ["in", "in"]);
+    expect(mockPrisma.aiBatch.updateMany).not.toHaveBeenCalledWith(forgotten);
+  });
+
+  it("forgets a batch the provider no longer has, so the next retry resubmits", async () => {
+    mockPollOpenAi.mockRejectedValue(Object.assign(new Error("not found"), { status: 404 }));
+
+    await expect(run()).rejects.toThrow("not found");
+
+    expect(mockPrisma.aiBatch.updateMany).toHaveBeenCalledWith(forgotten);
+  });
+
+  it("keeps the remote batch ID when retrying failed items", async () => {
+    mockPrisma.aiBatchItem.findMany.mockResolvedValue([{ status: "PENDING" }]);
+
+    await prepareRetryFailedItems("rec");
+
+    const claim = mockPrisma.aiBatch.updateMany.mock.calls[0][0];
+    expect(claim.data).toEqual({ status: "QUEUED", error: null, finishedAt: null });
+  });
+
+  it("cleans up the files even when the remote cancel throws", async () => {
+    mockCancelOpenAi.mockRejectedValue(new Error("cannot cancel"));
+
+    await markBatchCancelled("rec", openai());
+
+    expect(mockCleanupOpenAi).toHaveBeenCalledWith(expect.anything(), ["in"]);
+    expect(mockPrisma.aiBatch.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "CANCELLED" }) }));
   });
 });
 
