@@ -49,7 +49,8 @@ type ApplicationReading = {
 type ApplicationClaim =
   | { kind: "manual"; writeJobId: string; readJobId: string; postingId: string | null; startupId?: string | null }
   | { kind: "agent"; candidateId: string; score: number }
-  | { kind: "connector"; postingId: string | null };
+  | { kind: "connector"; postingId: string | null }
+  | { kind: "batch"; postingId: string };
 
 export type CreateApplicationInput = {
   reading: ApplicationReading;
@@ -73,7 +74,20 @@ export type CreateApplicationInput = {
 const CLAIMED = "application:";
 
 /** Creates the application once; creating again with the same claim returns the one that exists. */
-export async function createApplicationFromDocuments({
+export async function createApplicationFromDocuments(input: CreateApplicationInput & { claim: Exclude<ApplicationClaim, { kind: "batch" }> }): Promise<string> {
+  return (await createOnce(input)).id;
+}
+
+/**
+ * The batch's version: writing takes minutes, and the user may have applied for
+ * the posting by hand meanwhile. Then that application is returned, with
+ * `isNew` false, and no second one is made.
+ */
+export async function createBatchApplication(input: CreateApplicationInput & { claim: { kind: "batch"; postingId: string } }): Promise<{ id: string; isNew: boolean }> {
+  return createOnce(input);
+}
+
+async function createOnce({
   reading,
   documents,
   match,
@@ -85,7 +99,7 @@ export async function createApplicationFromDocuments({
   profileId: asked,
   language: explicitLanguage,
   strict = false,
-}: CreateApplicationInput): Promise<string> {
+}: CreateApplicationInput): Promise<{ id: string; isNew: boolean }> {
   const profileId = strict ? await requireLiveProfile(asked, prisma) : await profileIdOr(asked);
   const [settings, profile, own] = await Promise.all([loadSettings(), loadProfile(profileId, prisma, strict), loadProfileSettings(profileId, prisma, strict)]);
   const { extracted, extractedWith, matchedWith } = reading;
@@ -140,6 +154,12 @@ export async function createApplicationFromDocuments({
         data: { status: AgentCandidateStatus.DRAFTED, error: null },
       });
       if (count === 0) throw new ActionError("That posting is no longer waiting for a draft.");
+    } else if (claim.kind === "batch") {
+      // Lock the posting so it can't be linked between this check and the link below:
+      // a write that changes nothing locks it in PostgreSQL and SQLite alike.
+      await tx.$executeRaw`UPDATE "Posting" SET id = id WHERE id = ${claim.postingId}`;
+      const linked = await tx.posting.findUnique({ where: { id: claim.postingId }, select: { applicationId: true } });
+      if (linked?.applicationId) return { id: linked.applicationId, isNew: false };
     }
 
     const application = await tx.application.create({
@@ -215,7 +235,7 @@ export async function createApplicationFromDocuments({
     }
     return { id: application.id, isNew: true };
   });
-  return created.id;
+  return created;
 }
 
 export type DraftApplicationInput = {

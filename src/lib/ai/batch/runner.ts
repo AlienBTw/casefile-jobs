@@ -409,6 +409,16 @@ export async function executeQueueBatch<T>(params: {
   });
 
   let completedCount = 0;
+  // The item is saved by now: a failed progress update mustn't make the queue save or count it again.
+  const reportProgress = async () => {
+    completedCount++;
+    try {
+      const counts = await recomputeBatchCounts(batchId);
+      if (step) await step(`Processed ${completedCount} of ${items.length} (${counts.failed} failed)`);
+    } catch (error) {
+      logServerWarning("ai-batch", `Couldn't update progress for batch ${batchId}: ${safeBatchErrorMessage(error)}`);
+    }
+  };
   await runConcurrentQueue(
     items.map((item) => ({ itemKey: item.itemKey, data: item })),
     {
@@ -433,9 +443,7 @@ export async function executeQueueBatch<T>(params: {
           where: { id: target.id },
           data: { status: "SUCCEEDED", attempts, result, error: null, finishedAt: new Date() },
         });
-        completedCount++;
-        const counts = await recomputeBatchCounts(batchId);
-        if (step) await step(`Processed ${completedCount} of ${items.length} (${counts.failed} failed)`);
+        await reportProgress();
       },
       onItemFailure: async (itemKey, error, attempts) => {
         const target = items.find((i) => i.itemKey === itemKey);
@@ -444,9 +452,7 @@ export async function executeQueueBatch<T>(params: {
           where: { id: target.id },
           data: { status: "FAILED", attempts, error, finishedAt: new Date() },
         });
-        completedCount++;
-        const counts = await recomputeBatchCounts(batchId);
-        if (step) await step(`Processed ${completedCount} of ${items.length} (${counts.failed} failed)`);
+        await reportProgress();
       },
       onItemCancel: async (itemKey) => {
         const target = items.find((i) => i.itemKey === itemKey);

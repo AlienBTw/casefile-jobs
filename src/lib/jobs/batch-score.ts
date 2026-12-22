@@ -75,19 +75,31 @@ export const batchScoreJob = defineJob({
         const prepared = new Map<string, { posting: FoundPosting; profileId: string; lines: string[] }>();
         const requests: BatchPromptRequest[] = [];
 
+        // Answers name posting lines by number, so while a remote batch waits to be collected its postings keep
+        // the text they were submitted with: no refetch, and no newer text from a posting they were merged into.
+        const submittedPosting = async (submitted: FoundPosting): Promise<FoundPosting> => ({
+          ...(await canonicalFoundPosting(submitted)),
+          description: submitted.description,
+          complete: submitted.complete,
+        });
+
         // PENDING beside a remote batch is a Retry, which may have to submit again, so it needs full prompts.
         if (!batch.externalBatchId || batch.items.some((item) => item.status === "PENDING")) {
           await step(`Preparing ${items.length} postings for Cloud Batch`);
           const profileCache = new Map<string, Awaited<ReturnType<typeof loadScoringProfile>>>();
           for (const item of items) {
             if (controller.signal.aborted) break;
-            const posting = await canonicalFoundPosting(item.data.posting);
-            let fullPosting = posting;
-            if (!posting.complete) {
-              const fetched = await fullText(posting);
-              if (fetched) {
-                fullPosting = { ...posting, description: fetched, complete: true };
-                // Persist resolved description so restart resume uses the exact text submitted.
+            let fullPosting: FoundPosting;
+            if (batch.externalBatchId) {
+              fullPosting = await submittedPosting(item.data.posting);
+            } else {
+              fullPosting = await canonicalFoundPosting(item.data.posting);
+              if (!fullPosting.complete) {
+                const fetched = await fullText(fullPosting);
+                if (fetched) fullPosting = { ...fullPosting, description: fetched, complete: true };
+              }
+              // Persist resolved description so restart resume uses the exact text submitted.
+              if (fullPosting.description !== item.data.posting.description) {
                 await prisma.aiBatchItem.update({
                   where: { id: item.id },
                   data: { input: { posting: fullPosting, profileId: item.data.profileId } as Prisma.InputJsonValue },
@@ -117,7 +129,7 @@ export const batchScoreJob = defineJob({
         } else {
           // Resumed cloud batch after restart: reconstruct lines & canonical postings without re-submitting.
           for (const item of items) {
-            const posting = await canonicalFoundPosting(item.data.posting);
+            const posting = await submittedPosting(item.data.posting);
             prepared.set(item.itemKey, { posting, profileId: item.data.profileId, lines: postingLines(posting.description) });
             requests.push({
               customId: item.customId,

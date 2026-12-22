@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { executeQueueBatch, failActiveBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
 import { AiError } from "@/lib/ai/errors";
-import { createApplicationFromDocuments } from "@/lib/application-create";
+import { createBatchApplication } from "@/lib/application-create";
 import { ConnectorProfileError, requireLiveProfile } from "@/lib/connector/grant";
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, postingText } from "@/lib/job-search/search";
@@ -114,7 +114,7 @@ export const batchTailorJob = defineJob({
             );
 
             const extracted = reading.extracted;
-            const applicationId = await createApplicationFromDocuments({
+            const { id: applicationId, isNew } = await createBatchApplication({
               reading: { posting, ...reading },
               documents,
               match: reading.match,
@@ -130,12 +130,12 @@ export const batchTailorJob = defineJob({
               postingUrl: target.url,
               tone: settings.defaultTone,
               note: "",
-              claim: { kind: "connector", postingId: stored.id },
+              claim: { kind: "batch", postingId: stored.id },
               profileId,
               strict: true,
             });
 
-            return { applicationId, postingId: stored.id } as Prisma.InputJsonValue;
+            return { applicationId, postingId: stored.id, ...(isNew ? {} : { reused: true }) } as Prisma.InputJsonValue;
           } catch (error) {
             // As an AiError, the item keeps this message instead of a vague one.
             if (error instanceof ConnectorProfileError) throw AiError.config(error.message);
