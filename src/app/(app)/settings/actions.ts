@@ -548,8 +548,13 @@ export const deleteEverything = action(z.object({ confirm: z.literal("DELETE") }
     await tx.profileDocument.deleteMany();
     await tx.profileLink.deleteMany();
     await tx.profileField.deleteMany();
+    // Other people's names and addresses; no foreign key takes them along.
+    await tx.recruiterContact.deleteMany();
     await tx.theme.deleteMany({ where: { builtIn: false } });
     await tx.setting.deleteMany();
+    // The desktop app's connector stays on, so it needs a new time: without one,
+    // tokens from before the wipe would match the fixed desktop time again.
+    if (isDesktopApp()) await saveSettings({ connectorEnabledAt: new Date().toISOString() }, tx);
   });
   // Default settings need no rows; the built-in themes and one empty profile do.
   await seedBuiltIns(prisma);

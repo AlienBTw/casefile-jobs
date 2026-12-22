@@ -169,6 +169,13 @@ describe("the Claude connector's sign-in (#221)", () => {
     expect(await verifyAccessToken(againTokens.access_token)).toBeNull();
   });
 
+  it("rejects a refresh token from a sign-in whose row is gone", async () => {
+    const { clientId, code } = await signIn();
+    const tokens = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });
+    oauthDb.reset();
+    await expect(refresh({ refreshToken: tokens.refresh_token, clientId })).rejects.toThrow("The refresh token is invalid or has expired.");
+  });
+
   it("describes itself at the addresses Claude looks for", () => {
     expect(authorizationServerMetadata("https://dossier.example")).toMatchObject({
       issuer: "https://dossier.example",
