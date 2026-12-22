@@ -106,6 +106,13 @@ describe("connector refresh tokens", () => {
     await invalidGrant(refresh({ refreshToken: again.refresh_token, clientId }));
   });
 
+  it("rejects a refresh token from a sign-in whose row is gone, instead of treating it as one from before rows were stored", async () => {
+    const { clientId, tokens } = await signInWith([TEST_PROFILE_ID]);
+    await prisma().connectorRefreshToken.deleteMany();
+    await invalidGrant(refresh({ refreshToken: tokens.refresh_token, clientId }));
+    expect(await prisma().connectorRefreshToken.count()).toBe(0);
+  });
+
   it("lets exactly one of two concurrent refreshes succeed", async () => {
     const { clientId, code } = await signIn();
     const original = await exchangeCode({ code, clientId, redirectUri: CLAUDE, verifier: VERIFIER });

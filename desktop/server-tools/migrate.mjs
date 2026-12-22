@@ -44,12 +44,26 @@ const appliedMigrations = (db) => {
   return db.prepare(`SELECT migration_name AS name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`).all().map((row) => row.name);
 };
 
-/** A copy of the file from before this update, keeping the last few. */
-function keepCopy(file, version) {
+/** Whether one of these migrations was started and never finished, so the database may be half changed. */
+const hasUnfinished = (db, names) => {
+  const table = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'`).get();
+  if (!table) return false;
+  const rows = db.prepare(`SELECT migration_name AS name FROM "_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL`).all();
+  return rows.some((row) => names.includes(row.name));
+};
+
+/**
+ * A copy of the file from before this update, keeping the last few. An existing
+ * copy is never overwritten: it may be the only good one. After a failed
+ * migration nothing is copied or removed, and this version's copy is named.
+ */
+function keepCopy(file, version, unfinished) {
   if (!existsSync(file) || statSync(file).size === 0) return null;
   const folder = path.dirname(file);
   const stem = `${path.basename(file)}.before-`;
-  const copy = path.join(folder, `${stem}${version}`);
+  let copy = path.join(folder, `${stem}${version}`);
+  if (unfinished) return existsSync(copy) ? copy : null;
+  for (let n = 2; existsSync(copy); n++) copy = path.join(folder, `${stem}${version}-${n}`);
   copyFileSync(file, copy);
   const older = readdirSync(folder)
     .filter((name) => name.startsWith(stem))
@@ -78,8 +92,9 @@ export function migrate({ file, migrations, version, Database }) {
     db.close();
     return { applied: [], copy: null };
   }
+  const unfinished = hasUnfinished(db, pending);
   db.close();
-  const copy = keepCopy(file, version);
+  const copy = keepCopy(file, version, unfinished);
 
   db = new Database(file);
   try {

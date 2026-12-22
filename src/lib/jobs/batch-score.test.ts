@@ -168,7 +168,7 @@ describe("batchScoreJob", () => {
     mockLoadAiConfig.mockResolvedValue({ ...anthropic, provider: "LOCAL", baseUrl: "http://localhost:11434", apiKey: null });
 
     await expect(batchScoreJob.run({ batchId: "batch-1" }, job)).rejects.toThrow(/AI provider changed from ANTHROPIC to LOCAL/);
-    expect(mockFail).toHaveBeenCalledWith("batch-1", expect.any(Error), "claude-sonnet-5-5");
+    expect(mockFail).toHaveBeenCalledWith("batch-1", expect.any(Error), "claude-sonnet-5-5", expect.anything());
     expect(mockCloud).not.toHaveBeenCalled();
   });
 
@@ -194,7 +194,7 @@ describe("batchScoreJob", () => {
     mockCloud.mockRejectedValue(new Error("provider down"));
     mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue(batch());
     await expect(batchScoreJob.run({ batchId: "batch-1" }, { ...job, signal: live.signal })).rejects.toThrow("provider down");
-    expect(mockFail).toHaveBeenCalledWith("batch-1", expect.any(Error), "claude-sonnet-5-5");
+    expect(mockFail).toHaveBeenCalledWith("batch-1", expect.any(Error), "claude-sonnet-5-5", expect.anything());
   });
 
   it("scores through the queue, using a fetched description when the posting is only a snippet", async () => {

@@ -462,8 +462,8 @@ const REFRESH_INVALID = "The refresh token is invalid or has expired.";
  * New tokens for a refresh token. The presented token is marked rotated in the
  * same transaction that stores its replacement, so only one caller can win.
  * Presenting a token that was already rotated revokes the family: the replacement
- * stops working too. A token with no row (issued before rotation was stored)
- * is claimed on first use and still rotates.
+ * stops working too. A token with no row and no family (issued before rotation
+ * was stored) is claimed on first use and still rotates.
  */
 export async function refresh({ refreshToken, clientId }: { refreshToken: string; clientId: string }): Promise<TokenPair> {
   const [claims, current] = await Promise.all([verify("refresh", refreshToken), stamp()]);
@@ -481,6 +481,8 @@ export async function refresh({ refreshToken, clientId }: { refreshToken: string
     await tx.connectorRefreshToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     const row = await tx.connectorRefreshToken.findUnique({ where: { jti } });
     if (!row) {
+      // Only a token from before rows were stored may be claimed, and those have no family. One with a family had its row deleted.
+      if (claims.fam !== undefined) return null;
       const familyId = randomUUID();
       const claimed = await insertOnce(
         tx,

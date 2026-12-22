@@ -55,47 +55,10 @@ const SEARCH_QUERY_KEYS = ["q", "query", "keywords", "k", "was", "search"];
 
 const NON_POSTING_URL_RE = /\.(?:png|jpe?g|gif|svg|webp|css|js|pdf|zip|docx?)(?:[?#]|$)|\/(?:privacy|datenschutz|imprint|impressum|cookie|terms|agb|login|signin)(?:[/?#]|$)/i;
 
-const LEVEL_WORDS = new Set([
-  "intern",
-  "trainee",
-  "workingstudent",
-  "apprentice",
-  "junior",
-  "entry",
-  "graduate",
-  "associate",
-  "mid",
-  "intermediate",
-  "senior",
-  "lead",
-  "principal",
-  "staff",
-  "head",
-  "director",
-  "chief",
-  "vp",
-  "manager",
-]);
-
-const ROLE_CONFLICTS: readonly [string, string][] = [
-  ["frontend", "backend"],
-  ["frontend", "fullstack"],
-  ["backend", "fullstack"],
-  ["ios", "android"],
-  ["designer", "engineer"],
-  ["designer", "developer"],
-  ["data", "frontend"],
-  ["data", "backend"],
-  ["devops", "frontend"],
-  ["devops", "backend"],
-  ["qa", "frontend"],
-  ["qa", "backend"],
-  ["sales", "engineer"],
-  ["marketing", "finance"],
-  ["java", "python"],
-  ["react", "angular"],
-  ["react", "vue"],
-];
+// Words a page may tack onto a title, in brackets or after a separator, without
+// naming a different job. Elsewhere they are part of it ("Career Coach").
+const WORK_MODE_WORDS = new Set(["remote", "hybrid", "onsite", "fulltime", "parttime"]);
+const PAGE_WORDS = new Set(["job", "jobs", "career", "careers"]);
 
 export const LOOKUP_MESSAGES = {
   notFound: "Casefile couldn't find a verified posting link for this role. You can use Find posting to search the web.",
@@ -205,47 +168,38 @@ function tokensOf(normalized: string): string[] {
   return normalized.split(" ").filter(Boolean);
 }
 
-function hasConflictingRoleOrLevel(a: readonly string[], b: readonly string[]): boolean {
-  const setA = new Set(a);
-  const setB = new Set(b);
-  for (const [x, y] of ROLE_CONFLICTS) {
-    if ((setA.has(x) && !setB.has(x) && setB.has(y) && !setA.has(y)) || (setA.has(y) && !setB.has(y) && setB.has(x) && !setA.has(x))) {
-      return true;
-    }
-  }
-  const levelsA = [...setA].filter((w) => LEVEL_WORDS.has(w)).sort().join(" ");
-  const levelsB = [...setB].filter((w) => LEVEL_WORDS.has(w)).sort().join(" ");
-  if (levelsA && levelsB && levelsA !== levelsB) return true;
-  return false;
+/** The words of a title, with "full time", "part time" and "on site" as one word each. */
+function jobWords(title: string): string[] {
+  return tokensOf(titleKey(title).replace(/\b(full|part) time\b/g, "$1time").replace(/\bon site\b/g, "onsite"));
+}
+
+function isDecoration(text: string, pageWordsAllowed: boolean): boolean {
+  const list = jobWords(text);
+  return list.length > 0 && list.every((word) => WORK_MODE_WORDS.has(word) || (pageWordsAllowed && PAGE_WORDS.has(word)));
+}
+
+/** Drops "(Remote)", ", Full-time" or "| Careers" from a title; the first part always stays. */
+function withoutDecoration(title: string): string {
+  const unbracketed = title.replace(/[([]([^()[\]]*)[)\]]/g, (group, inner: string) => (isDecoration(inner, true) ? " " : group));
+  // Odd entries are the separators. After a comma, "Careers" may be a specialty.
+  const pieces = unbracketed.split(/(\s+[-–—]\s+|\s*[,|]\s*)/);
+  return pieces
+    .filter((piece, i) => i === 0 || (i % 2 === 0 && !isDecoration(piece, !pieces[i - 1]!.includes(","))))
+    .join(" ");
 }
 
 /**
  * Matches target title against candidate page title using normalized tokens
  * (`titleKey`: case-insensitive, strips gender tags like `(m/w/d)` and punctuation,
  * normalizes `Sr.` -> `senior`, `Front-End` -> `frontend`).
- * Requires either exact normalized match, full subset match, or >= 0.7 Jaccard
- * with >= 2 shared tokens, and rejects conflicting roles/levels.
+ * Both titles must have the same words, in any order, apart from decoration like
+ * "(Remote)". A level or specialty word on only one side is a different job, and
+ * a wrong "verified" link is worse than none.
  */
 function titlesMatch(targetTitle: string, candidateTitle: string): boolean {
-  const a = titleKey(targetTitle);
-  const b = titleKey(candidateTitle);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const tokensA = tokensOf(a);
-  const tokensB = tokensOf(b);
-  if (tokensA.length === 0 || tokensB.length === 0) return false;
-  if (hasConflictingRoleOrLevel(tokensA, tokensB)) return false;
-
-  const setA = new Set(tokensA);
-  const setB = new Set(tokensB);
-  const [shorter, longer] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
-  let shared = 0;
-  for (const token of shorter) {
-    if (longer.has(token)) shared++;
-  }
-  if (shared === shorter.size) return true;
-  const jaccard = shared / (setA.size + setB.size - shared);
-  return shared >= 2 && jaccard >= 0.7;
+  const a = new Set(jobWords(withoutDecoration(targetTitle)));
+  const b = new Set(jobWords(withoutDecoration(candidateTitle)));
+  return a.size > 0 && a.size === b.size && [...a].every((word) => b.has(word));
 }
 
 /**
@@ -344,13 +298,10 @@ export function verifyPostingPage(
   if (docTitle) {
     candidateTitles.push(docTitle);
     // Common `<title>` patterns: "Senior Engineer - Acme GmbH" or "Senior Engineer at Acme"
-    for (const part of docTitle.split(/\s+(?:[-|–—@]|at|bei)\s+/i)) {
-      const cleaned = part.trim();
-      if (cleaned) {
-        candidateTitles.push(cleaned);
-        candidateCompanies.push(cleaned);
-      }
-    }
+    const parts = docTitle.split(/\s+(?:[-|–—@]|at|bei)\s+/i).map((part) => part.trim()).filter(Boolean);
+    candidateCompanies.push(...parts);
+    // Only the company and site names come off. Another part may be a specialty ("Engineer - Payments").
+    candidateTitles.push(parts.filter((part) => part !== ogSiteName && !companiesMatch(target.company, [part], "")).join(" - "));
   }
 
   if (ogSiteName) candidateCompanies.push(ogSiteName);
