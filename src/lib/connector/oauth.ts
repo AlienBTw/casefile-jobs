@@ -159,6 +159,15 @@ const isLoopback = (url: URL, rawUri: string) =>
   CANONICAL_LOOPBACK_AUTHORITY.test(rawUri) &&
   (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
 
+/**
+ * Whether signing in sends the user back to a verified app's own website, which
+ * no other app can receive. A custom scheme such as `cursor://` doesn't count:
+ * any program on the computer can register it.
+ */
+export function isVerifiedHostedCallback(redirectUri: string): boolean {
+  return KNOWN_CALLBACKS.has(redirectUri) && redirectUri.startsWith("https://");
+}
+
 /** Whether `redirectUri` is one of Claude's hosted callbacks. */
 export function isClaudeRedirect(redirectUri: string): boolean {
   return CLAUDE_HOSTED_CALLBACKS.has(redirectUri);

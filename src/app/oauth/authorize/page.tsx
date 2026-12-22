@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { BrandMark } from "@/components/brand-mark";
 import { verifySession } from "@/lib/auth/session";
-import { connectionSummary, formatRedirectDestination } from "@/lib/connector/oauth";
+import { connectionSummary, formatRedirectDestination, isVerifiedHostedCallback } from "@/lib/connector/oauth";
 import { listProfiles } from "@/lib/profiles";
 
 import { Consent } from "./consent";
@@ -38,6 +38,8 @@ export default async function AuthorizePage({ searchParams }: PageProps<"/oauth/
         ) : (
           <>
             <div className="flex flex-col gap-3 text-sm leading-[1.6] text-pretty">
+              {/* Anyone can register under any name, such as "Claude"; only a verified callback backs it up. */}
+              {!isVerifiedHostedCallback(checked.redirectUri) && <p>This app chose the name “{checked.clientName}” itself. Casefile Jobs can&apos;t check it.</p>}
               <p>
                 <strong>{checked.clientName}</strong> wants to use your Casefile Jobs. {summary?.lead} Once you allow it, it can:
               </p>

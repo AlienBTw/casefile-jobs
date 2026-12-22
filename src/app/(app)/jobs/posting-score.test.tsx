@@ -79,12 +79,15 @@ describe("Score in Find jobs (#208)", () => {
     finish({ status: "DONE", result: scored(fit) });
 
     // No breakdown: no requirements to count, and its reasons as they came (E32-2).
-    expect(await screen.findByText("No requirements to check")).toBeInTheDocument();
+    expect(await screen.findByText("Scored without a list of requirements")).toBeInTheDocument();
+    expect(screen.queryByText("No requirements to check")).not.toBeInTheDocument();
     expect(screen.getByText("Built a design system at Northwind.")).toBeInTheDocument();
     expect(screen.getByText("Dutch is required.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Score again" })).toBeInTheDocument();
     // The list shows it too.
-    expect(within(screen.getByRole("list", { name: "Postings" })).getByRole("img", { name: "No requirements to cover yet" })).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Postings" });
+    expect(within(list).getByRole("img", { name: "Scored without a list of requirements" })).toBeInTheDocument();
+    expect(list).toHaveTextContent("Good fit");
   });
 
   it("asks which profile to score against when there are several, and shows each one's score (E25-5)", async () => {

@@ -127,6 +127,20 @@ describe("the Agent screen's data (E16-6)", () => {
     expect(await countAgentQueue()).toBe(1);
   });
 
+  it("tells a score without requirements from a posting never scored", async () => {
+    // Saved over MCP, or from before coverage: a score, and 0 of 0.
+    await candidate("bare", 75);
+    await candidate("unscored", 0, { skipReason: "budget" });
+    const view = await loadAgentView(now);
+    expect(view.skipped).toHaveLength(2);
+    expect(view.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ title: "Posting bare", why: "Scored without requirements to check", band: "Good fit" }),
+        expect.objectContaining({ title: "Posting unscored", why: "Past the run's scoring limit: it stays in Positions unscored", band: null }),
+      ]),
+    );
+  });
+
   it("says what's missing, and when the day's runs are used up", async () => {
     await prisma().agentSearch.deleteMany();
     await saveSettings({
