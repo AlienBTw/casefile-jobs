@@ -3,11 +3,20 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { migrate, NewerDatabase } from "../../desktop/server-tools/migrate.mjs";
-
 // The desktop app's migration runner, on a real SQLite file in a temp folder.
+
+// Imported by a path held in a variable, so the type check doesn't follow it:
+// the Docker image leaves desktop/ out (.dockerignore), and `next build`
+// type-checks this file there too. So its types are written out here.
+type Runner = {
+  migrate: (options: { file: string; migrations: string; version: string; Database: unknown }) => { applied: string[]; copy: string | null };
+  NewerDatabase: new (message: string) => Error;
+};
+const runner = new URL("../../desktop/server-tools/migrate.mjs", import.meta.url).href;
+const { migrate, NewerDatabase }: Runner = await import(/* @vite-ignore */ runner);
 
 // Required as migrate.mjs does: the package has no types of its own.
 const Database = createRequire(import.meta.url)("better-sqlite3");
@@ -95,5 +104,11 @@ describe("desktop migrate", () => {
     expect(() => run("1.0.0")).toThrow(NewerDatabase);
     expect(readFileSync(file)).toEqual(before);
     expect(copies()).toEqual(kept);
+  });
+
+  // The Docker build failed on a plain import of the runner (TS2307).
+  it("imports nothing from desktop/ in a way the type check follows", () => {
+    const { importedFiles } = ts.preProcessFile(readFileSync(new URL(import.meta.url), "utf8"));
+    expect(importedFiles.map(({ fileName }) => fileName).filter((name) => name.includes("desktop/"))).toEqual([]);
   });
 });
