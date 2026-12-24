@@ -3,6 +3,8 @@
 // Bundesagentur für Arbeit wraps at about 75 characters). Reasons quote
 // them, so they stay as the posting wrote them.
 
+import { isHeading, onlyAnnounces } from "@/lib/posting-groups";
+
 /** Enough for any requirements list; each line costs two questions. */
 export const MAX_LINES = 40;
 const MIN_LENGTH = 8;
@@ -16,6 +18,12 @@ const ENDS_SENTENCE = /[.!?:;]["'”’)]*$/u;
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[\p{Lu}\d"“])/u;
 
 type Item = { text: string; bullet: boolean };
+
+/** One-word section titles and job-type labels that sources bullet like a skill. */
+const ONE_WORD_LABEL = /^(?:aufgaben|tätigkeiten|description|overview|introduction|einleitung|stellenbeschreibung|full[- ]?time|part[- ]?time|vollzeit|teilzeit|unbefristet|befristet|permanent|homeoffice)\W*$/i;
+
+/** Whether a line of one word could name something asked for: not a label, link, address or hashtag. */
+const namesSomething = (word: string) => /\p{L}/u.test(word) && !/^#|:\/\/|@|^www\./i.test(word) && !ONE_WORD_LABEL.test(word);
 
 /** Markdown emphasis and the dashes some sources put around bold text ("-Ihre Aufgaben:-"). */
 function clean(text: string): string {
@@ -53,11 +61,13 @@ function items(text: string): Item[] {
 
 /**
  * The lines worth a question: bullets and sentences of two words or more
- * ("Fluent German"), without headings ("Your profile:") or repeats. Past
- * `MAX_LINES`, bullets win over sentences from paragraphs, which are more
- * often about the company; the posting's order is kept.
+ * ("Fluent German"), and bulleted single words ("Kubernetes"), without headings ("What you'll do"), repeats or, given what
+ * the posting is `about`, lines that only announce the job ("Acme is hiring a
+ * Designer."). Past `MAX_LINES`, bullets win over sentences from paragraphs,
+ * which are more often about the company, and single words only take the room
+ * that is left; the posting's order is kept.
  */
-export function postingLines(text: string): string[] {
+export function postingLines(text: string, about?: { title: string; company: string; place: string }): string[] {
   const seen = new Set<string>();
   const lines: Item[] = [];
   for (const item of items(text)) {
@@ -65,12 +75,18 @@ export function postingLines(text: string): string[] {
     for (const piece of pieces) {
       const line = shorten(clean(piece));
       const key = line.toLowerCase();
-      if (line.length < MIN_LENGTH || line.endsWith(":") || line.split(" ").length < 2 || seen.has(key)) continue;
+      if (line.length < MIN_LENGTH || line.endsWith(":") || seen.has(key)) continue;
+      // A bare word on its own line is mostly a heading, a place or a name; a bulleted one is a list entry.
+      if (!line.includes(" ") && !(item.bullet && namesSomething(line))) continue;
+      // Left in, these count towards "5 of 7 requirements" whenever a model takes one for a requirement.
+      if (isHeading(line) || (about && onlyAnnounces(line, about))) continue;
       seen.add(key);
       lines.push({ text: line, bullet: item.bullet });
     }
   }
   if (lines.length <= MAX_LINES) return lines.map((line) => line.text);
-  const kept = new Set(lines.toSorted((a, b) => Number(b.bullet) - Number(a.bullet)).slice(0, MAX_LINES));
+  // A single word never costs a longer line its place.
+  const rank = (line: Item) => (!line.text.includes(" ") ? 0 : line.bullet ? 2 : 1);
+  const kept = new Set(lines.toSorted((a, b) => rank(b) - rank(a)).slice(0, MAX_LINES));
   return lines.filter((line) => kept.has(line)).map((line) => line.text);
 }

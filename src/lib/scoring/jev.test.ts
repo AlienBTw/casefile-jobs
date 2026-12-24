@@ -60,6 +60,13 @@ describe("scoreWithJev", () => {
     expect(onUsage).toHaveBeenCalledWith({ task: "score-posting-jev", provider: "JEV", model: "jev-1.15.0", input: 1800, output: null });
   });
 
+  it("asks nothing about headings or the line announcing the job", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ model: "jev-1.15.0", answers }));
+    const description = `Ledgerly is hiring a Senior Product Designer.\n\nWhat you'll do\n\n${posting.description}`;
+    const result = await scoreWithJev({ ...posting, description }, profile, { key: "ts", fetchImpl, baseUrl: "https://typesafe.test" });
+    expect(result.answers.requirements.map((requirement) => requirement.text)).toEqual(["5+ years of product design", "Dutch is a plus"]);
+  });
+
   it("fails clearly on an answer it can't trust", async () => {
     const fetchImpl = vi.fn(async () => Response.json({ model: "jev-1.15.0", answers: { ...answers, seniority: choice("senior") } }));
     await expect(scoreWithJev(posting, profile, { key: "ts", fetchImpl, baseUrl: "https://typesafe.test" })).rejects.toThrow("TypeSafe's answer didn't come back in the expected shape. Try again.");

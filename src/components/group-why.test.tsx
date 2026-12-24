@@ -3,7 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { explainGroup, offerFromPosting } from "@/lib/posting-groups";
-import { postingLines } from "@/lib/scoring/posting-lines";
 
 import { GroupMembers, GroupReasons } from "./group-why";
 
@@ -20,7 +19,10 @@ const description = (company: string) =>
     "- Strong prototyping skills in Figma",
   ].join("\n");
 
-/** Scored as the engine does it: a requirement per line, every third one not covered, no skills named. */
+/**
+ * A stored score from before the engine left headings and intros out: a
+ * requirement per line, every third one not covered, no skills named.
+ */
 const listing = (company: string) =>
   offerFromPosting({
     id: company,
@@ -32,7 +34,10 @@ const listing = (company: string) =>
     breakdown: {
       factors: [],
       cap: null,
-      requirements: postingLines(description(company)).map((text, index) => ({ text, mustHave: true, covered: index % 3 !== 2, evidence: null, skill: null })),
+      requirements: description(company)
+        .split("\n")
+        .filter(Boolean)
+        .map((line, index) => ({ text: line.replace(/^- /, ""), mustHave: true, covered: index % 3 !== 2, evidence: null, skill: null })),
     },
   });
 

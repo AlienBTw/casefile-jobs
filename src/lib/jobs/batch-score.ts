@@ -4,6 +4,7 @@ import { toJSONSchema, z } from "zod";
 
 import { Prisma } from "@/generated/prisma/client";
 import { loadAiConfig } from "@/lib/ai/config";
+import { AiError } from "@/lib/ai/errors";
 import { validateJson } from "@/lib/ai/provider";
 import { executeCloudPromptBatch, executeQueueBatch, failActiveBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
 import { safeBatchErrorMessage, supportsCloudBatchApi, type BatchPromptRequest } from "@/lib/ai/batch/types";
@@ -23,7 +24,14 @@ import { defineJob } from "./runner";
 const batchScoreItemInputSchema = z.object({
   posting: foundPostingSchema,
   profileId: z.string().min(1),
+  /**
+   * The numbered lines a cloud batch was asked about, kept so its answers are read against the same ones.
+   * `beside` names a remote batch submitted without them, whose answers therefore don't fit these lines.
+   */
+  submitted: z.object({ lines: z.array(z.string()), beside: z.string().nullable() }).optional(),
 });
+
+const UNMATCHABLE_ANSWER = "This posting was sent before an update changed how postings are read, so its answer can't be used. Retry failed items to score it again.";
 
 /** An item's score, kept from the AI's answer until it's saved. */
 type ScoredPosting = { posting: FoundPosting; profileId: string; fit: PostingFit; scoredWith: string };
@@ -103,7 +111,7 @@ export const batchScoreJob = defineJob({
           );
         }
         const schemaJson = toJSONSchema(scoreAnswerSchema) as Record<string, unknown>;
-        const prepared = new Map<string, { posting: FoundPosting; profileId: string; lines: string[] }>();
+        const prepared = new Map<string, { posting: FoundPosting; profileId: string; submitted: z.infer<typeof batchScoreItemInputSchema>["submitted"] }>();
         const requests: BatchPromptRequest[] = [];
 
         // Answers name posting lines by number, so while a remote batch waits to be collected its postings keep
@@ -129,22 +137,25 @@ export const batchScoreJob = defineJob({
                 const fetched = await fullText(fullPosting);
                 if (fetched) fullPosting = { ...fullPosting, description: fetched, complete: true };
               }
-              // Persist resolved description so restart resume uses the exact text submitted.
-              if (fullPosting.description !== item.data.posting.description) {
-                await prisma.aiBatchItem.update({
-                  where: { id: item.id },
-                  data: { input: { posting: fullPosting, profileId: item.data.profileId } as Prisma.InputJsonValue },
-                });
-              }
             }
-            const lines = postingLines(fullPosting.description);
+            // Lines a remote batch may still be answering about are never worked out again.
+            const kept = batch.externalBatchId ? item.data.submitted : undefined;
+            const lines = kept?.lines ?? postingLines(fullPosting.description, fullPosting);
+            const submitted = kept ?? { lines, beside: batch.externalBatchId };
+            // Persisted before submitting, with the resolved description, so restart resume reads what was sent.
+            if (!kept) {
+              await prisma.aiBatchItem.update({
+                where: { id: item.id },
+                data: { input: { posting: fullPosting, profileId: item.data.profileId, submitted } as Prisma.InputJsonValue },
+              });
+            }
             let profile = profileCache.get(item.data.profileId);
             if (!profile) {
               profile = await loadScoringProfile(item.data.profileId);
               profileCache.set(item.data.profileId, profile);
             }
             const prompt = buildScorePostingPrompt({ posting: fullPosting, lines, profile });
-            prepared.set(item.itemKey, { posting: fullPosting, profileId: item.data.profileId, lines });
+            prepared.set(item.itemKey, { posting: fullPosting, profileId: item.data.profileId, submitted });
             requests.push({
               customId: item.customId,
               itemKey: item.itemKey,
@@ -158,10 +169,10 @@ export const batchScoreJob = defineJob({
             });
           }
         } else {
-          // Resumed cloud batch after restart: reconstruct lines & canonical postings without re-submitting.
+          // Resumed cloud batch after restart: the saved lines & canonical postings, without re-submitting.
           for (const item of items) {
             const posting = await submittedPosting(item.data.posting);
-            prepared.set(item.itemKey, { posting, profileId: item.data.profileId, lines: postingLines(posting.description) });
+            prepared.set(item.itemKey, { posting, profileId: item.data.profileId, submitted: item.data.submitted });
             requests.push({
               customId: item.customId,
               itemKey: item.itemKey,
@@ -184,11 +195,18 @@ export const batchScoreJob = defineJob({
             const ctx = prepared.get(itemKey);
             const item = items.find((entry) => entry.itemKey === itemKey);
             if (!ctx || !item) throw new Error("Missing prepared posting context.");
+            const { submitted } = ctx;
+            // Line numbers from a batch sent without saved lines would land on the wrong lines.
+            // A retry's own resubmission has a new remote ID, so its answers do fit.
+            const unmatchable =
+              !submitted ||
+              (submitted.beside !== null && (await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } })).externalBatchId === submitted.beside);
+            if (unmatchable) throw AiError.config(UNMATCHABLE_ANSWER);
             return saveFit(
               await keptAnswer<ScoredPosting>(itemAnswerKey(item.id), async () => {
                 const validated = validateJson(text, scoreAnswerSchema);
                 if (!validated.ok) throw new Error(`Invalid JSON score response: ${validated.where}`);
-                const fit = fitFromAnswers(factorsFrom(validated.data, ctx.lines));
+                const fit = fitFromAnswers(factorsFrom(validated.data, submitted.lines));
                 return { posting: ctx.posting, profileId: ctx.profileId, fit, scoredWith: SCORE_POSTING_VERSION };
               }),
             );
