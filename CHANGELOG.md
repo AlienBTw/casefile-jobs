@@ -9,6 +9,21 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Changed
+
+- Apps connected over MCP, such as Claude, now list the roles, projects, degrees and skills left off a resume, and no longer save an empty Skills section.
+- Reading an application over MCP shows the names and numbers to check.
+- Drafting a job over MCP that already has an application now says so.
+- The MCP tool descriptions explain when drafts share a resume.
+
+### Fixed
+
+- Over MCP, a sent shared resume is reported as staying as it was sent, instead of as missing.
+- Claude is no longer told that other applications are unchanged when none shared the resume.
+- MCP errors now say whether the search or the posting number is wrong, and that only http and https links work.
+
 ## [1.17.0-beta.3] - 2026-12-24
 
 ### Added

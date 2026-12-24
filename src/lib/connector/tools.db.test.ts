@@ -763,6 +763,102 @@ describe("the Claude connector's tools (#221)", () => {
     expect(again.find((row) => row.id === app.id)).toMatchObject({ resume_shared_with: 1 });
   });
 
+  const simple = {
+    details: { company: "Acme", role: "Product Designer" },
+    resume: { summary: "Designer who ships calm products.", roles: [], skills: ["Figma"] },
+    cover_letter: { paragraphs: [{ text: "I'd like to help Acme." }] },
+  };
+
+  /** A saved Draft whose resume is moved into a group of its own, as grouping leaves it. */
+  const grouped = async () => {
+    const id = (await tool("save_application", { ...simple, posting_text: "Product Designer at Acme" })).json.application_id as string;
+    const where = { applicationId_kind: { applicationId: id, kind: DocumentKind.RESUME } };
+    const { units } = await prisma().document.findUniqueOrThrow({ where });
+    const group = await prisma().groupResume.create({ data: { name: "Designers", profileId: TEST_PROFILE_ID, units: units! } });
+    await prisma().document.delete({ where });
+    await prisma().application.update({ where: { id }, data: { groupResumeId: group.id } });
+    return { id, group };
+  };
+
+  it("says a sent shared resume stays as it was sent, back in Draft, and changes the rest", async () => {
+    const { id } = await grouped();
+    await tool("set_application_status", { id, status: "SENT" });
+    await tool("set_application_status", { id, status: "DRAFT" });
+    const before = await prisma().application.findUniqueOrThrow({ where: { id } });
+    expect((await tool("get_application", { id })).json).toMatchObject({ group_resume_frozen: true });
+
+    const resume = { ...simple.resume, summary: "Something new." };
+    const alone = await tool("update_application", { application_id: id, change: "New summary", resume });
+    expect(alone).toMatchObject({ isError: true, text: expect.stringContaining("stays as it was sent") });
+
+    const both = await tool("update_application", { application_id: id, change: "Both", resume, cover_letter: { paragraphs: [{ text: "A new line." }] } });
+    expect(both.json).toMatchObject({ resume_unchanged: expect.stringContaining("stays as it was sent") });
+    const read = (await tool("get_application", { id })).json;
+    expect(read.cover_letter).toContain("A new line.");
+    expect(read.resume).not.toContain("Something new.");
+    expect((await prisma().application.findUniqueOrThrow({ where: { id } })).frozenGroupResume).toEqual(before.frozenGroupResume);
+  });
+
+  it("only says the other applications are unchanged when others share the resume", async () => {
+    const change = { change: "New summary", resume: { ...simple.resume, summary: "Something new." } };
+    const alone = await grouped();
+    expect((await tool("update_application", { application_id: alone.id, ...change })).json).not.toHaveProperty("resume_note");
+
+    const { id, group } = await grouped();
+    await prisma().application.create({ data: { profileId: TEST_PROFILE_ID, groupResumeId: group.id, company: "Contoso", role: "Designer", title: "Designer · Contoso" } });
+    expect((await tool("update_application", { application_id: id, ...change })).json).toMatchObject({ resume_note: expect.stringContaining("others are unchanged") });
+  });
+
+  it("lists what it left off a resume, and keeps no empty Skills part", async () => {
+    const resume = {
+      summary: "Designer.",
+      roles: [{ id: "no-such-role", bullets: ["x"] }],
+      projects: [{ id: "no-such-project", bullets: ["x"] }],
+      education: [{ id: "no-such-degree", notes: "x" }],
+      skills: ["Juggling"],
+    };
+    const left = { roles: ["no-such-role"], projects: ["no-such-project"], education: ["no-such-degree"], skills: ["Juggling"] };
+    const saved = await tool("save_application", { ...simple, posting_text: "Designer at Acme", resume });
+    expect(saved.json).toMatchObject({ left_off_resume: left });
+    const id = saved.json.application_id as string;
+    expect((await tool("get_application", { id })).json.resume).not.toContain("## Skills");
+
+    const updated = await tool("update_application", { application_id: id, change: "Again", resume });
+    expect(updated.json).toMatchObject({ left_off_resume: left });
+
+    const clean = await tool("update_application", { application_id: id, change: "Figma", resume: simple.resume });
+    expect(clean.json).not.toHaveProperty("left_off_resume");
+    expect((await tool("get_application", { id })).json.resume).toContain("## Skills\nFigma");
+  });
+
+  it("shows the parts to check when an application is read again", async () => {
+    await saveSettings({ strict: true });
+    const saved = await tool("save_application", { ...simple, posting_text: "Designer at Acme", resume: { ...simple.resume, summary: "Led 40 engineers at Google." } });
+    expect(saved.json.check_these).toEqual(expect.any(Array));
+    const read = await tool("get_application", { id: saved.json.application_id as string });
+    expect(read.json.check_these).toEqual(saved.json.check_these);
+    expect(read.json.next).toContain("check them");
+  });
+
+  it("warns that drafting a posting with an application makes a second one", async () => {
+    fake.aiUsable = true;
+    const args = { posting_text: "Product Designer at Acme" };
+    expect((await tool("draft_application", args)).json).not.toHaveProperty("earlier_application");
+    const id = (await tool("save_application", { ...simple, ...args })).json.application_id as string;
+    expect((await tool("draft_application", args)).json).toMatchObject({ status: "started", earlier_application: { application_id: id, note: expect.stringContaining("will make another") } });
+  });
+
+  it("says whether the search or the number is what's wrong", async () => {
+    const search = await storeSearch([found("p1", "Product Designer")]);
+    expect(await tool("get_posting", { search_id: "gone", number: 1 })).toMatchObject({ isError: true, text: "That search is no longer kept. Search again." });
+    expect(await tool("get_posting", { search_id: search.id })).toMatchObject({ isError: true, text: "Give the posting's number in that search too, as search_jobs listed it." });
+    expect(await tool("get_posting", { search_id: search.id, number: 9 })).toMatchObject({ isError: true, text: "There's no such posting in that search. Use a number from search_jobs." });
+  });
+
+  it("says only http and https links work", async () => {
+    expect((await tool("get_posting", { posting_url: "ftp://jobs.example/1" })).text).toContain("only http and https links work");
+  });
+
   it("does not write when get_posting reads a posting from a search", async () => {
     const search = await storeSearch([found("p-read", "Quiet Designer")]);
     const before = await prisma().posting.findMany({ orderBy: { id: "asc" } });

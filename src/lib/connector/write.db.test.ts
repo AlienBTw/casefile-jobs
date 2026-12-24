@@ -119,7 +119,7 @@ describe("a Draft revised in Claude chat (public issue 116)", () => {
       change: "Shorter first bullet",
     });
 
-    expect(revised).toEqual({ unverified: [] });
+    expect(revised).toEqual({ unverified: [], dropped: { skills: ["Not a skill of theirs"] } });
     expect((await units(applicationId, "RESUME")).find((unit) => unit.id === `experience:${role.id}`)?.text).toBe("Redesigned the payments flow");
     expect(await units(applicationId, "COVER_LETTER")).toEqual(letterBefore);
     expect(await prisma().application.count()).toBe(1);
