@@ -17,9 +17,11 @@ import { leaveGroupResume } from "@/lib/group-resumes";
 import { FRAME_LABELS, isFrameUnit, withFrame, type Frame } from "@/lib/letter-frame";
 import { prisma } from "@/lib/prisma";
 import { loadFactTexts, loadProfile } from "@/lib/profile-data";
+import { sameName, type ProfileData } from "@/lib/profile";
 import { loadProfileSettings } from "@/lib/profiles";
 import { sectionLayoutSchema, withoutSectionsOff } from "@/lib/resume-sections";
 import { loadSettings } from "@/lib/settings-data";
+import { skillNamesIn } from "@/lib/skill-groups";
 import { TONES } from "@/lib/tones";
 
 // An application written in Claude chat and saved through the connector
@@ -123,14 +125,35 @@ function checked(units: Unit[], sources: FactSources): Unit[] {
   return guardUnits(units, sources).map((unit) => (isFrameUnit(unit.id) ? units.find((entry) => entry.id === unit.id)! : unit));
 }
 
-const unverifiedOf = (units: Unit[]) => units.filter((unit) => unit.unverified?.length).map((unit) => ({ part: unit.label, items: unit.unverified! }));
+/** The resume's parts, without a Skills part that no skill was left for: it would be a heading over nothing. */
+function tailoredUnits(profile: ProfileData, answer: z.output<typeof writtenResumeSchema>, language: string): Unit[] {
+  return resumeUnits(profile, answer, documentLabels(language)).filter((unit) => unit.id !== "skills" || unit.text);
+}
+
+/** What a written resume asked for that isn't on it, so Claude can tell the user rather than think it's there. */
+export type Dropped = Partial<Record<"roles" | "projects" | "education" | "skills", string[]>>;
+
+function droppedFrom(profile: ProfileData, answer: z.output<typeof writtenResumeSchema>, units: Unit[]): Dropped | undefined {
+  const unknown = (asked: { id: string }[], known: { id: string }[]) => [...new Set(asked.map((entry) => entry.id))].filter((id) => !known.some((entry) => entry.id === id));
+  // Read off the Skills part itself, so skills past the most a resume holds are listed too.
+  const kept = skillNamesIn(units.find((unit) => unit.id === "skills")?.text ?? "");
+  const dropped = Object.entries({
+    roles: unknown(answer.roles, profile.experience),
+    projects: unknown(answer.projects, profile.projects),
+    education: unknown(answer.education, profile.education),
+    skills: [...new Set(answer.skills)].filter((name) => !kept.some((skill) => sameName(skill, name))),
+  }).filter(([, items]) => items.length > 0);
+  return dropped.length > 0 ? Object.fromEntries(dropped) : undefined;
+}
+
+export const unverifiedOf = (units: Unit[]) =>units.filter((unit) => unit.unverified?.length).map((unit) => ({ part: unit.label, items: unit.unverified! }));
 
 const matchOf = (items: z.output<typeof writtenMatchSchema>): Match => ({
   items: items.map((item) => ({ requirement: item.requirement, result: item.result, skill: null, experienceIds: [], note: item.note })),
 });
 
-/** Saves an application Claude wrote; returns its id and the parts marked "check this". */
-export async function saveWrittenApplication(input: WrittenApplication): Promise<{ applicationId: string; unverified: { part: string; items: string[] }[] }> {
+/** Saves an application Claude wrote; returns its id, the parts marked "check this" and what was left off the resume. */
+export async function saveWrittenApplication(input: WrittenApplication): Promise<{ applicationId: string; unverified: { part: string; items: string[] }[]; dropped?: Dropped }> {
   const strict = input.strict === true;
   const [fullProfile, settings, own] = await Promise.all([
     loadProfile(input.profileId, prisma, strict),
@@ -155,7 +178,8 @@ export async function saveWrittenApplication(input: WrittenApplication): Promise
   const match = matchOf(input.match);
 
   const tone = settings.defaultTone;
-  let resume = resumeUnits(profile, input.resume, documentLabels(details.language));
+  let resume = tailoredUnits(profile, input.resume, details.language);
+  const dropped = droppedFrom(profile, input.resume, resume);
   let letter = letterUnits(input.letter, signOffFor(input.letter, tone, details.language));
   if (settings.strict) {
     const facts = input.note.trim() ? [input.note.trim()] : [];
@@ -184,8 +208,10 @@ export async function saveWrittenApplication(input: WrittenApplication): Promise
     language: details.language.trim() || DEFAULT_DOCUMENT_LANGUAGE,
     strict,
   });
-  return { applicationId, unverified: unverifiedOf([...resume, ...letter]) };
+  return { applicationId, unverified: unverifiedOf([...resume, ...letter]), ...(dropped ? { dropped } : {}) };
 }
+
+export const RESUME_FROZEN = "This application was sent with a shared resume, so its resume stays as it was sent, even back in Draft. Only the cover letter and match can be changed.";
 
 export type WrittenRevision = {
   resume?: z.output<typeof writtenResumeSchema>;
@@ -205,7 +231,7 @@ export async function reviseWrittenApplication(
   applicationId: string,
   revision: WrittenRevision,
   options?: { strict?: boolean },
-): Promise<{ error: string } | { unverified: { part: string; items: string[] }[]; ownCopy?: boolean }> {
+): Promise<{ error: string } | { unverified: { part: string; items: string[] }[]; ownCopy?: boolean; resumeFrozen?: boolean; dropped?: Dropped }> {
   const application = await prisma.application.findUnique({
     where: { id: applicationId, awaitingReview: false },
     select: {
@@ -232,6 +258,12 @@ export async function reviseWrittenApplication(
   if (application.status !== ApplicationStatus.DRAFT) return { error: "Only a Draft can be changed: this application was sent, and keeps what it was sent with." };
   const strict = options?.strict === true;
   if (strict && !application.profileId) return { error: REVISE_PROFILE_DELETED };
+  // The web app keeps a sent shared resume as it was, back in Draft too (#299): only the rest changes.
+  const resumeFrozen = Boolean(revision.resume) && application.frozenGroupResume !== null;
+  if (resumeFrozen) {
+    if (!revision.letter && !revision.match) return { error: RESUME_FROZEN };
+    revision = { ...revision, resume: undefined };
+  }
   const has = (kind: DocumentKind) => application.documents.some((document) => document.kind === kind);
   let liveGroupId = application.frozenGroupResume === null && application.groupResume ? application.groupResume.id : null;
   if (revision.resume && !has(DocumentKind.RESUME) && !liveGroupId) {
@@ -249,7 +281,8 @@ export async function reviseWrittenApplication(
   const sections = sectionLayoutSchema.safeParse(application.sections);
   const profile = withoutSectionsOff(fullProfile, sections.success ? sections.data : own.resumeSections);
   const language = application.language || "English";
-  let resume = revision.resume ? resumeUnits(profile, revision.resume, documentLabels(language)) : null;
+  let resume = revision.resume ? tailoredUnits(profile, revision.resume, language) : null;
+  const dropped = resume && revision.resume ? droppedFrom(profile, revision.resume, resume) : undefined;
   let letter = revision.letter ? letterUnits(revision.letter, signOffFor(revision.letter, application.tone, language)) : null;
   if (settings.strict) {
     const extracted = extractedOf(application);
@@ -300,5 +333,10 @@ export async function reviseWrittenApplication(
   if (cuts) {
     await prisma.document.update({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
   }
-  return { unverified: unverifiedOf([...(resume ?? []), ...(letter ?? [])]), ...(ownCopy ? { ownCopy } : {}) };
+  return {
+    unverified: unverifiedOf([...(resume ?? []), ...(letter ?? [])]),
+    ...(ownCopy ? { ownCopy } : {}),
+    ...(resumeFrozen ? { resumeFrozen } : {}),
+    ...(dropped ? { dropped } : {}),
+  };
 }

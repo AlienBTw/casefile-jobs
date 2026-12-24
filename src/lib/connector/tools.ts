@@ -7,7 +7,7 @@ import { ApplicationStatus, DocumentKind } from "@/generated/prisma/enums";
 import { approveCandidate } from "@/lib/agent/draft";
 import { isAiUsable } from "@/lib/ai/config";
 import { profileForPrompt } from "@/lib/ai/tasks/prompt-parts";
-import { unitsSchema } from "@/lib/application-data";
+import { unitsSchema, type Unit } from "@/lib/application-data";
 import { fitBand, fitFrom } from "@/lib/fit";
 import { loadSharedGroups, readFrozenGroupResume } from "@/lib/group-resumes";
 import { countryCodeFor, countryName } from "@/lib/job-search/countries";
@@ -67,13 +67,16 @@ import {
 import { readPastedPosting } from "./handoff";
 import { scopeAllows } from "./oauth";
 import {
+  RESUME_FROZEN,
   reviseWrittenApplication,
   saveWrittenApplication,
+  unverifiedOf,
   WRITTEN_IN_CLAUDE,
   writtenDetailsSchema,
   writtenLetterSchema,
   writtenMatchSchema,
   writtenResumeSchema,
+  type Dropped,
 } from "./write";
 
 // The Claude connector's tools (#221, src/app/api/mcp), adapted from Anirudh
@@ -234,13 +237,32 @@ async function earlierApplication(grant: ConnectorGrant, posting: ResolvedPostin
   return found?.id ?? null;
 }
 
-/** The text of a tailored document's parts, in order. */
-function documentText(units: unknown): string {
+/** A tailored document's parts that Claude is shown. */
+function shownUnits(units: unknown): Unit[] {
   const parsed = unitsSchema.safeParse(units);
-  if (!parsed.success) return "";
-  return withoutPrivateParts(parsed.data)
-    .map((unit) => `## ${unit.label || unit.id}\n${unit.text}`)
-    .join("\n\n");
+  return parsed.success ? withoutPrivateParts(parsed.data) : [];
+}
+
+/** The text of those parts, in order. */
+function documentText(units: Unit[]): string {
+  return units.map((unit) => `## ${unit.label || unit.id}\n${unit.text}`).join("\n\n");
+}
+
+const CHECK_THESE_NEXT = "Casefile Jobs marked names or numbers it couldn't find in the profile; tell the user to check them.";
+
+/** What a written resume asked for and didn't get, as a tool answers it. */
+function droppedFields(dropped: Dropped | undefined) {
+  return dropped
+    ? {
+        left_off_resume: dropped,
+        left_off_note: "These aren't on the resume: the profile doesn't have them (or their section is switched off), or they're more skills than a resume holds. Tell the user.",
+      }
+    : {};
+}
+
+/** The application a posting already had, with what to do about there being two. */
+function earlierFields(id: string | null, link: (path: string) => string, note: string) {
+  return id ? { earlier_application: { application_id: id, link: link(`/applications/${id}`), note } } : {};
 }
 
 /** Where a posting comes from, in a tool's input. */
@@ -249,7 +271,11 @@ const postingSource = {
   paste_id: z.string().max(100).optional().describe("A pasted posting Casefile Jobs handed over, by its paste_id"),
   search_id: z.string().max(100).optional().describe("A search from search_jobs"),
   number: z.number().int().min(1).optional().describe("The posting's number in that search"),
-  posting_url: z.url({ protocol: /^https?$/ }).max(2000).optional().describe("The posting's web address"),
+  posting_url: z
+    .url({ protocol: /^https?$/, error: "posting_url must be a web address: only http and https links work." })
+    .max(2000)
+    .optional()
+    .describe("The posting's web address (http or https)"),
   posting_text: z.string().max(100_000).optional().describe("The posting's text, pasted"),
 };
 
@@ -276,9 +302,12 @@ async function resolvePosting(source: PostingSource, { takesText = true } = {}):
     return { text: pasted.text, url: pasted.url, postingId: null };
   }
   if (source.search_id) {
+    const search = await prisma.postingSearch.findUnique({ where: { id: source.search_id }, select: { id: true } });
+    if (!search) return { error: "That search is no longer kept. Search again." };
+    if (!source.number) return { error: "Give the posting's number in that search too, as search_jobs listed it." };
     // Numbered in the order the search found them, as search_jobs listed them (E22-5).
     const kept = await postingsOfSearch(source.search_id);
-    const found = source.number ? kept[source.number - 1] : undefined;
+    const found = kept[source.number - 1];
     if (!found) return { error: "There's no such posting in that search. Use a number from search_jobs." };
     const description = (await fullText(found)) ?? found.description;
     if (!description.trim()) return { error: "That posting has no text to write from. Give its link as posting_url instead." };
@@ -618,7 +647,9 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
     "list_applications",
     {
       title: "List applications",
-      description: "The user's applications in Casefile Jobs, newest activity first, with their status. Optionally only one status.",
+      description:
+        "The user's applications in Casefile Jobs, newest activity first, with their status. Optionally only one status. " +
+        "resume_shared_with is the number of OTHER unsent applications sharing that application's resume.",
       inputSchema: z.object({
         status: z.enum(ApplicationStatus).optional().describe("DRAFT, SENT, SCREENING, INTERVIEW, OFFER, ACCEPTED, REJECTED or DECLINED"),
         include_archived: z.boolean().optional(),
@@ -684,7 +715,10 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
     "get_application",
     {
       title: "Read an application",
-      description: "One application with its posting, how the profile matches it, and the tailored resume and cover letter as text. Private notes and contact details are left out.",
+      description:
+        "One application with its posting, how the profile matches it, and the tailored resume and cover letter as text. Private notes and contact details are left out. " +
+        "check_these lists names and numbers the profile doesn't back, for the user to check. " +
+        "resume_shared_with is the number of OTHER unsent applications sharing this resume.",
       inputSchema: z.object({ id: z.string().min(1).max(100) }),
       annotations: { readOnlyHint: true },
     },
@@ -719,11 +753,15 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       const frozenGroup = blocked ? null : readFrozenGroupResume(application.frozenGroupResume);
       const doc = (kind: DocumentKind) => {
         if (kind === DocumentKind.RESUME && !blocked) {
-          if (frozenGroup) return documentText(frozenGroup.units);
-          if (application.groupResume && application.sentAt === null) return documentText(application.groupResume.units);
+          if (frozenGroup) return shownUnits(frozenGroup.units);
+          if (application.groupResume && application.sentAt === null) return shownUnits(application.groupResume.units);
         }
-        return documentText(application.documents.find((document) => document.kind === kind)?.units);
+        return shownUnits(application.documents.find((document) => document.kind === kind)?.units);
       };
+      const resume = doc(DocumentKind.RESUME);
+      const letter = doc(DocumentKind.COVER_LETTER);
+      // The marks save_application answered with, so a later chat can warn the user too.
+      const unverified = unverifiedOf([...resume, ...letter]);
       const groupFields = blocked
         ? {}
         : frozenGroup
@@ -754,10 +792,11 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         posting: application.postingText.slice(0, 20_000),
         match: application.match,
         ...groupFields,
-        resume: doc(DocumentKind.RESUME),
+        resume: documentText(resume),
         // It has a resume, one this connection can't read: not to be taken as having none.
-        ...(blocked && !doc(DocumentKind.RESUME) ? { resume_unavailable: RESUME_BLOCKED } : {}),
-        cover_letter: doc(DocumentKind.COVER_LETTER),
+        ...(blocked && resume.length === 0 ? { resume_unavailable: RESUME_BLOCKED } : {}),
+        cover_letter: documentText(letter),
+        ...(unverified.length > 0 ? { check_these: unverified, next: CHECK_THESE_NEXT } : {}),
         link: linkTo(`/applications/${application.id}`),
       });
     }),
@@ -838,14 +877,9 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         status: "Draft",
         link: linkTo(`/applications/${saved.applicationId}`),
         check_these: saved.unverified.length > 0 ? saved.unverified : undefined,
-        next: saved.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile; tell the user to check them." : undefined,
-        earlier_application: earlier
-          ? {
-              application_id: earlier,
-              link: linkTo(`/applications/${earlier}`),
-              note: "This posting already had this application, and now it has another. If this was a change to it, use update_application on it instead of saving again, and tell the user there are two.",
-            }
-          : undefined,
+        next: saved.unverified.length > 0 ? CHECK_THESE_NEXT : undefined,
+        ...droppedFields(saved.dropped),
+        ...earlierFields(earlier, linkTo, "This posting already had this application, and now it has another. If this was a change to it, use update_application on it instead of saving again, and tell the user there are two."),
       });
     }),
   );
@@ -858,6 +892,7 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         "Replaces the resume, the cover letter or the match of a Draft application, for changes the user asks for after save_application. " +
         "Read it with get_application first and keep what the user changed by hand. Give only the parts that change, each whole, in save_application's form; the rest stays. " +
         "A resume shared with other applications isn't changed for them: this one gets its own copy. " +
+        "A shared resume that was already sent stays as it was sent, even back in Draft. " +
         "Only a Draft can be changed. Only use facts from the profile. Nothing is sent.",
       inputSchema: z.object({
         application_id: z.string().min(1).max(100),
@@ -875,11 +910,13 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       if (!resume && !cover_letter && !match) return failure("Give the resume, cover_letter or match to change.");
       const application = await prisma.application.findUnique({
         where: { id: application_id },
-        select: { id: true, profileId: true, awaitingReview: true, groupResume: { select: { profileId: true } } },
+        select: { id: true, profileId: true, awaitingReview: true, groupResumeId: true, sentAt: true, frozenGroupResume: true, groupResume: { select: { profileId: true } } },
       });
       if (!application || application.awaitingReview || !applicationInGrant(grant, application)) return failure(hiddenAsMissing());
       const resumeBlocked = Boolean(resume && application.groupResume && !groupResumeVisible(grant, application.groupResume.profileId));
       if (resumeBlocked && !cover_letter && !match) return failure(RESUME_BLOCKED);
+      // Counted before the change takes it out of the group.
+      const sharedWith = (await sharedCounts(grant, [application]))(application) ?? 0;
       const revised = await reviseWrittenApplication(
         application_id,
         { resume: resumeBlocked ? undefined : resume, letter: cover_letter, match, change },
@@ -891,11 +928,13 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         status: "Draft",
         link: linkTo(`/applications/${application_id}`),
         ...(resumeBlocked ? { resume_unchanged: RESUME_BLOCKED } : {}),
+        ...(revised.resumeFrozen ? { resume_unchanged: RESUME_FROZEN } : {}),
         check_these: revised.unverified.length > 0 ? revised.unverified : undefined,
-        ...(revised.ownCopy
+        ...(revised.ownCopy && sharedWith > 0
           ? { resume_note: "This resume was shared with similar applications. This one now has its own copy with your change; tell the user the others are unchanged." }
           : {}),
-        next: revised.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile; tell the user to check them." : undefined,
+        ...droppedFields(revised.dropped),
+        next: revised.unverified.length > 0 ? CHECK_THESE_NEXT : undefined,
       });
     }),
   );
@@ -906,7 +945,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       title: "Have Casefile Jobs draft an application",
       description:
         "Has Casefile Jobs' own AI model draft the application, only when an AI provider is set up in Casefile Jobs' settings. " +
-        "Without one, write it yourself with get_profile, get_posting and save_application. Takes one to three minutes: follow it with check_draft.",
+        "Without one, write it yourself with get_profile, get_posting and save_application. Takes one to three minutes: follow it with check_draft. " +
+        "Drafts for similar listings share one resume; a note gives this draft a resume of its own.",
       inputSchema: z.object({
         ...postingSource,
         note: z.string().max(2000).optional().describe("Anything the documents should stress, in the user's words"),
@@ -924,6 +964,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       if ("error" in chosen) return failure(chosen.error);
       const posting = await resolvePosting(source);
       if ("error" in posting) return failure(posting.error);
+      // As save_application: looked up first, and drafting again stays allowed.
+      const earlier = await earlierApplication(grant, posting);
       const jobId = await startJob(connectorDraftJob, {
         posting: posting.text.slice(0, 100_000),
         postingUrl: posting.url.slice(0, 2000),
@@ -932,7 +974,12 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         profileId: chosen.id,
         familyId: grant.familyId,
       });
-      return text({ draft_id: jobId, status: "started", next: "Call check_draft with this draft_id in a minute or so." });
+      return text({
+        draft_id: jobId,
+        status: "started",
+        next: "Call check_draft with this draft_id in a minute or so.",
+        ...earlierFields(earlier, linkTo, "This posting already has this application, and this draft will make another. To change that one instead, use update_application on it. Tell the user there will be two."),
+      });
     }),
   );
 
