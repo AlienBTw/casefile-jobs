@@ -9,6 +9,34 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Added
+
+- New drafts from similar listings are grouped automatically and share one resume; each application keeps its own cover letter. This covers drafts from the Agent, batch drafting and apps connected over MCP, and New application joins a matching group unless you choose its own resume.
+- Groups say why their listings are together, and what each one asks for.
+- One click takes a listing or application out of a group or a suggested group, with Undo.
+
+### Changed
+
+- "Check this" no longer treats the job posting as proof: a skill or number that only the posting mentions is now marked.
+- When an app connected over MCP, such as Claude, revises a shared resume, that application gets its own copy and the others stay unchanged.
+- Recruiter lookup checks that a website found through the posting's link or email address belongs to the employer before using it, and drops Hunter addresses on another domain.
+- Addresses Hunter inferred are listed as unverified guesses, not as found, and are not saved.
+
+### Removed
+
+- Recruiter lookup no longer makes up email addresses from common patterns.
+- Apollo is no longer offered, because its search returns no email addresses. A key you saved earlier can be removed in Settings.
+
+### Fixed
+
+- A brief database error after an AI answer no longer makes you pay for the same answer again, as long as the app keeps running.
+- The ATS check recognises German section headings and more ways of writing a skill, shows no keyword score when there is nothing to compare, and reports fewer false problems.
+- ATS clean-up no longer changes ordinary text such as ".NET" or "List<T>" as if it were formatting.
+- Section headings in PDFs are less widely spaced, so text extraction doesn't split them into single letters.
+- A written email is addressed only to an address the posting gives in full, not to part of a longer one.
+
 ## [1.17.0-beta.2] - 2026-12-22
 
 ### Added

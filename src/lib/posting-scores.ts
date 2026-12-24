@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Prisma } from "@/generated/prisma/client";
+import { withDbRetry } from "@/lib/db-retry";
 import { breakdownOf, type PostingFit } from "@/lib/fit";
 import type { FoundPosting } from "@/lib/job-search/search";
 import { byBestFit, coverageOf } from "@/lib/posting-coverage";
@@ -16,7 +17,8 @@ export async function saveScore(posting: Pick<FoundPosting, "source" | "external
   const where = { source_externalId_profileId: { ...ref, profileId } };
   // A score without a breakdown (one written in Claude chat) clears the one before.
   const data = { score: fit.score, reasons: fit.reasons, redFlags: fit.redFlags, breakdown: fit.breakdown ?? Prisma.DbNull, scoredWith };
-  await prisma.postingScore.upsert({ where, create: { ...ref, profileId, ...data }, update: data });
+  // The score was paid for: a database that's briefly away mustn't lose it.
+  await withDbRetry(() => prisma.postingScore.upsert({ where, create: { ...ref, profileId, ...data }, update: data }));
 }
 
 /**

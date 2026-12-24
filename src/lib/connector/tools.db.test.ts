@@ -752,6 +752,15 @@ describe("the Claude connector's tools (#221)", () => {
       group_resume_frozen: false,
     });
     expect(getRes.json.resume).toContain("Shared group summary text.");
+
+    // How many others a change to the resume would reach: the unsent ones only.
+    expect(getRes.json).toMatchObject({ resume_shared_with: 0 });
+    await prisma().application.create({
+      data: { id: "mcp-grouped-other", profileId: TEST_PROFILE_ID, groupResumeId: group.id, company: "Contoso", role: "Product Designer", title: "Product Designer · Contoso" },
+    });
+    expect((await tool("get_application", { id: app.id })).json).toMatchObject({ resume_shared_with: 1, grouped_because: expect.any(Array) });
+    const again = (await tool("list_applications", { limit: 20 })).json as { id: string; resume_shared_with?: number }[];
+    expect(again.find((row) => row.id === app.id)).toMatchObject({ resume_shared_with: 1 });
   });
 
   it("does not write when get_posting reads a posting from a search", async () => {

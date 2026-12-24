@@ -101,12 +101,18 @@ export function RecruiterCard({
     let active = true;
     void fetchSavedRecruiterContacts({ company }).then((res) => {
       if (!active || !res.ok) return;
-      setContacts(res.data);
+      if (company.trim()) {
+        setContacts(res.data);
+        return;
+      }
+      // Without a company name the list holds every company's contacts: keep this lookup's.
+      const emails = new Set((job.result?.contacts ?? []).map((c) => c.email));
+      setContacts(res.data.filter((c) => !c.company && emails.has(c.email)));
     });
     return () => {
       active = false;
     };
-  }, [job?.status, job?.id, company]);
+  }, [job?.status, job?.id, job?.result, company]);
 
   const foundContacts = useMemo(
     () => contacts.filter((c) => c.confidence === "found" && c.source !== "pattern"),
@@ -135,12 +141,13 @@ export function RecruiterCard({
     const jobGuesses: FoundContact[] = job?.status === "DONE" ? (job.result?.guesses ?? []) : [];
     for (const g of jobGuesses) {
       const key = g.email.toLowerCase();
-      if (foundEmails.has(key) || hiddenEmails.has(key) || byEmail.has(key)) continue;
+      // Lookups that ran before may still hold made-up pattern addresses.
+      if (g.source === "pattern" || foundEmails.has(key) || hiddenEmails.has(key) || byEmail.has(key)) continue;
       byEmail.set(key, {
         name: g.name,
         role: g.role,
         email: g.email,
-        source: g.source || "pattern",
+        source: g.source,
         mxStatus: g.mxStatus ?? "",
       });
     }
@@ -295,13 +302,18 @@ export function RecruiterCard({
       )}
 
       <div role="status" aria-live="polite" className="flex flex-col gap-3">
+        {/* The lookup still finishes when Hunter fails, so without this the shorter list looks complete. */}
+        {isDone && job?.result?.hunterError && (
+          <p className="rounded-card bg-warning-surface px-4 py-3 text-meta text-pretty text-warning">{job.result.hunterError}</p>
+        )}
+
         {!isFinding && !isError && foundContacts.length === 0 && isDone && (
           <div className="flex flex-col gap-1 rounded-card border border-line-card bg-canvas/50 px-4 py-3 text-sm text-muted">
             <p className="font-medium text-ink">
               No published recruiter or hiring emails were found for {company.trim() || "this posting"}.
             </p>
             <p className="text-xs text-pretty">
-              Try entering the company&apos;s website domain above, or add a Hunter or Apollo API key in{" "}
+              Try entering the company&apos;s website domain above, or add a Hunter API key in{" "}
               <Link href="/settings" className="underline underline-offset-2 hover:text-ink">
                 Settings → Recruiter contacts
               </Link>
@@ -393,7 +405,7 @@ export function RecruiterCard({
             <div className="flex flex-col gap-0.5">
               <h3 className="text-xs font-medium text-muted">Unverified guesses (not found)</h3>
               <p className="text-xs text-pretty text-muted">
-                These addresses were not found on the posting or company website. They are unverified pattern guesses and may bounce — never use them as a default recipient.
+                Nobody has seen these addresses published. They were worked out from a name or an email pattern and may bounce, so check one before you write to it.
               </p>
             </div>
             <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card bg-canvas/40">

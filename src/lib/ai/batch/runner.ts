@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { AiProvider } from "@/generated/prisma/enums";
 import type { AiConfig } from "@/lib/ai/config";
 import { AiError } from "@/lib/ai/errors";
+import { withDbRetry } from "@/lib/db-retry";
 import { logServerError, logServerWarning } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { recordUsage } from "@/lib/usage-data";
@@ -401,8 +402,10 @@ export async function executeQueueBatch<T>(params: {
   step?: (text: string) => Promise<void>;
   items: { id: string; itemKey: string; data: T }[];
   processItem: (item: { id: string; itemKey: string; data: T }, signal: AbortSignal) => Promise<Prisma.InputJsonValue>;
+  /** Called once an item is recorded as succeeded, so its AI answer needn't be kept any longer. */
+  onItemSaved?: (itemId: string) => void;
 }): Promise<void> {
-  const { batchId, concurrency, poolKey, signal, step, items, processItem } = params;
+  const { batchId, concurrency, poolKey, signal, step, items, processItem, onItemSaved } = params;
   await prisma.aiBatch.updateMany({
     where: { id: batchId },
     data: { status: "RUNNING", startedAt: new Date(), error: null },
@@ -443,6 +446,7 @@ export async function executeQueueBatch<T>(params: {
           where: { id: target.id },
           data: { status: "SUCCEEDED", attempts, result, error: null, finishedAt: new Date() },
         });
+        onItemSaved?.(target.id);
         await reportProgress();
       },
       onItemFailure: async (itemKey, error, attempts) => {
@@ -502,9 +506,11 @@ export async function executeCloudPromptBatch(params: {
   signal: AbortSignal;
   step?: (text: string) => Promise<void>;
   onItemSuccess: (itemKey: string, text: string) => Promise<Prisma.InputJsonValue>;
+  /** Called once an item is recorded as succeeded. */
+  onItemSaved?: (itemKey: string) => void;
   pollIntervalMs?: number;
 }): Promise<void> {
-  const { batchId, config, task, requests, signal, step, onItemSuccess, pollIntervalMs = 5_000 } = params;
+  const { batchId, config, task, requests, signal, step, onItemSuccess, onItemSaved, pollIntervalMs = 5_000 } = params;
   const batch = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
   let externalBatchId = batch.externalBatchId;
   let inputFileId = batch.inputFileId;
@@ -620,10 +626,13 @@ export async function executeCloudPromptBatch(params: {
         });
         try {
           const storedResult = await onItemSuccess(req.itemKey, res.text);
-          await prisma.aiBatchItem.updateMany({
-            where: { batchId, customId: res.customId },
-            data: { status: "SUCCEEDED", result: storedResult, error: null, finishedAt: new Date() },
-          });
+          await withDbRetry(() =>
+            prisma.aiBatchItem.updateMany({
+              where: { batchId, customId: res.customId },
+              data: { status: "SUCCEEDED", result: storedResult, error: null, finishedAt: new Date() },
+            }),
+          );
+          onItemSaved?.(req.itemKey);
         } catch (error) {
           await prisma.aiBatchItem.updateMany({
             where: { batchId, customId: res.customId },

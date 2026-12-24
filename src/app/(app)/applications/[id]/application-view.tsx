@@ -11,6 +11,7 @@ import { plainUnit, type UnitRenderer } from "@/components/documents/document-pa
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { TailoredLetter, TailoredResume } from "@/components/documents/tailored-documents";
+import { GroupMembers, GroupReasons, removeWithUndo } from "@/components/group-why";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,7 +43,7 @@ import { copyText } from "@/lib/copy-text";
 import { defaultFrame, isFrameUnit, isParagraph, letterText, withFrame, WRITTEN_FRAME_UNITS } from "@/lib/letter-frame";
 import type { ActivityEntry } from "@/lib/activity";
 import type { DocumentData, ResumeSource } from "@/lib/application-documents";
-import type { GroupResumeSummary } from "@/lib/group-resumes";
+import type { GroupResumeSummary, SharedGroup } from "@/lib/group-resumes";
 import { retry } from "@/lib/jobs/actions";
 import type { RefineResult } from "@/lib/jobs/refine";
 import type { RegenerateUnitResult } from "@/lib/jobs/regenerate-unit";
@@ -65,6 +66,7 @@ import {
   createGroupFromApplication,
   forgetKnownGap,
   leaveGroup,
+  rejoinGroup,
   leaveOutUnit,
   markKnownGap,
   putBackTrimmed,
@@ -90,6 +92,7 @@ import {
   undoEmailRewrite,
   stopWritingApplication,
 } from "./actions";
+import { putBackInGroup, removeMemberFromGroup } from "../../groups/actions";
 import type { RecruiterContactView } from "@/lib/recruiter/contacts-data";
 import type { ApplicationDocumentAttachment } from "@/lib/profile-documents/data";
 import { FitColumn, FitPanel, type GapAnswer } from "./fit-column";
@@ -243,6 +246,8 @@ export type ApplicationViewProps = {
   resume: DocumentData | null;
   resumeSource?: ResumeSource;
   groupResumes?: GroupResumeSummary[];
+  /** Who else shares its group resume, and why, while it's shared. */
+  sharedGroup?: SharedGroup | null;
   letter: DocumentData | null;
   /** Every theme, for the Theme menu (#226), and which is the base theme. */
   themes: ThemeData[];
@@ -329,6 +334,7 @@ export function ApplicationView({
   resume,
   resumeSource = { kind: "own" },
   groupResumes = [],
+  sharedGroup = null,
   letter,
   themes,
   baseThemeId,
@@ -568,11 +574,22 @@ export function ApplicationView({
         action: {
           label: "Undo",
           onClick: () => {
-            void assignGroup({ id: application.id, groupResumeId: result.data.previousGroupResumeId }).then(() => router.refresh());
+            void rejoinGroup({ id: application.id, groupResumeId: result.data.previousGroupResumeId }).then((undone) => {
+              if (toastResult(undone).ok) router.refresh();
+            });
           },
         },
       });
       router.refresh();
+    });
+
+  /** Takes another application out of this one's group, with Undo. */
+  const removeFromGroup = (applicationId: string, groupResumeId: string) =>
+    void removeWithUndo({
+      remove: () => removeMemberFromGroup({ applicationId }),
+      undo: () => putBackInGroup({ applicationId, groupResumeId }),
+      message: "Removed from the group. It kept its own editable copy of the resume.",
+      changed: () => router.refresh(),
     });
 
   const handleAssignGroup = (groupResumeId: string) =>
@@ -1414,10 +1431,31 @@ export function ApplicationView({
                           <Link href={`/groups/${resumeSource.groupResumeId}`} className="text-ink underline underline-offset-2">
                             Open group
                           </Link>
-                          <Button size="sm" variant="secondary" onClick={handleLeaveGroup}>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Leave group: ${[application.role || application.title, application.company].filter(Boolean).join(" · ")}`}
+                            onClick={handleLeaveGroup}
+                          >
                             Leave group
                           </Button>
                         </div>
+                        {sharedGroup && (
+                          <div className="flex w-full flex-col gap-2">
+                            <GroupReasons reasons={sharedGroup.why.reasons} />
+                            <GroupMembers
+                              why={sharedGroup.why}
+                              label="Applications sharing the resume"
+                              rows={[...sharedGroup.members]
+                                .sort((a, b) => Number(b.id === application.id) - Number(a.id === application.id))
+                                .map((member) =>
+                                  member.id === application.id
+                                    ? { id: member.id, label: member.label, note: "This one" }
+                                    : { id: member.id, label: member.label, onRemove: () => removeFromGroup(member.id, resumeSource.groupResumeId) },
+                                )}
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                     {resumeSource.kind === "group-frozen" && (

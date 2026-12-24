@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { listProfiles } from "@/lib/profiles";
+import { loadListingGroups } from "@/lib/group-resumes";
 import { getLatestVisibleBatch } from "@/lib/ai/batch/runner";
 import { isAiUsable } from "@/lib/ai/config";
 import { handsOffToClaude } from "@/lib/connector/handoff";
@@ -42,11 +43,12 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
   // An agent run's several searches (E26-4) have no one search to show above the list.
   const ids = foundSearchIds(filters.found);
   const oneSearch = ids?.length === 1 ? ids[0] : null;
-  const [library, searches, foundSearch, latestBatch] = await Promise.all([
+  const [library, searches, foundSearch, latestBatch, grouping] = await Promise.all([
     listLibrary(filters, { now }),
     listSearches({ timeZone, now }),
     oneSearch ? loadSearch(oneSearch, { timeZone, now }) : null,
     getLatestVisibleBatch(),
+    loadListingGroups(),
   ]);
   const enabled = enabledPortals(config);
 
@@ -70,6 +72,7 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
       archiveDays={settings.archiveAfterDays}
       today={now.toISOString()}
       initialBatch={latestBatch}
+      grouping={grouping}
     />
   );
 }

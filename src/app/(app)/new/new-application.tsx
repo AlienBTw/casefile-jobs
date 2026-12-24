@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { removeWithUndo } from "@/components/group-why";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import type { Tone } from "@/generated/prisma/enums";
@@ -12,6 +13,7 @@ import type { DocumentsToWrite } from "@/lib/settings";
 import { withSkillAdded, type Extracted } from "@/lib/application-data";
 import { DEFAULT_DOCUMENT_LANGUAGE, POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import type { PostingFit } from "@/lib/fit";
+import type { GroupWhy } from "@/lib/posting-groups";
 import type { GroupResumeSummary } from "@/lib/group-resumes";
 import { cancel, retry } from "@/lib/jobs/actions";
 import { READ_POSTING_STEPS } from "@/lib/jobs/application-steps";
@@ -20,7 +22,7 @@ import type { ReadPostingResult } from "@/lib/jobs/read-posting";
 import { openPendingTab, sendPendingTab } from "@/lib/claude-tab";
 
 
-import { addGapSkill, fetchPostingText, handOffToClaude, savePostingForLater, startReadingPosting, startScoringPosting, startWritingApplication } from "./actions";
+import { addGapSkill, fetchPostingText, handOffToClaude, keepOwnResume, savePostingForLater, startReadingPosting, startScoringPosting, startWritingApplication, suggestGroup } from "./actions";
 import { AlreadySent } from "./already-sent";
 import { createDraftStore } from "./draft-store";
 import { PasteStep, type StartFrom } from "./paste-step";
@@ -69,7 +71,13 @@ export type Draft = {
   profileId?: string | null;
   /** Optional shared GroupResume chosen in the review step. */
   groupResumeId?: string | null;
+  /** The similar unsent group it was joined to by default, and why. */
+  joined?: JoinedGroup | null;
+  /** The user turned that down: it gets a resume of its own. */
+  ownResume?: boolean;
 };
+
+export type JoinedGroup = { id: string; name: string; why: GroupWhy; others: string[] };
 
 /** A posting handed over by "Start application" on Find jobs (E14-8), or by "Write to them" on Startups (#222). */
 type FromPosting = {
@@ -289,16 +297,51 @@ export function NewApplication({
     stepArea.current?.querySelector<HTMLElement>("h2[tabindex], textarea")?.focus();
   }, [step]);
 
+  // A similar unsent group is joined by default; writing waits for the answer.
+  const asking = useRef<Promise<void> | null>(null);
+  const joinSimilarGroup = async (readJobId: string, details: Details) => {
+    const current = draftStore?.get();
+    if (!current || current.groupResumeId || current.ownResume || groupResumes.length === 0) return;
+    try {
+      const { company, role, title, location } = details;
+      const result = await suggestGroup({ readJobId, details: { company, role, title, location }, postingId: current.postingId ?? null });
+      if (!result.ok || !result.data) return;
+      const joined = result.data;
+      setDraft((latest) => (latest.readJobId === readJobId && !latest.groupResumeId && !latest.ownResume ? { ...latest, groupResumeId: joined.id, joined } : latest));
+    } catch {
+      // Without an answer it's written on its own, and a group can still be picked.
+    }
+  };
+
   // Reading ends on its own; move on to the review with what it found (E7-2).
   const readJob = useJob<ReadPostingResult>(draft.readJobId, readRevision, (job) => {
     if (job.status !== "DONE" || !job.result) return;
     const read = job.result;
+    const arrived = draftStore?.get()?.step === "reading" && draftStore.get()?.readJobId === job.id;
     setDraft((current) =>
       current.step === "reading" && current.readJobId === job.id
         ? { ...current, step: "review", read, details: detailsFrom(read.extracted) }
         : current,
     );
+    if (arrived) asking.current = joinSimilarGroup(job.id, detailsFrom(read.extracted));
   });
+
+  /** One click out of the group it was joined to, with Undo. */
+  const giveOwnResume = () => {
+    const { postingId, groupResumeId, joined } = draft;
+    update({ groupResumeId: null, joined: null, ownResume: true });
+    const keep = async (own: boolean) => (postingId ? keepOwnResume({ postingId, own }) : ({ ok: true, data: null } as const));
+    void removeWithUndo({
+      remove: () => keep(true),
+      undo: async () => {
+        const result = await keep(false);
+        if (result.ok) update({ groupResumeId, joined, ownResume: false });
+        return result;
+      },
+      message: "It gets a resume of its own.",
+      changed: () => {},
+    });
+  };
 
   const readPosting = async () => {
     if (!draft.posting.trim()) {
@@ -313,7 +356,9 @@ export function NewApplication({
     setStarting(true);
     const result = toastResult(await startReadingPosting({ posting: draft.posting, profileId, postingId: draft.postingId ?? null }));
     setStarting(false);
-    if (result.ok) goTo({ step: "reading", readJobId: result.data, readFor: draft.posting.trim(), read: null, scoreJobId: null, score: null });
+    // A group joined for the last posting isn't this one's.
+    const dropped = draft.joined ? { groupResumeId: null, joined: null } : {};
+    if (result.ok) goTo({ step: "reading", readJobId: result.data, readFor: draft.posting.trim(), read: null, scoreJobId: null, score: null, ownResume: false, ...dropped });
   };
 
   // Public issue 66: the posting's score, with its reasons, before anything is written.
@@ -396,8 +441,10 @@ export function NewApplication({
   const write = async () => {
     if (!draft.read || !draft.readJobId || starting) return;
     setStarting(true);
-    const chosenGroup = draft.groupResumeId
-      ? groupResumes.find((g) => g.id === draft.groupResumeId && (!g.profileId || !profileId || g.profileId === profileId))?.id ?? null
+    await asking.current;
+    const latest = draftStore?.get() ?? draft;
+    const chosenGroup = latest.groupResumeId
+      ? groupResumes.find((g) => g.id === latest.groupResumeId && (!g.profileId || !profileId || g.profileId === profileId))?.id ?? null
       : null;
     const result = toastResult(
       await startWritingApplication({
@@ -412,7 +459,7 @@ export function NewApplication({
         postingUrl: draft.postingUrl,
         postingId: draft.postingId ?? null,
         startupId: draft.startupId ?? null,
-        ...(chosenGroup ? { groupResumeId: chosenGroup } : {}),
+        ...(chosenGroup ? { groupResumeId: chosenGroup } : latest.ownResume ? { ownResume: true } : {}),
       }),
     );
     if (!result.ok) return setStarting(false);
@@ -473,7 +520,7 @@ export function NewApplication({
           profiles={profiles}
           profileId={profileId}
           // Another profile matches differently: what was read for the other one goes.
-          onProfile={(id) => update({ profileId: id, read: null, readFor: null, score: null, scoreJobId: null, groupResumeId: null })}
+          onProfile={(id) => update({ profileId: id, read: null, readFor: null, score: null, scoreJobId: null, groupResumeId: null, joined: null })}
           action={read}
           links={
             <>
@@ -574,7 +621,9 @@ export function NewApplication({
         onNote={(note) => update({ note })}
         groupResumes={groupResumes.filter((g) => !g.profileId || !profileId || g.profileId === profileId)}
         groupResumeId={draft.groupResumeId ?? null}
-        onGroupResumeId={(groupResumeId) => update({ groupResumeId })}
+        onGroupResumeId={(groupResumeId) => (groupResumeId === null && draft.joined ? giveOwnResume() : update({ groupResumeId }))}
+        joined={draft.joined ?? null}
+        onOwnResume={giveOwnResume}
         starting={starting}
         onStart={() => void write()}
         saving={saving}

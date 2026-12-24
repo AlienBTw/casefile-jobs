@@ -15,7 +15,7 @@ import {
   type SectionLayout,
 } from "@/lib/resume-sections";
 import { inEditorOrder, skillNamesIn, skillsText } from "@/lib/skill-groups";
-import type { ThemeData } from "@/lib/themes";
+import { HEADING_STYLES, type ThemeData } from "@/lib/themes";
 import { bulletLines, isBulletUnit, isVerbatimUnit } from "@/lib/unit-text";
 import { contactHref, validateProfileLinkUrl } from "@/lib/web-link";
 
@@ -74,7 +74,7 @@ export type AtsTarget = {
 export type AtsReadinessInput = {
   profile: ProfileData;
   units?: Unit[];
-  theme?: Pick<ThemeData, "name" | "layout" | "linkStyle" | "dateStyle">;
+  theme?: Pick<ThemeData, "name" | "layout" | "linkStyle" | "dateStyle"> & Partial<Pick<ThemeData, "headingStyle">>;
   effectiveLayout?: ThemeLayout;
   sections?: SectionLayout;
   language?: string | null;
@@ -95,16 +95,16 @@ export type AtsReadinessReport = {
 };
 
 const STANDARD_HEADING_ALIASES: Record<BuiltInSection, readonly string[]> = {
-  summary: ["profile", "summary", "professional summary", "about", "objective", "career summary"],
-  experience: ["experience", "work experience", "professional experience", "employment", "employment history", "career history"],
-  volunteering: ["volunteering", "volunteer experience", "community involvement"],
-  projects: ["projects", "selected projects", "key projects"],
-  education: ["education", "academic background", "qualifications"],
-  certifications: ["certifications", "licenses and certifications", "certificates", "licenses"],
-  publications: ["publications", "research", "papers"],
+  summary: ["profile", "summary", "professional summary", "about", "objective", "career summary", "über mich", "zusammenfassung", "kurzprofil", "berufsprofil"],
+  experience: ["experience", "work experience", "professional experience", "employment", "employment history", "career history", "arbeitserfahrung", "berufliche erfahrung", "beruflicher werdegang", "berufspraxis", "praxiserfahrung"],
+  volunteering: ["volunteering", "volunteer experience", "community involvement", "ehrenamt", "ehrenamtliche tätigkeiten"],
+  projects: ["projects", "selected projects", "key projects", "ausgewählte projekte"],
+  education: ["education", "academic background", "qualifications", "bildungsweg", "studium", "akademischer werdegang", "schulbildung"],
+  certifications: ["certifications", "licenses and certifications", "certificates", "licenses", "zertifikate", "weiterbildungen"],
+  publications: ["publications", "research", "papers", "veröffentlichungen"],
   references: ["references"],
-  skills: ["skills", "technical skills", "core competencies", "competencies"],
-  languages: ["languages"],
+  skills: ["skills", "technical skills", "core competencies", "competencies", "fähigkeiten", "kompetenzen", "fachkenntnisse"],
+  languages: ["languages", "sprachkenntnisse"],
 };
 
 const LABEL_KEY_BY_SECTION: Record<BuiltInSection, keyof DocumentLabels> = {
@@ -120,13 +120,14 @@ const LABEL_KEY_BY_SECTION: Record<BuiltInSection, keyof DocumentLabels> = {
   languages: "languages",
 };
 
-const ACRONYM_PAIRS: readonly { acronym: string; longForm: string; pattern?: RegExp }[] = [
+// `anyCase` marks the ones written in any case.
+const ACRONYM_PAIRS: readonly { acronym: string; longForm: string; anyCase?: boolean }[] = [
   { acronym: "ATS", longForm: "Applicant Tracking System" },
   { acronym: "SEO", longForm: "Search Engine Optimization" },
   { acronym: "UX", longForm: "User Experience" },
   { acronym: "UI", longForm: "User Interface" },
   { acronym: "WCAG", longForm: "Web Content Accessibility Guidelines" },
-  { acronym: "CI/CD", longForm: "Continuous Integration", pattern: /(?<![A-Za-z0-9])CI\/CD(?![A-Za-z0-9])/i },
+  { acronym: "CI/CD", longForm: "Continuous Integration", anyCase: true },
   { acronym: "API", longForm: "Application Programming Interface" },
   { acronym: "SQL", longForm: "Structured Query Language" },
   { acronym: "ML", longForm: "Machine Learning" },
@@ -135,11 +136,11 @@ const ACRONYM_PAIRS: readonly { acronym: string; longForm: string; pattern?: Reg
   { acronym: "NLP", longForm: "Natural Language Processing" },
   { acronym: "AWS", longForm: "Amazon Web Services" },
   { acronym: "GCP", longForm: "Google Cloud Platform" },
-  { acronym: "K8s", longForm: "Kubernetes", pattern: /(?<![A-Za-z0-9])K8s(?![A-Za-z0-9])/i },
+  { acronym: "K8s", longForm: "Kubernetes", anyCase: true },
   { acronym: "QA", longForm: "Quality Assurance" },
   { acronym: "PM", longForm: "Product Management" },
   { acronym: "B2B", longForm: "Business-to-Business" },
-  { acronym: "SaaS", longForm: "Software as a Service", pattern: /(?<![A-Za-z0-9])SaaS(?![A-Za-z0-9])/i },
+  { acronym: "SaaS", longForm: "Software as a Service", anyCase: true },
   { acronym: "KPI", longForm: "Key Performance Indicator" },
   { acronym: "OKR", longForm: "Objectives and Key Results" },
   { acronym: "GDPR", longForm: "General Data Protection Regulation" },
@@ -189,44 +190,130 @@ const KEYWORD_STOPWORDS = new Set([
 ]);
 
 function normalizeHeading(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
+  return value.trim().toLowerCase().replace(/&/g, " and ").replace(/:$/, "").replace(/\s+/g, " ").trim();
 }
+
+// Zero-width and soft-hyphen characters. The joiners (U+200C, U+200D) are only
+// hidden between Latin letters: Persian, Indic scripts and emoji need them.
+const ALWAYS_HIDDEN_RE = /[\u00AD\u200B\u2060\uFEFF]/g;
+const HIDDEN_JOINERS_RE = /(?<![^\p{Script=Latin}\s])[\u200C\u200D]+(?![^\p{Script=Latin}\s])/gu;
+
+export function stripHiddenAtsCharacters(text: string): string {
+  // In two passes, so a zero-width space can't shield the joiner beside it.
+  return text.replace(ALWAYS_HIDDEN_RE, "").replace(HIDDEN_JOINERS_RE, "");
+}
+
+const hasHiddenCharacters = (text: string) => stripHiddenAtsCharacters(text) !== text;
 
 /** Symbol-preserving tokenization so C++, C#, .NET, Node.js, Next.js, CI/CD stay distinct from substrings. */
 export function tokenizeAtsTerms(text: string): string[] {
-  const cleaned = text
+  const cleaned = stripHiddenAtsCharacters(text)
+    .replace(/[ßẞ]/g, "ss")
     .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
+    // Only the accents of European scripts: other scripts' marks are part of the word.
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/([a-z0-9])\+\+/gi, "$1plusplus")
     .replace(/([a-z0-9])#/gi, "$1sharp")
-    .replace(/(^|[\s(/,;])\.net\b/gi, "$1dotnet")
+    .replace(/\b(asp|vb)\.net\b/gi, "$1 dotnet")
+    .replace(/(?<![\p{L}\p{N}@.-])\.net\b/giu, " dotnet")
     .replace(/\bnode\.js\b/gi, "nodejs")
     .replace(/\bnext\.js\b/gi, "nextjs")
-    .replace(/\bvue\.js\b/gi, "vuejs")
-    .replace(/\breact\.js\b/gi, "react")
-    .replace(/\bci\/cd\b/gi, "cicd");
+    .replace(/\bvue(?:\.js|js)\b/gi, "vue")
+    .replace(/\breact(?:\.js|js)\b/gi, "react")
+    .replace(/\bci\s*[/-]\s*cd\b/gi, "cicd")
+    .replace(/\b(front|back)[\s-]+end\b/gi, "$1end")
+    .replace(/\bfull[\s-]+stack\b/gi, "fullstack")
+    .replace(/\bmicro[\s-]+service/gi, "microservice")
+    .replace(/\bpower[\s-]+bi\b/gi, "powerbi")
+    // Chinese, Japanese and Korean write without spaces: a token per character.
+    .replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, " $& ");
 
   return cleaned
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim()
     .split(" ")
     .filter(Boolean);
 }
 
+// Words that end in "s" without being anyone's plural.
+const NOT_PLURALS = new Set(["windows", "rails", "sales", "news", "goods", "works"]);
+
+function sameToken(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if (short.length < 3 || NOT_PLURALS.has(long)) return false;
+  return long === `${short}s` || (long === `${short}es` && /(?:s|x|ch|sh)$/.test(short));
+}
+
 function containsTokenSequence(haystack: readonly string[], needle: readonly string[]): boolean {
   if (needle.length === 0 || needle.length > haystack.length) return false;
   for (let i = 0; i <= haystack.length - needle.length; i++) {
-    let matched = true;
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) return true;
+    if (needle.every((token, j) => sameToken(haystack[i + j], token))) return true;
   }
   return false;
+}
+
+/** "front-end" and "Software-Entwicklung" are also written as one word. */
+const joinHyphens = (text: string) => text.replace(/(\p{L})-(?=\p{L})/gu, "$1");
+
+const tokenForms = (text: string) => [tokenizeAtsTerms(text), tokenizeAtsTerms(joinHyphens(text))];
+
+/** Text to look for terms in, line by line, so a phrase never spans two entries. */
+type Haystack = { raw: string; forms: string[][] }[];
+
+const haystack = (text: string): Haystack => text.split("\n").map((raw) => ({ raw, forms: tokenForms(raw) }));
+
+/** A term without the filler around it: "3+ years of React" asks for React. */
+function coreTerm(term: string): string {
+  const core = term
+    .replace(/^\s*\d+\s*\+?\s*(?:years?|yrs)\s+(?:of\s+)?/i, "")
+    .replace(/^\s*(?:(?:strong|good|solid|proven)\s+)?(?:(?:experience|knowledge|proficiency|understanding)\s+(?:with|in|of)\s+|(?:kenntnisse|erfahrung)\s+(?:in|mit)\s+)?/i, "")
+    .replace(/\s+(?:skills|knowledge|proficiency)\s*$/i, "")
+    .trim();
+  return core || term;
+}
+
+// Names that are also everyday words or letters ("go-to-market", "R&D", "I excel
+// at"): in prose they only count as written here, capital and on their own.
+const loneLetter = (letter: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}&'’.+#$-])(?<!(?:Vitamin|Series|Class|Category|Grade) )${letter}(?![\\p{L}\\p{N}&'’+#$*-])(?!\\.\\s*[\\p{L}\\p{N},])(?!\\s*&)`, "u");
+const GO = /(?<![\p{L}\p{N}&'’.+#-])Go(?![\p{L}\p{N}&'’+#-])(?!\.\p{L})(?!\s*\/\s*[Nn]o\b)(?!\s+(?:to|live|on|ahead|beyond|for|the)\b)|\b[Gg]olang\b/u;
+const AMBIGUOUS_NAMES: Record<string, { spellings: readonly string[]; prose: RegExp }> = {
+  go: { spellings: ["go", "golang"], prose: GO },
+  golang: { spellings: ["go", "golang"], prose: GO },
+  r: { spellings: ["r"], prose: loneLetter("R") },
+  c: { spellings: ["c"], prose: loneLetter("C") },
+  excel: { spellings: ["excel"], prose: /(?<![\p{L}\p{N}])Excel(?![\p{L}\p{N}])(?!\s+at\b)/u },
+};
+
+/** Whether the text names the term. "Search Engine Optimization (SEO)" is named by either form. */
+function mentions(text: Haystack, term: string): boolean {
+  const both = /^(.+?)\s*\(([A-Z0-9/&+.-]{2,8})\)\s*$/.exec(term);
+  return [term, ...(both ? [both[1], both[2]] : [])].some((alternative) => {
+    const needles = tokenForms(coreTerm(alternative));
+    const ambiguous = AMBIGUOUS_NAMES[needles[0].join(" ")];
+    if (ambiguous) {
+      return text.some(
+        ({ raw }) => ambiguous.prose.test(raw) || raw.split(/[,;:|·•()]/).some((item) => ambiguous.spellings.includes(item.trim().toLowerCase())),
+      );
+    }
+    return text.some(({ forms }) => forms.some((tokens) => needles.some((needle) => containsTokenSequence(tokens, needle))));
+  });
+}
+
+/**
+ * Whether the text backs the term: it names it, or its acronym or long form.
+ * A literal search wouldn't find those, so this never counts as matched.
+ */
+function backs(text: Haystack, term: string): boolean {
+  if (mentions(text, term)) return true;
+  const key = tokenizeAtsTerms(coreTerm(term)).join(" ");
+  return ACRONYM_PAIRS.some((pair) => {
+    if (key === tokenizeAtsTerms(pair.acronym).join(" ")) return mentions(text, pair.longForm);
+    if (key === tokenizeAtsTerms(pair.longForm).join(" ")) return text.some(({ raw }) => hasAcronym(raw, pair));
+    return false;
+  });
 }
 
 function escapeRegex(value: string): string {
@@ -234,14 +321,15 @@ function escapeRegex(value: string): string {
 }
 
 function hasAcronym(text: string, pair: (typeof ACRONYM_PAIRS)[number]): boolean {
-  if (pair.pattern) return pair.pattern.test(text);
-  return new RegExp(`(?<![A-Za-z0-9])${escapeRegex(pair.acronym)}(?![A-Za-z0-9])`).test(text);
+  // "APIs" and "KPIs" are the acronym too; "3 PM" is a time.
+  const clock = pair.acronym === "PM" ? "(?<!\\d\\s?)" : "";
+  return new RegExp(`(?<![A-Za-z0-9])${clock}${escapeRegex(pair.acronym)}(?=s?(?![A-Za-z0-9]))`, pair.anyCase ? "i" : "").test(text);
 }
 
 function hasLongForm(text: string, longForm: string): boolean {
-  const normalizedText = text.toLowerCase().replace(/[-–,/]+/g, " ").replace(/\s+/g, " ");
-  const normalizedForm = longForm.toLowerCase().replace(/[-–,/]+/g, " ").replace(/\s+/g, " ");
-  return new RegExp(`(?<![a-z0-9])${escapeRegex(normalizedForm)}(?![a-z0-9])`, "i").test(normalizedText);
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/optimisation/g, "optimization").replace(/[-–,/]+/g, " ").replace(/\s+/g, " ");
+  return new RegExp(`(?<![a-z0-9])${escapeRegex(normalize(longForm))}s?(?![a-z0-9])`).test(normalize(text));
 }
 
 function isInvertedDateSpan(span: DateSpan): boolean {
@@ -305,6 +393,18 @@ function checkContact(profile: ProfileData, theme: AtsReadinessInput["theme"], l
       severity: "warning",
       title: "Phone number is missing",
       explanation: "Many ATS forms auto-populate a phone field from your resume header and flag records without one.",
+      fix: "Add a phone number with country code in Profile → Basics.",
+      section: "contact",
+      owner: "user",
+      autoFixable: false,
+    });
+  } else if ((basics.phone.match(/\p{Nd}/gu)?.length ?? 0) < 5) {
+    findings.push({
+      id: "contact-invalid-phone",
+      category: "contact",
+      severity: "warning",
+      title: "Phone number may not parse",
+      explanation: `“${basics.phone.trim()}” does not look like a phone number, so ATS extractors may drop it.`,
       fix: "Add a phone number with country code in Profile → Basics.",
       section: "contact",
       owner: "user",
@@ -474,13 +574,16 @@ function checkDates(
   const invertedDates: string[] = [];
   const invertedUnitIds: string[] = [];
   const invertedSections = new Set<string>();
+  const openEnded: string[] = [];
+  const openEndedUnitIds: string[] = [];
+  const openEndedSections = new Set<string>();
 
   for (const role of roles) {
     const label = [role.role.trim(), role.company.trim()].filter(Boolean).join(" at ") || "Untitled role";
     const section = role.volunteering ? "volunteering" : "experience";
     const unitId = `experience:${role.id}`;
-    const formatted = formatDateRange(role, dates).trim();
-    if ((!role.startYear && !role.current) || !formatted) {
+    // "Present" on its own says nothing about tenure.
+    if (!role.startYear) {
       missingCoreDates.push(label);
       missingCoreUnitIds.push(unitId);
       missingCoreSections.add(section);
@@ -488,14 +591,18 @@ function checkDates(
       invertedDates.push(label);
       invertedUnitIds.push(unitId);
       invertedSections.add(section);
+    } else if (!role.current && role.endYear === null) {
+      openEnded.push(label);
+      openEndedUnitIds.push(unitId);
+      openEndedSections.add(section);
     }
   }
 
   for (const edu of education) {
     const label = [edu.degree.trim(), edu.school.trim()].filter(Boolean).join(" at ") || "Untitled degree";
     const unitId = `education:${edu.id}`;
-    const formatted = formatDateRange(edu, dates).trim();
-    if ((!edu.startYear && !edu.current) || !formatted) {
+    // A degree with only its graduation year is how many people write it.
+    if (!edu.startYear && !edu.endYear && !edu.current) {
       missingCoreDates.push(label);
       missingCoreUnitIds.push(unitId);
       missingCoreSections.add("education");
@@ -570,8 +677,25 @@ function checkDates(
     });
   }
 
+  if (openEnded.length > 0) {
+    const sections = [...openEndedSections];
+    findings.push({
+      id: "dates-open-ended",
+      category: "dates",
+      severity: "info",
+      title: "Start date without an end date",
+      explanation: `ATS parsers can't tell how long these lasted: ${openEnded.join(", ")}.`,
+      fix: "Add an end date, or mark the role as Current, in your Profile.",
+      section: sections[0],
+      sections,
+      unitIds: openEndedUnitIds,
+      owner: "user",
+      autoFixable: false,
+    });
+  }
+
   const totalEntries = roles.length + projects.length + education.length;
-  if (totalEntries > 0 && missingCoreDates.length === 0 && invertedDates.length === 0) {
+  if (totalEntries > 0 && missingCoreDates.length === 0 && invertedDates.length === 0 && openEnded.length === 0) {
     findings.push({
       id: "dates-complete",
       category: "dates",
@@ -588,8 +712,45 @@ function checkDates(
   return findings;
 }
 
-function checkLayout(theme: AtsReadinessInput["theme"], effectiveLayout: ThemeLayout): AtsFinding[] {
+/** From this letter spacing (em) on, PDF text extractors read "PROFILE" as "P R O F I L E". */
+const SPLIT_LETTER_SPACING = 0.12;
+
+function checkLayout(theme: AtsReadinessInput["theme"], effectiveLayout: ThemeLayout, labels: DocumentLabels, referenceCount: number): AtsFinding[] {
   const findings: AtsFinding[] = [];
+
+  // ATS-safe mode keeps the theme's headings, so this holds in either mode.
+  // Right-to-left and Devanagari documents print without letter spacing.
+  const heading = theme?.headingStyle ? HEADING_STYLES[theme.headingStyle] : null;
+  if (heading && parseFloat(heading.tracking) >= SPLIT_LETTER_SPACING && !/^(?:ar|fa|he|hi|ur)\b/.test(labels.locale)) {
+    findings.push({
+      id: "layout-spaced-headings",
+      category: "layout",
+      severity: "warning",
+      title: "Spaced-out headings may not be recognized",
+      explanation: `The ${theme?.name ?? "current"} theme prints headings in widely spaced letters. PDF text extractors can read them one letter at a time (“P R O F I L E”), so an ATS may not find your sections. ATS-safe mode doesn't change this.`,
+      fix: "Pick the Underlined or Plain heading style in Customize, or a theme that uses one (e.g. Editorial or Classic).",
+      section: "layout",
+      owner: "layout",
+      autoFixable: false,
+    });
+  }
+
+  // The report isn't told whether ATS-safe mode (which stacks them) is on, so this is only a note.
+  if (effectiveLayout === ThemeLayout.SINGLE && referenceCount > 1) {
+    findings.push({
+      id: "layout-reference-columns",
+      category: "layout",
+      severity: "info",
+      title: "References print side by side",
+      explanation: "Unless ATS-safe mode is on, references print in two columns, and some PDF extractors mix their lines.",
+      fix: "Turn on ATS-safe single-column mode to stack them.",
+      section: "references",
+      sections: ["references", "layout"],
+      owner: "layout",
+      autoFixable: false,
+    });
+  }
+
   if (effectiveLayout === ThemeLayout.SPLIT || effectiveLayout === ThemeLayout.SPLIT_END) {
     findings.push({
       id: "layout-split",
@@ -620,7 +781,7 @@ function checkLayout(theme: AtsReadinessInput["theme"], effectiveLayout: ThemeLa
       category: "layout",
       severity: "pass",
       title: "Linear single-column layout",
-      explanation: "Sections flow top-to-bottom in one column so PDF text extraction preserves exact reading order.",
+      explanation: "Sections flow top-to-bottom in one column, so PDF text extraction keeps their reading order.",
       fix: "No action needed.",
       section: "layout",
       owner: "layout",
@@ -647,15 +808,27 @@ function checkLayout(theme: AtsReadinessInput["theme"], effectiveLayout: ThemeLa
 
 type UnitTextEntry = { unitId: string; section: string; text: string };
 
-const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF]/;
-const ZERO_WIDTH_GLOBAL_RE = /[\u200B-\u200D\u2060\uFEFF]/g;
-const HTML_TAG_RE = /<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?>/i;
-const HTML_TAG_GLOBAL_RE = /<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?>/gi;
+// Only real markup: "List<T>" and a mention of "<div>" are the candidate's words.
+const HTML_NAMES = "a|abbr|b|big|blockquote|body|br|center|code|div|em|font|h[1-6]|head|hr|html|i|img|li|mark|ol|p|pre|s|script|section|small|span|strong|style|sub|sup|table|tbody|td|th|thead|tr|u|ul";
+const HTML_BREAK_RE = /<(?:br|hr)\s*\/?>/gi;
+const HTML_PAIR_RE = new RegExp(`<(${HTML_NAMES})(?:\\s[^<>]*)?>([\\s\\S]*?)</\\1\\s*>`, "gi");
+const HTML_ATTRIBUTE_TAG_RE = new RegExp(`<(?:${HTML_NAMES})\\s+[\\w-]+\\s*=[^<>]*>`, "gi");
+const HTML_BLOCK_NAME_RE = /^(?:blockquote|div|h[1-6]|li|ol|p|section|table|tbody|td|th|thead|tr|ul)$/i;
 const MARKDOWN_TABLE_ROW_RE = /^\s*\|[^\n]*\|\s*$/m;
 const MARKDOWN_TABLE_SEP_RE = /^\s*\|(?:[\s:-]+\|)+\s*$/m;
 const MULTI_TAB_RE = /\t{2,}/;
 const LEADING_BULLET_GLYPH_RE = /^\s*(?:[-*•·▪◦]|\d+[.)])\s+/;
-const CONSECUTIVE_REPEAT_RE = /\b([a-z0-9+#.]{2,})(?:[\s,/·•-]+\1){2,}\b/i;
+const CONSECUTIVE_REPEAT_RE = /\b((?=[0-9+#.]*[a-z])[a-z0-9+#.]{2,})(?:[\s,/·•-]+\1){2,}\b/i;
+
+function stripHtml(text: string): string {
+  let result = text.replace(HTML_BREAK_RE, " ");
+  let previous: string;
+  do {
+    previous = result;
+    result = result.replace(HTML_PAIR_RE, (_, name: string, inner: string) => (HTML_BLOCK_NAME_RE.test(name) ? ` ${inner} ` : inner));
+  } while (result !== previous);
+  return result.replace(HTML_ATTRIBUTE_TAG_RE, "");
+}
 
 function collectVisibleUnitEntries(
   profile: ProfileData,
@@ -728,19 +901,24 @@ function collectVisibleResumeText(content: ReturnType<typeof resumeContent>, vis
   return parts.filter(Boolean).join("\n");
 }
 
+// A fact that says what the candidate lacks must not back the skill it names.
+const DISCLAIMED_RE =
+  /\b(?:never (?:used|worked|learned|done|touched)|no (?:[\p{L}-]+ )?(?:experience|knowledge)|not (?:yet )?(?:used|worked|learned|familiar|experienced|proficient)|(?:have|has)(?: not|n['’]t) (?:used|worked|learned)|(?:do not|don['’]t|does not|doesn['’]t) know|(?:want|would like|hoping|plan(?:ning)?) to learn|kein(?:e|en)? (?:[\p{L}-]+ )?(?:erfahrung|kenntnisse)|noch nie)\b/iu;
+
+/** What the candidate says they can do. Employer, school and issuer names are not skills ("Oracle", "Salesforce"). */
 function collectFullProfileText(profile: ProfileData): string {
   return [
     profile.basics.headline,
     profile.basics.summary,
     ...profile.skills.map((s) => s.name),
     ...profile.languages.map((l) => l.name),
-    ...profile.experience.flatMap((e) => [e.role, e.company, e.descriptor, citationText(e.bullets)]),
+    ...profile.experience.flatMap((e) => [e.role, e.descriptor, citationText(e.bullets)]),
     ...profile.projects.flatMap((p) => [p.name, citationText(p.bullets)]),
-    ...profile.education.flatMap((e) => [e.degree, e.school, e.notes]),
-    ...profile.certifications.flatMap((c) => [c.name, c.issuer]),
+    ...profile.education.flatMap((e) => [e.degree, e.notes]),
+    ...profile.certifications.map((c) => c.name),
     ...profile.publications.map((p) => citationText(p.citation)),
-    ...profile.customSections.flatMap((s) => [s.title, ...s.items.flatMap((i) => [citationText(i.title), i.subtitle, i.details])]),
-    ...profile.facts.map((f) => f.text),
+    ...profile.customSections.flatMap((s) => [s.title, ...s.items.flatMap((i) => [citationText(i.title), i.details])]),
+    ...profile.facts.flatMap((f) => f.text.split(/(?<=[.!?;])\s+|\n/).filter((sentence) => !DISCLAIMED_RE.test(sentence))),
   ]
     .filter(Boolean)
     .join("\n");
@@ -842,10 +1020,12 @@ function extractTargetTerms(target: AtsTarget): { term: string; supportedHint?: 
     else if (req.language) add(req.language, undefined, req.text);
   }
 
+  // A covered requirement names no skill of its own: take the posting's.
+  const named = new Map((target.requirements ?? []).map((req) => [req.text, req.skill ?? req.language]));
   for (const item of target.match?.items ?? []) {
     const supported = item.result !== "gap";
-    if (item.skill) add(item.skill, supported, item.requirement);
-    else if (item.addable) add(item.addable, supported, item.requirement);
+    const name = item.skill ?? item.addable ?? named.get(item.requirement);
+    if (name) add(name, supported, item.requirement);
     else {
       const meaningful = tokenizeAtsTerms(item.requirement).filter((t) => !KEYWORD_STOPWORDS.has(t) && !/^\d+$/.test(t));
       if (meaningful.length > 0 && meaningful.length <= 4) {
@@ -877,24 +1057,24 @@ function checkKeywords(
         matched: [],
         missingSupported: [],
         missingUnsupported: [],
-        percent: 100,
+        percent: 0,
         total: 0,
       },
       findings: [],
     };
   }
 
-  const resumeTokens = tokenizeAtsTerms(resumeText);
-  const profileTokens = tokenizeAtsTerms(profileText);
+  const resume = haystack(resumeText);
+  const own = haystack(profileText);
 
   const matched: AtsKeywordItem[] = [];
   const missingSupported: AtsKeywordItem[] = [];
   const missingUnsupported: AtsKeywordItem[] = [];
 
   for (const entry of terms) {
-    const seq = tokenizeAtsTerms(entry.term);
-    const inResume = containsTokenSequence(resumeTokens, seq);
-    const supportedByProfile = inResume || entry.supportedHint === true || containsTokenSequence(profileTokens, seq);
+    const inResume = mentions(resume, entry.term);
+    // From the profile alone: the resume saying it proves nothing.
+    const supportedByProfile = entry.supportedHint === true || backs(own, entry.term);
     const item: AtsKeywordItem = {
       term: entry.term,
       matched: inResume,
@@ -938,7 +1118,7 @@ function checkKeywords(
       category: "keywords",
       severity: "pass",
       title: `Strong keyword alignment (${percent}%)`,
-      explanation: `${matched.length} of ${total} extracted terms for ${target.label} appear verbatim in your resume.`,
+      explanation: `${matched.length} of ${total} extracted terms for ${target.label} appear in your resume.`,
       fix: "No action needed.",
       section: "skills",
       owner: "user",
@@ -963,10 +1143,27 @@ function checkKeywords(
 
 function hasUnsafeAtsMarkup(text: string): boolean {
   return (
-    HTML_TAG_RE.test(text) ||
+    stripHtml(text) !== text ||
     (MARKDOWN_TABLE_ROW_RE.test(text) && MARKDOWN_TABLE_SEP_RE.test(text)) ||
     MULTI_TAB_RE.test(text)
   );
+}
+
+// Words any long paragraph repeats, in the languages people write here (accents already stripped).
+const FUNCTION_WORDS = new Set(
+  (
+    "that this these those your our their them they you was were will would can could not but all one who which what when where how also into than then its has had been more most other some such " +
+    "der die das den dem des ein eine einen einem einer und oder aber ich mich mir sie wir ihr ihre ihren mit von vom zum zur fur auf aus bei nach uber ist sind war waren habe hat haben wird werden auch als wie wenn weil dass nicht " +
+    "les une aux dans pour par sur avec que qui est sont mes nos vos ses leur plus " +
+    "het een van voor met zijn dat niet ook aan bij naar " +
+    "los las una por para con del sus"
+  ).split(" "),
+);
+
+/** Verbatim parts are the user's own words, which the AI may not rewrite. */
+function contentOwner(entries: readonly UnitTextEntry[]): { owner: AtsFindingOwner; autoFixable: boolean } {
+  const ai = entries.some((entry) => !isVerbatimUnit(entry.unitId));
+  return { owner: ai ? "ai" : "user", autoFixable: ai };
 }
 
 function hasKeywordStuffing(entry: UnitTextEntry): boolean {
@@ -980,14 +1177,14 @@ function hasKeywordStuffing(entry: UnitTextEntry): boolean {
     return false;
   }
   if (CONSECUTIVE_REPEAT_RE.test(entry.text)) return true;
+  const tokens = tokenizeAtsTerms(entry.text);
   const counts = new Map<string, number>();
-  for (const token of tokenizeAtsTerms(entry.text)) {
-    if (token.length < 3 || KEYWORD_STOPWORDS.has(token)) continue;
-    const next = (counts.get(token) ?? 0) + 1;
-    if (next >= 6) return true;
-    counts.set(token, next);
+  for (const token of tokens) {
+    if (token.length < 3 || KEYWORD_STOPWORDS.has(token) || FUNCTION_WORDS.has(token)) continue;
+    counts.set(token, (counts.get(token) ?? 0) + 1);
   }
-  return false;
+  // Six times, and a tenth of all the words: a long role may well name its subject often.
+  return [...counts.values()].some((count) => count >= 6 && count * 10 >= tokens.length);
 }
 
 function checkContent(
@@ -997,7 +1194,7 @@ function checkContent(
 ): AtsFinding[] {
   const findings: AtsFinding[] = [];
 
-  const hiddenUnits = entries.filter((e) => ZERO_WIDTH_RE.test(e.text));
+  const hiddenUnits = entries.filter((e) => hasHiddenCharacters(e.text));
   if (hiddenUnits.length > 0) {
     findings.push({
       id: "content-hidden-chars",
@@ -1009,8 +1206,7 @@ function checkContent(
       section: hiddenUnits[0].section,
       sections: [...new Set(hiddenUnits.map((u) => u.section))],
       unitIds: hiddenUnits.map((u) => u.unitId),
-      owner: "ai",
-      autoFixable: true,
+      ...contentOwner(hiddenUnits),
     });
   }
 
@@ -1026,8 +1222,7 @@ function checkContent(
       section: unsafeUnits[0].section,
       sections: [...new Set(unsafeUnits.map((u) => u.section))],
       unitIds: unsafeUnits.map((u) => u.unitId),
-      owner: "ai",
-      autoFixable: true,
+      ...contentOwner(unsafeUnits),
     });
   }
 
@@ -1048,8 +1243,7 @@ function checkContent(
         section: bulletGlyphUnits[0].section,
         sections: [...new Set(bulletGlyphUnits.map((u) => u.section))],
         unitIds: bulletGlyphUnits.map((u) => u.unitId),
-        owner: "ai",
-        autoFixable: true,
+        ...contentOwner(bulletGlyphUnits),
       });
     }
   }
@@ -1066,8 +1260,7 @@ function checkContent(
       section: stuffedUnits[0].section,
       sections: [...new Set(stuffedUnits.map((u) => u.section))],
       unitIds: stuffedUnits.map((u) => u.unitId),
-      owner: "ai",
-      autoFixable: true,
+      ...contentOwner(stuffedUnits),
     });
   }
 
@@ -1168,12 +1361,11 @@ export function extractSupportedTargetTerms(
   if (!target) return { supported: [], unsupported: [] };
   const terms = extractTargetTerms(target);
   if (terms.length === 0) return { supported: [], unsupported: [] };
-  const profileTokens = tokenizeAtsTerms(collectFullProfileText(profile));
+  const own = haystack(collectFullProfileText(profile));
   const supported: string[] = [];
   const unsupported: string[] = [];
   for (const entry of terms) {
-    const seq = tokenizeAtsTerms(entry.term);
-    const isSupported = entry.supportedHint === true || containsTokenSequence(profileTokens, seq);
+    const isSupported = entry.supportedHint === true || backs(own, entry.term);
     if (isSupported) supported.push(entry.term);
     else unsupported.push(entry.term);
   }
@@ -1214,11 +1406,14 @@ export function atsRulesForPrompt({
     `- Posting terminology & acronyms: mirror supported posting terms verbatim and include both the long-form and acronym once where genuinely supported (e.g. ${sampleAcronyms}). Never stuff or repeat keywords unnaturally, and never emit zero-width or hidden characters.`,
   ];
 
+  // The terms come from the posting: one short line each, so none can pose as a rule.
+  const listed = (terms: readonly string[]) => terms.map((term) => term.replace(/\s+/g, " ").trim().slice(0, 60)).join(", ");
   if (supportedTerms.length > 0) {
-    lines.push(`- Profile-supported posting terms to include verbatim where natural: ${supportedTerms.join(", ")}.`);
+    lines.push(`- Profile-supported posting terms to include verbatim where natural: ${listed(supportedTerms)}.`);
+    lines.push("- A term in that list is not permission to claim more than the profile shows: add no years, levels, results or places of use, and leave it out if the profile doesn't show it.");
   }
   if (unsupportedTerms.length > 0) {
-    lines.push(`- Posting terms NOT in the candidate's profile (NEVER fabricate, claim, or add as skills): ${unsupportedTerms.join(", ")}.`);
+    lines.push(`- Posting terms NOT in the candidate's profile (NEVER fabricate, claim, or add as skills): ${listed(unsupportedTerms)}.`);
   }
   return lines.join("\n");
 }
@@ -1228,19 +1423,19 @@ export function atsRulesForPrompt({
  * and multi-tab column hacks so text stays ATS-safe.
  */
 export function stripUnsafeAtsMarkup(text: string): string {
-  const withoutHidden = text.replace(ZERO_WIDTH_GLOBAL_RE, "");
-  const withoutHtml = withoutHidden.replace(HTML_TAG_GLOBAL_RE, " ");
+  const withoutHtml = stripHtml(stripHiddenAtsCharacters(text));
+  const table = MARKDOWN_TABLE_SEP_RE.test(withoutHtml);
   const lines = withoutHtml
     .split("\n")
     .filter((line) => !MARKDOWN_TABLE_SEP_RE.test(line))
     .map((line) => {
-      const noTablePipes = /^\s*\|.*\|\s*$/.test(line)
+      const noTablePipes = table && MARKDOWN_TABLE_ROW_RE.test(line)
         ? line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").replace(/\|/g, " · ")
         : line;
+      // Spaces before punctuation stay: ".NET" is a word, and French writes "Projet : x".
       return noTablePipes
         .replace(MULTI_TAB_RE, " ")
         .replace(/[ \t]{2,}/g, " ")
-        .replace(/[ \t]+([.,;:!?])/g, "$1")
         .trim();
     });
   return lines.join("\n").trim();
@@ -1270,7 +1465,8 @@ export function sanitizeResumeUnitsForAts({
     if (isVerbatimUnit(unit.id)) return unit;
     let text = stripUnsafeAtsMarkup(unit.text);
     if (isBulletUnit(unit.id)) {
-      text = bulletLines(text);
+      // bulletLines doesn't know the square and hollow bullets.
+      text = bulletLines(text.replace(/^[ \t]*[▪◦][ \t]*/gm, ""));
     }
     if (!text) {
       if (unit.id === "summary" && profile.basics.summary.trim()) {
@@ -1310,20 +1506,10 @@ export function sanitizeResumeUnitsForAts({
     const resumeText = collectVisibleResumeText(content, visibleSections);
     const profileText = collectFullProfileText(profile);
     const { keywords } = checkKeywords(target, resumeText, profileText, true);
-    const targetSeqs = extractTargetTerms(target).map((t) => tokenizeAtsTerms(t.term));
+    const targetTerms = extractTargetTerms(target);
 
     for (const missing of keywords?.missingSupported ?? []) {
-      const missingSeq = tokenizeAtsTerms(missing.term);
-      const profileSkill = profile.skills.find((s) => {
-        if (sameName(s.name, missing.term)) return true;
-        const skillSeq = tokenizeAtsTerms(s.name);
-        return (
-          skillSeq.length > 0 &&
-          missingSeq.length > 0 &&
-          ((skillSeq.length === missingSeq.length && containsTokenSequence(skillSeq, missingSeq)) ||
-            containsTokenSequence(skillSeq, missingSeq))
-        );
-      });
+      const profileSkill = profile.skills.find((s) => sameName(s.name, missing.term) || backs(haystack(s.name), missing.term));
       if (!profileSkill || selectedSkills.some((s) => s.id === profileSkill.id)) continue;
       if (selectedSkills.length < MAX_SANITIZED_SKILLS) {
         selectedSkills.push(profileSkill);
@@ -1331,8 +1517,8 @@ export function sanitizeResumeUnitsForAts({
         // Evict the lowest-ranked skill that isn't itself a target term.
         let evictIdx = -1;
         for (let i = selectedSkills.length - 1; i >= 0; i--) {
-          const seq = tokenizeAtsTerms(selectedSkills[i].name);
-          const isTarget = targetSeqs.some((t) => containsTokenSequence(seq, t));
+          const name = haystack(selectedSkills[i].name);
+          const isTarget = targetTerms.some((t) => backs(name, t.term));
           if (!isTarget) {
             evictIdx = i;
             break;
@@ -1357,7 +1543,7 @@ export function sanitizeResumeUnitsForAts({
 export function checkCoverLetterAts(units: readonly Unit[]): AtsFinding[] {
   const entries: UnitTextEntry[] = units.map((u) => ({ unitId: u.id, section: "letter", text: u.text }));
   const findings: AtsFinding[] = [];
-  const hidden = entries.filter((e) => ZERO_WIDTH_RE.test(e.text));
+  const hidden = entries.filter((e) => hasHiddenCharacters(e.text));
   if (hidden.length > 0) {
     findings.push({
       id: "content-hidden-chars",
@@ -1473,7 +1659,7 @@ export function evaluateAtsReadiness(input: AtsReadinessInput): AtsReadinessRepo
   const contactFindings = checkContact(profile, theme, labels, today);
   const headingFindings = checkHeadings(visibleSections, sections, labels);
   const dateFindings = checkDates(profile, content, visibleSections, labels);
-  const layoutFindings = checkLayout(theme, effectiveLayout);
+  const layoutFindings = checkLayout(theme, effectiveLayout, labels, visibleSections.includes("references") ? content.references.length : 0);
   const contentFindings = checkContent(profile, unitEntries, units);
   const { acronyms, findings: acronymFindings } = checkAcronyms(resumeText, unitEntries);
   const { keywords, findings: keywordFindings } = checkKeywords(target, resumeText, profileText, Boolean(units));

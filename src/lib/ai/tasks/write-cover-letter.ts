@@ -177,7 +177,7 @@ export const writeCoverLetter: Task<CoverLetterInput, Unit[]> = async (provider,
 
   return {
     // The recipient and greeting aren't claims about the candidate: only the paragraphs are checked.
-    data: options.strict ? guardUnits(current.units, guardSources(profile, extracted, posting, facts)).map((unit) => (isFrameUnit(unit.id) ? current.units.find((entry) => entry.id === unit.id)! : unit)) : current.units,
+    data: options.strict ? guardUnits(current.units, guardSources(profile, extracted, posting, facts, { correspondence: true })).map((unit) => (isFrameUnit(unit.id) ? current.units.find((entry) => entry.id === unit.id)! : unit)) : current.units,
     promptVersion: WRITE_COVER_LETTER_VERSION,
   };
 };

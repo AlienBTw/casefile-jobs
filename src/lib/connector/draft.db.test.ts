@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoResumeUnits } from "@/lib/demo-profile";
 import { readPostingJob } from "@/lib/jobs/read-posting";
 import { startJob } from "@/lib/jobs/runner";
+import { sharedResumeFor } from "@/lib/jobs/tailor-group-resume";
 import { writeDocumentsJob } from "@/lib/jobs/write-documents";
 import { saveSettings } from "@/lib/settings-data";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID } from "@/test/db";
@@ -45,15 +46,19 @@ vi.mock("@/lib/jobs/write-documents", async () => {
   const { demoLetterUnits, demoResumeUnits } = await import("@/lib/demo-profile");
   return {
     writeDocumentsJob: {
-      run: vi.fn(async () => ({
-        resume: demoResumeUnits(),
-        resumeWith: "tailor-resume@6",
+      run: vi.fn(async ({ write }: { write: string }) => ({
+        // A resume that wasn't asked for comes back empty, as the real writer's does.
+        resume: write === "letter" ? [] : demoResumeUnits(),
+        resumeWith: write === "letter" ? "" : "tailor-resume@6",
         letter: [...demoLetterUnits(), { id: "sign-off", label: "Sign-off", text: "Warm regards," }],
         letterWith: "write-cover-letter@5",
       })),
     },
   };
 });
+
+// Which group fits is the grouping's own tests' business.
+vi.mock("@/lib/jobs/tailor-group-resume", () => ({ sharedResumeFor: vi.fn(async () => null) }));
 
 const prisma = () => db.client!;
 
@@ -91,6 +96,28 @@ describe("a draft asked for from Claude chat (#221)", () => {
     // A retry finds the application it made rather than making a second.
     expect(await connectorDraftJob.run(input, context)).toEqual({ applicationId });
     expect(await prisma().application.count()).toBe(1);
+  });
+
+  it("shares a similar group's resume and writes only the letter, unless a note asks for its own", async () => {
+    await prisma().groupResume.create({ data: { id: "shared", name: "Product Designer", profileId: TEST_PROFILE_ID, units: demoResumeUnits() } });
+    const run = async (note: string) => {
+      const job = await prisma().job.create({ data: { type: "connector-draft", status: "RUNNING", input: {} } });
+      const { applicationId } = await connectorDraftJob.run(
+        { posting: "Product Designer at Acme", postingUrl: "", note, postingId: null, profileId: TEST_PROFILE_ID, familyId: null },
+        { id: job.id, step: async () => {}, signal: new AbortController().signal },
+      );
+      return prisma().application.findUniqueOrThrow({ where: { id: applicationId }, include: { documents: true } });
+    };
+    vi.mocked(sharedResumeFor).mockResolvedValueOnce("shared");
+
+    const grouped = await run("");
+    expect(grouped.groupResumeId).toBe("shared");
+    expect(grouped.documents.map((document) => document.kind)).toEqual(["COVER_LETTER"]);
+    expect(vi.mocked(writeDocumentsJob.run)).toHaveBeenLastCalledWith(expect.objectContaining({ write: "letter" }), expect.anything());
+
+    const own = await run("Stress Figma");
+    expect(own.groupResumeId).toBeNull();
+    expect(vi.mocked(sharedResumeFor)).toHaveBeenCalledTimes(1);
   });
 
   it("writes it from the profile asked for, and does not substitute another when that one is gone", async () => {

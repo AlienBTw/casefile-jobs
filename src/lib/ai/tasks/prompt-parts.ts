@@ -1,6 +1,6 @@
 import type { Creativity } from "@/generated/prisma/enums";
 import type { Extracted, Match } from "@/lib/application-data";
-import { atsRulesForPrompt, extractSupportedTargetTerms, stripUnsafeAtsMarkup, type AtsTarget } from "@/lib/ats-readiness";
+import { atsRulesForPrompt, extractSupportedTargetTerms, stripHiddenAtsCharacters, stripUnsafeAtsMarkup, type AtsTarget } from "@/lib/ats-readiness";
 import { citationText } from "@/lib/citation";
 import { DEFAULT_DOCUMENT_LANGUAGE, POSTING_LANGUAGE_SETTING, resolveDocumentLanguage } from "@/lib/document-language";
 import { factTexts, formatDateRange, formatMonthYear, languageLevelLabel, resumeCertifications, resumeCustomSections, resumePublications, type ProfileData } from "@/lib/profile";
@@ -197,7 +197,7 @@ export const ATS_TERMINOLOGY_RULE =
 
 /** Strips invisible zero-width stealth characters that must never appear in tailored output. */
 export function stripHiddenCharacters(text: string): string {
-  return text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
+  return stripHiddenAtsCharacters(text);
 }
 
 /** House style for everything the model writes. */

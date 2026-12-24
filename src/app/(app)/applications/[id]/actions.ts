@@ -13,7 +13,7 @@ import { loadDocuments, readJson } from "@/lib/application-documents";
 import { WRITTEN_EMAIL_UNITS } from "@/lib/application-email";
 import { documentLabels } from "@/lib/document-labels";
 import { frozenCopySchema, frozenProfile, readFrozenCopy, withSectionFromProfile } from "@/lib/frozen-copy";
-import { assignApplicationToGroup, createGroupResume, leaveGroupResume, saveGroupVersion } from "@/lib/group-resumes";
+import { assignApplicationToGroup, createGroupResume, leaveGroupResume, rejoinGroupResume, saveGroupVersion } from "@/lib/group-resumes";
 import { updateDocuments } from "@/lib/document-units";
 import { DOCUMENT_LABELS } from "@/lib/file-name";
 import { syncInterviewToCalendar } from "@/lib/google/availability";
@@ -1125,6 +1125,15 @@ export const leaveGroup = action(z.object({ id: z.string().min(1) }), async ({ i
   revalidatePath("/applications");
   revalidatePath("/groups");
   return result;
+});
+
+/** Undo of leaving it: back into the group, unless its copy was edited since. */
+export const rejoinGroup = action(z.object({ id: z.string().min(1), groupResumeId: z.string().min(1) }), async ({ id, groupResumeId }) => {
+  await rejoinGroupResume(id, groupResumeId);
+  refresh(id);
+  revalidatePath("/applications");
+  revalidatePath("/groups");
+  return null;
 });
 
 /** Assigns a draft application to an existing group resume. */

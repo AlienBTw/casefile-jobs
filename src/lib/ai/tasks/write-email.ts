@@ -110,7 +110,7 @@ export const writeEmail: Task<EmailInput, Unit[]> = async (provider, { profile, 
   const [to, ...written] = emailUnits({ to: recipient(answer.contactName, answer.contactEmail, posting), subject: oneLine(answer.subject), body });
   return {
     // The recipient comes from the posting; the subject and message are checked like the letter's paragraphs.
-    data: [to, ...(options.strict ? guardUnits(written, guardSources(profile, extracted, posting, facts)) : written)],
+    data: [to, ...(options.strict ? guardUnits(written, guardSources(profile, extracted, posting, facts, { correspondence: true, recipient: to.text })) : written)],
     promptVersion: WRITE_EMAIL_VERSION,
   };
 };
@@ -121,9 +121,15 @@ export const writeEmail: Task<EmailInput, Unit[]> = async (provider, { profile, 
  */
 export function recipient(name: string | null, address: string | null, posting: string): string {
   const email = address?.trim().replace(/^mailto:/i, "") ?? "";
-  if (!isEmailAddress(email) || !posting.toLowerCase().includes(email.toLowerCase())) return "";
+  if (!isEmailAddress(email) || !givesAddress(posting, email)) return "";
   const who = oneLine(name ?? "").replace(/[<>"]/g, "");
   return who && who.toLowerCase() !== email.toLowerCase() ? `${who} <${email}>` : email;
+}
+
+/** Whether the posting has this very address, not one it's only a piece of ("doe@…" in "jane.doe@…"). */
+function givesAddress(posting: string, email: string): boolean {
+  const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9._%+-])${escaped}(?![a-z0-9-]|\\.[a-z0-9])`, "i").test(posting);
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();

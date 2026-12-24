@@ -297,7 +297,7 @@ function CheckThis({ facts }: { facts: string[] }) {
         >
           <p className="font-medium">Check this</p>
           <p className="text-muted">
-            I couldn&apos;t find {quoted} in your profile or the posting. If {facts.length === 1 ? "it isn't" : "they aren't"}{" "}
+            I couldn&apos;t find {quoted} in your profile. If {facts.length === 1 ? "it isn't" : "they aren't"}{" "}
             right, edit this part before you send it.
           </p>
         </Popover.Content>

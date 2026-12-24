@@ -7,13 +7,15 @@ import type { JobView } from "@/lib/jobs/runner";
 
 import { cancel } from "@/lib/jobs/actions";
 
-import { addGapSkill, addSentApplication, fetchPostingText, handOffToClaude, savePostingForLater, startReadingPosting, startScoringPosting, startWritingApplication } from "./actions";
+import { addGapSkill, addSentApplication, fetchPostingText, handOffToClaude, savePostingForLater, startReadingPosting, startScoringPosting, startWritingApplication, suggestGroup } from "./actions";
 import { NewApplication } from "./new-application";
 
 vi.mock("./actions", () => ({
   startReadingPosting: vi.fn(),
   startScoringPosting: vi.fn(),
   startWritingApplication: vi.fn(),
+  suggestGroup: vi.fn(),
+  keepOwnResume: vi.fn(),
   savePostingForLater: vi.fn(),
   addGapSkill: vi.fn(),
   fetchPostingText: vi.fn(),
@@ -686,6 +688,36 @@ describe("keeping the draft (E7-7)", () => {
     expect(startWritingApplication).toHaveBeenCalledWith(
       expect.objectContaining({ groupResumeId: "grp-1" }),
     );
+  });
+
+  it("joins a similar unsent group by default, says why, and lets it out in one click", async () => {
+    vi.mocked(startWritingApplication).mockResolvedValueOnce({ ok: true, data: "app-own" });
+    vi.mocked(suggestGroup).mockResolvedValue({
+      ok: true,
+      data: { id: "grp-1", name: "Junior AI Engineer", others: ["AI Engineer · Acme"], why: { reasons: ["Both ask for Python."], members: [], against: "profile" } },
+    });
+    const user = userEvent.setup();
+    const group = { id: "grp-1", name: "Junior AI Engineer", profileId: "p1", profileName: "AI", themeId: null, themeName: null, writtenWith: null, fitToPage: false, versionCount: 1, liveCount: 1, frozenCount: 0, companies: ["Acme"], updatedAt: "2026-11-24T10:00:00.000Z" };
+    render(<NewApplication {...props} profiles={[{ id: "p1", name: "AI" }]} defaultProfileId="p1" groupResumes={[group]} />);
+    await user.type(screen.getByLabelText("Job posting"), "Initech is hiring a Junior AI Engineer.");
+    await user.click(screen.getByRole("button", { name: "Read the posting" }));
+    emit({
+      status: "DONE",
+      result: {
+        extracted: { title: "Junior AI Engineer · Initech", company: "Initech", role: "Junior AI Engineer", location: null, mode: null, salary: null, deadline: null, requirements: [], asksForReferences: false, language: "English" },
+        extractedWith: "extract-posting@1",
+        match: { items: [] },
+        matchedWith: "match-requirements@1",
+      },
+    });
+
+    expect(await screen.findByText("Both ask for Python.")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Use a group resume" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Give Junior AI Engineer · Initech its own resume" }));
+    expect(screen.queryByText("Both ask for Python.")).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: /write/i })[0]);
+    expect(startWritingApplication).toHaveBeenCalledWith(expect.objectContaining({ ownResume: true }));
+    expect(vi.mocked(startWritingApplication).mock.calls[0][0]).not.toHaveProperty("groupResumeId");
   });
 });
 

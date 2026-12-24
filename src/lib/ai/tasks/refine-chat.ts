@@ -145,7 +145,9 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
 
   const newTone = answer.tone && answer.tone !== tone ? answer.tone : null;
   // The email's recipient counts too: its greeting names them, from the posting or typed in by the user.
-  const sources = options.strict ? guardSources(profile, extracted, [posting, emailParts(email).to].join("\n"), facts) : null;
+  // A resume may only name the company; a letter or email names the job it's about too.
+  const resumeSources = options.strict ? guardSources(profile, extracted, posting, facts) : null;
+  const letterSources = options.strict ? guardSources(profile, extracted, posting, facts, { correspondence: true, recipient: emailParts(email).to }) : null;
   const documents = { [DocumentKind.RESUME]: resume, [DocumentKind.COVER_LETTER]: letter, [DocumentKind.EMAIL]: email };
   // Only units that exist, each once; the text they replace is kept for Undo (APP-8).
   const edits = new Map<string, UnitEdit>();
@@ -156,9 +158,10 @@ export const refineChat: Task<RefineInput, Refinement> = async (provider, input,
       const text = unit && isBulletUnit(unit.id) ? bulletLines(cleaned) : cleaned;
       // A certification, publication or custom section stays as the candidate wrote it (#293, #218, #298).
       if (unit && text && text !== unit.text && !isVerbatimUnit(unit.id)) {
-        // E6-6: in strict mode, note what the profile and posting don't back.
+        // E6-6: in strict mode, note what the profile and the candidate's facts don't back.
         const checked = edit.document === DocumentKind.EMAIL ? unit.id !== "to" : unit.id !== SIGN_OFF_UNIT && !isFrameUnit(unit.id);
-        const unverified = sources && checked ? unverifiedFacts(text, sources) : [];
+        const sources = edit.document === DocumentKind.RESUME ? resumeSources : letterSources;
+        const unverified = sources && checked ? unverifiedFacts(text, sources, documents[edit.document].map((entry) => entry.text).join("\n")) : [];
         const serves = servedRequirements(edit.serves, requirements);
         edits.set(`${edit.document} ${unit.id}`, {
           document: edit.document,

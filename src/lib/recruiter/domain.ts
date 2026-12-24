@@ -139,7 +139,9 @@ function normaliseBrandTokens(text: string): string[] {
  * 1. Explicit user-supplied domain (trusted without brand match, still SSRF-checked)
  * 2. Non-platform posting URL host
  * 3. Non-freemail, non-platform email domains from the posting text
- * 4. Company slug + common TLDs (MUST pass `domainBelongsToCompany`)
+ * 4. Company slug + common TLDs
+ * All but the first MUST pass `domainBelongsToCompany`: an unlisted job board
+ * or agency hosts postings and prints its own addresses too.
  */
 export function rankCompanyDomainCandidates(input: {
   company: string;
@@ -166,9 +168,9 @@ export function rankCompanyDomainCandidates(input: {
     if (host && !isPlatformHost(host) && !isFreemailHost(host)) {
       const apex = apexDomainOf(host);
       if (apex && apex !== host && !isPlatformHost(apex) && !isFreemailHost(apex)) {
-        add(apex, "posting-url", false);
+        add(apex, "posting-url", true);
       }
-      add(host, "posting-url", false);
+      add(host, "posting-url", true);
     }
   }
 
@@ -177,7 +179,7 @@ export function rankCompanyDomainCandidates(input: {
     if (at < 0) continue;
     const host = cleanHost(email.slice(at + 1));
     if (host && !isFreemailHost(host) && !isPlatformHost(host)) {
-      add(host, "posting-email", false);
+      add(host, "posting-email", true);
     }
   }
 

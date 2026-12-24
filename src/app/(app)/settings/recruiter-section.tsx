@@ -14,8 +14,8 @@ import { saveRecruiterKey } from "./actions";
 import { SettingsSectionIntro } from "./settings-screen";
 
 /**
- * Settings → Recruiter contacts (Feature 5): optional BYOK keys for Hunter
- * and Apollo (stored encrypted, never exported) and a Forget all control.
+ * Settings → Recruiter contacts (Feature 5): an optional BYOK key for Hunter
+ * (stored encrypted, never exported) and a Forget all control.
  */
 export function RecruiterSection({
   initial,
@@ -49,7 +49,7 @@ export function RecruiterSection({
   return (
     <>
       <SettingsSectionIntro title="Recruiter contacts">
-        Optional API keys for looking up hiring contacts from an application&apos;s Job posting tab. Keys are encrypted at rest and never included in exports.
+        An optional Hunter API key for looking up hiring contacts from an application&apos;s Job posting tab. Keys are encrypted at rest and never included in exports.
       </SettingsSectionIntro>
 
       <Card className="flex flex-col gap-5 p-6">
@@ -60,20 +60,24 @@ export function RecruiterSection({
           getKey={{ href: "https://hunter.io/api-keys", text: "hunter.io" }}
           onSave={(change) => saveKey("hunter", change)}
         />
-        <KeyField
-          label="Apollo API key"
-          keyState={keys.apollo}
-          envName="APOLLO_API_KEY"
-          getKey={{ href: "https://developer.apollo.io/", text: "apollo.io" }}
-          onSave={(change) => saveKey("apollo", change)}
-        />
+        {/* Apollo is no longer used; a key saved earlier can still be removed. */}
+        {keys.apollo !== "none" && (
+          <div className="flex flex-col gap-1">
+            <p className="text-sm text-muted">
+              Your saved Apollo key isn&apos;t used: Apollo&apos;s search doesn&apos;t return email addresses, so it can&apos;t find contacts.
+            </p>
+            <Button variant="text" size="sm" className="self-start" onClick={() => void saveKey("apollo", { action: "clear" })}>
+              Remove Apollo key
+            </Button>
+          </div>
+        )}
       </Card>
 
       <Card className="flex flex-wrap items-center justify-between gap-4 p-6">
         <div className="flex flex-col gap-1">
           <h3 className="text-[15px] font-medium">Saved contacts: {savedCount}</h3>
           <p className="text-sm text-muted">
-            Published contacts found from postings, company websites, or your email services are saved here so you can reuse or forget them anytime.
+            Published contacts found from postings, company websites, or Hunter are saved here so you can reuse or forget them anytime.
           </p>
         </div>
         <Button

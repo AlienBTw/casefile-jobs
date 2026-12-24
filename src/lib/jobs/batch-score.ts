@@ -6,9 +6,10 @@ import { Prisma } from "@/generated/prisma/client";
 import { loadAiConfig } from "@/lib/ai/config";
 import { validateJson } from "@/lib/ai/provider";
 import { executeCloudPromptBatch, executeQueueBatch, failActiveBatch, markBatchCancelled, registerBatchController } from "@/lib/ai/batch/runner";
-import { supportsCloudBatchApi, type BatchPromptRequest } from "@/lib/ai/batch/types";
+import { safeBatchErrorMessage, supportsCloudBatchApi, type BatchPromptRequest } from "@/lib/ai/batch/types";
 import { buildScorePostingPrompt, factorsFrom, SCORE_POSTING_VERSION, scoreAnswerSchema } from "@/lib/ai/tasks/score-posting";
-import { fitFromAnswers } from "@/lib/fit";
+import { forgetAnswer, keptAnswer, unsavedAnswer, withDbRetry } from "@/lib/db-retry";
+import { fitFromAnswers, type PostingFit } from "@/lib/fit";
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, postingKey, type FoundPosting } from "@/lib/job-search/search";
 import { saveScore } from "@/lib/posting-scores";
@@ -23,6 +24,17 @@ const batchScoreItemInputSchema = z.object({
   posting: foundPostingSchema,
   profileId: z.string().min(1),
 });
+
+/** An item's score, kept from the AI's answer until it's saved. */
+type ScoredPosting = { posting: FoundPosting; profileId: string; fit: PostingFit; scoredWith: string };
+
+const itemAnswerKey = (itemId: string) => `batch-score:${itemId}`;
+
+/** Saves a score; gives the item's result. */
+async function saveFit({ posting, profileId, fit, scoredWith }: ScoredPosting): Promise<Prisma.InputJsonValue> {
+  await saveScore(posting, fit, scoredWith, profileId);
+  return { postingKey: postingKey(posting), profileId, score: fit.score };
+}
 
 export const batchScoreJob = defineJob({
   type: "batch-score",
@@ -49,16 +61,35 @@ export const batchScoreJob = defineJob({
         include: { items: { where: { status: { in: ["PENDING", "RUNNING"] } }, orderBy: { createdAt: "asc" } } },
       });
 
-      const items = batch.items.map((item) => ({
+      const parsed = batch.items.map((item) => ({
         id: item.id,
         itemKey: item.itemKey,
         customId: item.customId,
         data: batchScoreItemInputSchema.parse(item.input),
       }));
 
-      if (items.length === 0) {
+      if (parsed.length === 0) {
         const final = await prisma.aiBatch.findUniqueOrThrow({ where: { id: batchId } });
         return { batchId, status: final.status, succeeded: final.succeeded, failed: final.failed, total: final.total };
+      }
+
+      // A cloud answer that couldn't be saved last time is saved now, not submitted again.
+      // (The queue does the same from inside each item.)
+      const items: typeof parsed = [];
+      for (const item of parsed) {
+        const held = unsavedAnswer<ScoredPosting>(itemAnswerKey(item.id));
+        if (batch.mode !== "cloud_batch" || !held) {
+          items.push(item);
+          continue;
+        }
+        const where = { id: item.id };
+        try {
+          const result = await saveFit(held);
+          await withDbRetry(() => prisma.aiBatchItem.updateMany({ where, data: { status: "SUCCEEDED", result, error: null, finishedAt: new Date() } }));
+          forgetAnswer(itemAnswerKey(item.id));
+        } catch (error) {
+          await prisma.aiBatchItem.updateMany({ where, data: { status: "FAILED", error: safeBatchErrorMessage(error), finishedAt: new Date() } });
+        }
       }
 
       if (batch.mode === "cloud_batch") {
@@ -151,13 +182,20 @@ export const batchScoreJob = defineJob({
           step,
           onItemSuccess: async (itemKey, text) => {
             const ctx = prepared.get(itemKey);
-            if (!ctx) throw new Error("Missing prepared posting context.");
-            const validated = validateJson(text, scoreAnswerSchema);
-            if (!validated.ok) throw new Error(`Invalid JSON score response: ${validated.where}`);
-            const factors = factorsFrom(validated.data, ctx.lines);
-            const fit = fitFromAnswers(factors);
-            await saveScore(ctx.posting, fit, SCORE_POSTING_VERSION, ctx.profileId);
-            return { postingKey: postingKey(ctx.posting), profileId: ctx.profileId, score: fit.score } as Prisma.InputJsonValue;
+            const item = items.find((entry) => entry.itemKey === itemKey);
+            if (!ctx || !item) throw new Error("Missing prepared posting context.");
+            return saveFit(
+              await keptAnswer<ScoredPosting>(itemAnswerKey(item.id), async () => {
+                const validated = validateJson(text, scoreAnswerSchema);
+                if (!validated.ok) throw new Error(`Invalid JSON score response: ${validated.where}`);
+                const fit = fitFromAnswers(factorsFrom(validated.data, ctx.lines));
+                return { posting: ctx.posting, profileId: ctx.profileId, fit, scoredWith: SCORE_POSTING_VERSION };
+              }),
+            );
+          },
+          onItemSaved: (itemKey) => {
+            const item = items.find((entry) => entry.itemKey === itemKey);
+            if (item) forgetAnswer(itemAnswerKey(item.id));
           },
         });
       } else {
@@ -172,18 +210,22 @@ export const batchScoreJob = defineJob({
           signal: controller.signal,
           step,
           items,
-          processItem: async ({ data }, itemSignal) => {
-            const posting = await canonicalFoundPosting(data.posting);
-            const description = !posting.complete ? ((await fullText(posting)) ?? posting.description) : posting.description;
-            let profile = profileCache.get(data.profileId);
-            if (!profile) {
-              profile = await loadScoringProfile(data.profileId);
-              profileCache.set(data.profileId, profile);
-            }
-            const { data: fit, scoredWith } = await score({ ...posting, description }, profile, itemSignal);
-            await saveScore(posting, fit, scoredWith, data.profileId);
-            return { postingKey: postingKey(posting), profileId: data.profileId, score: fit.score } as Prisma.InputJsonValue;
-          },
+          processItem: async ({ id, data }, itemSignal) =>
+            // An answer that couldn't be saved last time is saved, not asked for again.
+            saveFit(
+              await keptAnswer<ScoredPosting>(itemAnswerKey(id), async () => {
+                const posting = await canonicalFoundPosting(data.posting);
+                const description = !posting.complete ? ((await fullText(posting)) ?? posting.description) : posting.description;
+                let profile = profileCache.get(data.profileId);
+                if (!profile) {
+                  profile = await loadScoringProfile(data.profileId);
+                  profileCache.set(data.profileId, profile);
+                }
+                const { data: fit, scoredWith } = await score({ ...posting, description }, profile, itemSignal);
+                return { posting, profileId: data.profileId, fit, scoredWith };
+              }),
+            ),
+          onItemSaved: (itemId) => forgetAnswer(itemAnswerKey(itemId)),
         });
       }
 

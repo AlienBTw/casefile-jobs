@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
+import { GroupMembers, GroupReasons, MemberWhyLines, removeWithUndo } from "@/components/group-why";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -12,20 +13,22 @@ import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import type { GroupResumeSummary } from "@/lib/group-resumes";
-import type { OfferGroupSuggestion } from "@/lib/posting-groups";
+import type { GroupResumeSummary, SharedGroup } from "@/lib/group-resumes";
+import { explainGroup, type OfferGroupSuggestion } from "@/lib/posting-groups";
 
-import { createGroup, deleteGroup, renameGroup } from "./actions";
+import { createGroup, deleteGroup, putBackInGroup, removeMemberFromGroup, renameGroup, setSuggestionMember } from "./actions";
 
 export type GroupsScreenProps = {
   groups: GroupResumeSummary[];
+  /** By group id: who shares its resume now, and why. */
+  shared?: Record<string, SharedGroup>;
   suggestions: OfferGroupSuggestion[];
   profiles: { id: string; name: string }[];
   defaultProfileId: string;
   seedApplications: { id: string; label: string; profileId: string | null }[];
 };
 
-export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, seedApplications }: GroupsScreenProps) {
+export function GroupsScreen({ groups, shared = {}, suggestions, profiles, defaultProfileId, seedApplications }: GroupsScreenProps) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -96,6 +99,24 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
     if (!res.ok) return;
     toast(`Created group “${suggestion.suggestedName}”.`);
     router.push(`/groups/${res.data.id}`);
+  };
+
+  const removeFromGroup = (groupResumeId: string, member: { id: string; label: string }) =>
+    void removeWithUndo({
+      remove: () => removeMemberFromGroup({ applicationId: member.id }),
+      undo: () => putBackInGroup({ groupResumeId, applicationId: member.id }),
+      message: `Removed ${member.label} — it kept its own editable copy.`,
+      changed: () => router.refresh(),
+    });
+
+  const removeFromSuggestion = (member: OfferGroupSuggestion["members"][number]) => {
+    const offer = { kind: member.kind, id: member.id };
+    void removeWithUndo({
+      remove: () => setSuggestionMember({ ...offer, out: true }),
+      undo: () => setSuggestionMember({ ...offer, out: false }),
+      message: `Removed ${[member.title, member.company].filter(Boolean).join(" · ")}. It gets a resume of its own from now on.`,
+      changed: () => router.refresh(),
+    });
   };
 
   return (
@@ -184,7 +205,7 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
                 <p className="font-medium">No resume groups yet</p>
               </div>
               <p className="max-w-[540px] text-sm text-muted">
-                Create a group when you are applying to similar roles across several companies. Edits to the shared resume apply to all unsent members; sent applications keep a frozen snapshot.
+                New drafts from similar listings are grouped automatically. You can also create a group yourself. Edits to the shared resume apply to all unsent members; sent applications keep a frozen snapshot.
               </p>
               <Button variant="secondary" onClick={() => setCreating(true)}>
                 <Plus size={14} aria-hidden="true" />
@@ -236,6 +257,12 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
                         <span>
                           {group.liveCount} live {group.liveCount === 1 ? "draft" : "drafts"}
                         </span>
+                        {Boolean(group.waitingCount) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{group.waitingCount} waiting for your review</span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span>
                           {group.frozenCount} frozen {group.frozenCount === 1 ? "snapshot" : "snapshots"}
@@ -253,6 +280,20 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
                           Companies: {group.companies.slice(0, 5).join(", ")}
                           {group.companies.length > 5 ? ` +${group.companies.length - 5} more` : ""}
                         </p>
+                      )}
+                      {shared[group.id] && shared[group.id].members.length > 0 && (
+                        <div className="flex flex-col gap-2 text-meta">
+                          <GroupReasons reasons={shared[group.id].why.reasons} />
+                          <GroupMembers
+                            why={shared[group.id].why}
+                            label={`Sharing “${group.name}”`}
+                            rows={shared[group.id].members.map((member) => ({
+                              id: member.id,
+                              label: member.label,
+                              onRemove: () => removeFromGroup(group.id, member),
+                            }))}
+                          />
+                        </div>
                       )}
                     </div>
 
@@ -292,11 +333,12 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
         </section>
 
         <section aria-labelledby="suggested-groups-heading" className="flex flex-col gap-4">
-          <div className="flex items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h2 id="suggested-groups-heading" className="font-serif text-section">
               Suggested groups across companies
             </h2>
-            <span className="text-meta text-muted">Suggestions only — nothing is assigned automatically</span>
+            {/* Automatic grouping is for new drafts; what's offered here waits for the click. */}
+            <span className="text-meta text-muted">These drafts and listings are left alone until you create the group</span>
           </div>
 
           {suggestions.length === 0 ? (
@@ -308,6 +350,7 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
               {suggestions.map((suggestion) => {
                 const profileName = severalProfiles ? profiles.find((p) => p.id === suggestion.profileId)?.name : "";
                 const busy = creatingSuggestionKey === suggestion.key;
+                const why = explainGroup(suggestion.members);
                 return (
                   <Card key={suggestion.key} className="flex flex-col gap-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -323,7 +366,9 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
                             </span>
                           )}
                         </div>
-                        <p className="text-meta text-muted">{suggestion.reason}</p>
+                        <div className="text-meta text-muted">
+                          <GroupReasons reasons={why.reasons} />
+                        </div>
                       </div>
                       <Button
                         size="sm"
@@ -336,15 +381,30 @@ export function GroupsScreen({ groups, suggestions, profiles, defaultProfileId, 
                       </Button>
                     </div>
 
-                    <ul className="flex flex-wrap gap-2">
+                    <ul aria-label={`Offers in ${suggestion.suggestedName}`} className="flex flex-col gap-2">
                       {suggestion.members.map((member) => (
                         <li
                           key={`${member.kind}-${member.id}`}
-                          className="rounded-control border border-line-card bg-surface px-2.5 py-1 text-meta text-ink"
+                          className="flex items-start justify-between gap-3 rounded-control border border-line-card bg-surface px-2.5 py-1 text-meta text-ink"
                         >
-                          <span className="font-medium">{member.company || "Company"}</span>
-                          <span className="text-muted"> · {member.title}</span>
-                          {member.place && <span className="text-muted"> ({member.place})</span>}
+                          <span className="min-w-0">
+                            <span className="font-medium">{member.company || "Company"}</span>
+                            <span className="text-muted"> · {member.title}</span>
+                            {member.place && <span className="text-muted"> ({member.place})</span>}
+                            {why.members
+                              .filter((entry) => entry.id === member.id)
+                              .map((entry) => (
+                                <MemberWhyLines key={entry.id} member={entry} against={why.against} />
+                              ))}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${member.title} · ${member.company || "Company"} from the suggested group`}
+                            onClick={() => removeFromSuggestion(member)}
+                            className="shrink-0 text-muted underline underline-offset-2 hover:text-ink"
+                          >
+                            Remove
+                          </button>
                         </li>
                       ))}
                     </ul>

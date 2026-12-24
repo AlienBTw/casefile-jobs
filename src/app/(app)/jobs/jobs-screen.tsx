@@ -55,6 +55,7 @@ import {
   showMorePostings,
 } from "./actions";
 import { PostingResults } from "./posting-results";
+import type { ListingGrouping } from "@/lib/group-resumes";
 import { countryCoverage, RemoteOnlyField, SearchFields } from "./search-fields";
 
 export type JobsScreenProps = {
@@ -91,6 +92,8 @@ export type JobsScreenProps = {
   editing?: boolean;
   /** Active or recent AI batch loaded on the server so it survives reloads, filter changes, and restarts. */
   initialBatch?: BatchView | null;
+  /** Which listings get one resume between them, and which the user took out. */
+  grouping?: ListingGrouping;
 };
 
 const DISMISSED_BATCH_KEY = "casefile:dismissedBatchId";
@@ -125,6 +128,7 @@ export function JobsScreen({
   profiles = [],
   editing: editingAsked = false,
   initialBatch = null,
+  grouping,
 }: JobsScreenProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -333,6 +337,7 @@ export function JobsScreen({
           today={today}
           scoreInClaude={scoreInClaude}
           profiles={profiles}
+          grouping={grouping}
           onBatchStarted={(batch) => {
             try {
               window.sessionStorage.removeItem(DISMISSED_BATCH_KEY);

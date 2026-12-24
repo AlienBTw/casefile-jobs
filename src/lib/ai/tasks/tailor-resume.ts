@@ -165,7 +165,7 @@ export const tailorResume: Task<TailorInput, Unit[]> = async (provider, { profil
     }
   }
 
-  // E6-6: in strict mode, note what the profile and posting don't back.
+  // E6-6: in strict mode, note what the profile and the candidate's facts don't back.
   return {
     data: options.strict ? guardUnits(current.units, guardSources(profile, extracted, posting, facts)) : current.units,
     promptVersion: TAILOR_RESUME_VERSION,

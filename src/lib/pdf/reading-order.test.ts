@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import documentStyles from "@/components/documents/document.module.css";
 import { ResumeDocument } from "@/components/documents/resume-document";
 import { TailoredResume } from "@/components/documents/tailored-documents";
+import { evaluateAtsReadiness } from "@/lib/ats-readiness";
 import { demoProfile, demoResumeUnits } from "@/lib/demo-profile";
 import { BUILT_IN_THEMES, DENSITIES, effectiveResumeLayout, printCss, squeeze, unitsToMm } from "@/lib/themes";
 
@@ -48,14 +49,16 @@ function findChromiumExecutable(): string | undefined {
 function compiledDocumentCss(): string {
   const raw = readFileSync("src/components/documents/document.module.css", "utf8");
   return raw.replace(/\.([a-zA-Z_][a-zA-Z0-9_-]*)/g, (full, name: string) =>
-    Object.hasOwn(documentStyles, name) ? `.${documentStyles[name]}` : full,
+    // The module is a proxy without own keys, so ask it for the name.
+    documentStyles[name] ? `.${documentStyles[name]}` : full,
   );
 }
 
 const executablePath = findChromiumExecutable();
 const moduleCss = compiledDocumentCss();
 
-async function extractPdfText(browser: Browser, html: string, pageCss: string): Promise<{ text: string; pages: number }> {
+/** `text` is in the PDF's own order; `visual` reads top to bottom, then across, as position-based parsers do. */
+async function extractPdfText(browser: Browser, html: string, pageCss: string): Promise<{ text: string; visual: string; pages: number }> {
   const page = await browser.newPage();
   try {
     await page.setContent(
@@ -65,7 +68,18 @@ async function extractPdfText(browser: Browser, html: string, pageCss: string): 
     const pdf = new Uint8Array(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
     const doc = await getDocumentProxy(pdf);
     const { text } = await extractText(doc, { mergePages: true });
-    return { text: text.replace(/\s+/g, " ").trim(), pages: doc.numPages };
+    const rows: string[] = [];
+    for (let number = 1; number <= doc.numPages; number += 1) {
+      const items = (await (await doc.getPage(number)).getTextContent()).items as { str: string; transform: number[] }[];
+      const byRow = new Map<number, { x: number; str: string }[]>();
+      for (const { str, transform } of items) {
+        if (!str.trim()) continue;
+        const y = Math.round(transform[5] / 3);
+        byRow.set(y, [...(byRow.get(y) ?? []), { x: transform[4], str }]);
+      }
+      for (const [, row] of [...byRow].sort(([a], [b]) => b - a)) rows.push(row.sort((a, b) => a.x - b.x).map(({ str }) => str).join(" "));
+    }
+    return { text: text.replace(/\s+/g, " ").trim(), visual: rows.join(" ").replace(/\s+/g, " "), pages: doc.numPages };
   } finally {
     await page.close();
   }
@@ -107,19 +121,20 @@ describe.skipIf(!executablePath)("PDF text-extraction reading order & ATS mode",
     expect(text).toContain("field researchers");
     expect(text).not.toMatch(/[\uFB00-\uFB06]/);
 
-    // Strict linear top-to-bottom section order
+    // Strict linear top-to-bottom section order, Modern's spaced capitals
+    // coming out as whole words, not letter by letter.
     const markers = [
       "Jane Doe",
       "jane.doe@example.com",
-      "Profile",
-      "Experience",
+      "PROFILE",
+      "EXPERIENCE",
       "Northwind Logistics",
-      "Projects",
-      "Education",
-      "Certifications",
-      "Publications",
-      "Skills Interaction design",
-      "Languages",
+      "PROJECTS",
+      "EDUCATION",
+      "CERTIFICATIONS",
+      "PUBLICATIONS",
+      "SKILLS",
+      "LANGUAGES",
     ];
     let prevIndex = -1;
     for (const marker of markers) {
@@ -167,6 +182,42 @@ describe.skipIf(!executablePath)("PDF text-extraction reading order & ATS mode",
     }
     expect(text).not.toContain("References");
   }, 60_000);
+
+  it("never calls a layout ready when its printed text extracts broken", async () => {
+    const profile = demoProfile();
+    const summary = demoResumeUnits().find((unit) => unit.id === "summary")!.text;
+    const sections = { order: ["summary", "experience", "projects", "education", "skills", "languages"], off: [] };
+
+    for (const theme of BUILT_IN_THEMES) {
+      for (const atsMode of [false, true]) {
+        const html = renderToStaticMarkup(
+          createElement(TailoredResume, {
+            resume: { units: demoResumeUnits(), theme },
+            profile,
+            paper: "A4",
+            followThemeLayout: true,
+            atsMode,
+            showPhoto: false,
+            language: "English",
+            includeReferences: false,
+            sections,
+          }),
+        );
+        const { text, visual } = await extractPdfText(browser!, html, printCss(theme, "A4"));
+        // Headings must come out as words, and a position-based reader must get the summary in one piece.
+        const broken = !/profile/i.test(text) || !visual.includes(summary);
+        const report = evaluateAtsReadiness({
+          profile,
+          units: demoResumeUnits(),
+          theme,
+          effectiveLayout: effectiveResumeLayout(theme.layout, { atsMode }),
+          sections,
+        });
+        const warned = report.findings.some((f) => f.category === "layout" && f.severity === "warning");
+        expect(warned, `${theme.id}, ATS mode ${atsMode ? "on" : "off"}`).toBe(broken);
+      }
+    }
+  }, 180_000);
 
   it("prints references in linear order in PDF when enabled, and omits when profile has none", async () => {
     const editorial = BUILT_IN_THEMES.find((t) => t.id === "editorial")!;

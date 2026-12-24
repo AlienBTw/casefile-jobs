@@ -10,6 +10,11 @@ import { action, ActionError } from "@/lib/action";
 import { createDraftApplication, createSentApplication } from "@/lib/application-create";
 import { matchSchema } from "@/lib/application-data";
 import { handOffPastedPosting } from "@/lib/connector/handoff";
+import { POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
+import { breakdownOf } from "@/lib/fit";
+import { fittingGroupResume, listingKey, loadListingOptOuts, setOfferOptOut } from "@/lib/group-resumes";
+import { postingLanguageOf } from "@/lib/posting-groups";
+import { loadSettings } from "@/lib/settings-data";
 import { readPostingJob } from "@/lib/jobs/read-posting";
 import { scorePastedPostingJob } from "@/lib/jobs/score-posting";
 import { startJob } from "@/lib/jobs/runner";
@@ -22,6 +27,9 @@ import { savePosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { findOrCreateSkill } from "@/lib/profile-entries";
 import { levelsProblem, listProfiles, profileIdOr } from "@/lib/profiles";
+
+/** The id the posting being read has while it's compared with groups. */
+const READING = "reading";
 
 /** "Read the posting →": starts reading it in the background and returns the job's id (E7-2). */
 export const startReadingPosting = action(
@@ -84,6 +92,51 @@ export const startScoringPosting = action(
   },
 );
 
+/**
+ * The unsent group this posting would share a resume with, and why, so the
+ * review can join it by default. Null when it fits none, or was taken out.
+ */
+export const suggestGroup = action(
+  z.object({
+    readJobId: z.string().min(1),
+    details: detailsSchema.pick({ company: true, role: true, title: true, location: true }),
+    postingId: z.string().min(1).max(100).nullish(),
+  }),
+  async ({ readJobId, details, postingId }) => {
+    const { input, result } = await finishedReading(readJobId);
+    const profileId = await profileIdOr(input.profileId);
+    const posting = postingId ? await prisma.posting.findUnique({ where: { id: postingId }, select: { source: true, externalId: true } }) : null;
+    if (posting && (await loadListingOptOuts()).has(listingKey(posting))) return null;
+    // By its kept score when it has one, as listings are compared.
+    const score = posting
+      ? await prisma.postingScore.findUnique({ where: { source_externalId_profileId: { ...posting, profileId } }, select: { breakdown: true } })
+      : null;
+    const scored = (breakdownOf(score?.breakdown) ?? result.fit?.breakdown)?.requirements;
+    const requirements = scored?.length ? scored : result.extracted.requirements;
+    const uncovered = scored?.filter((entry) => !entry.covered).map((entry) => entry.skill || entry.text) ?? [];
+    const settings = await loadSettings();
+    return fittingGroupResume({
+      id: READING,
+      kind: "posting",
+      title: details.role || details.title,
+      company: details.company,
+      place: details.location,
+      profileId,
+      requirements: requirements.map((entry) => entry.text),
+      skills: requirements.flatMap((entry) => entry.skill ?? []),
+      description: input.posting,
+      uncovered,
+      ...(settings.docLanguage === POSTING_LANGUAGE_SETTING ? { language: postingLanguageOf(input.posting) } : {}),
+    });
+  },
+);
+
+/** "Its own resume" in the review: a Positions posting stays out of automatic grouping; `own: false` undoes it. */
+export const keepOwnResume = action(z.object({ postingId: z.string().min(1).max(100), own: z.boolean() }), async ({ postingId, own }) => {
+  await setOfferOptOut({ kind: "posting", id: postingId }, own);
+  return null;
+});
+
 const STALE = "That reading of the posting is no longer available. Read the posting again.";
 
 /** The finished job that read the posting, with its input and result. */
@@ -118,8 +171,10 @@ export const startWritingApplication = action(
     startupId: z.string().min(1).max(100).nullish(),
     /** Optional shared GroupResume id instead of tailoring a new individual resume. */
     groupResumeId: z.string().min(1).max(100).nullish(),
+    /** The user turned down the shared resume offered, so it isn't suggested for one again. */
+    ownResume: z.boolean().optional(),
   }),
-  async ({ readJobId, details, match, tone, note, write, language, knownGaps, postingUrl, postingId, startupId, groupResumeId }) => {
+  async ({ readJobId, details, match, tone, note, write, language, knownGaps, postingUrl, postingId, startupId, groupResumeId, ownResume }) => {
     const reading = await finishedReading(readJobId);
     const { id, isNew } = await createDraftApplication({
       reading: { posting: reading.input.posting, ...reading.result },
@@ -138,6 +193,7 @@ export const startWritingApplication = action(
       groupResumeId: groupResumeId ?? null,
     });
     if (isNew) {
+      if (ownResume && !groupResumeId) await setOfferOptOut({ kind: "application", id }, true);
       if (groupResumeId) {
         if (write !== "resume") {
           await startJob(writeApplicationJob, { applicationId: id, write: "letter" }, { key: writeApplicationJobKey(id), applicationId: id });

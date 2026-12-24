@@ -13,8 +13,10 @@ import {
   createGroupResume,
   deleteGroupResume,
   leaveGroupResume,
+  rejoinGroupResume,
   renameGroupResume,
   saveGroupVersion,
+  setOfferOptOut,
   updateGroupResumeUnits,
 } from "@/lib/group-resumes";
 import { findUnfinishedJobs, startJob } from "@/lib/jobs/runner";
@@ -77,6 +79,30 @@ export const removeMemberFromGroup = action(
     refreshAll(result.previousGroupResumeId);
     revalidatePath(`/applications/${applicationId}`);
     return result;
+  },
+);
+
+/** Undo of taking a member out. */
+export const putBackInGroup = action(
+  z.object({ groupResumeId: z.string().min(1), applicationId: z.string().min(1) }),
+  async ({ groupResumeId, applicationId }) => {
+    await rejoinGroupResume(applicationId, groupResumeId);
+    refreshAll(groupResumeId);
+    revalidatePath("/agent");
+    revalidatePath(`/applications/${applicationId}`);
+    return null;
+  },
+);
+
+/** Takes a listing or draft out of a suggested group, before anything is drafted; `out: false` undoes it. */
+export const setSuggestionMember = action(
+  z.object({ kind: z.enum(["posting", "application"]), id: z.string().min(1), out: z.boolean() }),
+  async ({ out, ...offer }) => {
+    await setOfferOptOut(offer, out);
+    refreshAll();
+    revalidatePath("/jobs");
+    revalidatePath("/agent");
+    return null;
   },
 );
 

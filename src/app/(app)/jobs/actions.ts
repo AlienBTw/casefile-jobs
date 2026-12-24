@@ -12,6 +12,7 @@ import { AI_BATCH_MAX_ITEMS } from "@/lib/ai/provider-options";
 import { handOffFoundPosting, handsOffToClaude } from "@/lib/connector/handoff";
 import { loadJobSearchConfig, portalSetup, savePortals } from "@/lib/job-search/config";
 import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
+import { listingKey, setListingOptOut } from "@/lib/group-resumes";
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, LIBRARY_SHOWS, LIBRARY_SORTS, POSTED_WITHIN, postingKey, searchQuerySchema, sourceIdSchema } from "@/lib/job-search/search";
 import { batchScoreJob } from "@/lib/jobs/batch-score";
@@ -163,6 +164,17 @@ export const unsavePosting = action(postingRef, async (ref, { toast }) => {
 
 /** Dismiss: out of this and later searches. Says whether it was saved, so Undo can put it back. */
 export const dismissFoundPosting = action(z.object({ posting: foundPostingSchema }), ({ posting }) => dismissPosting(posting));
+
+/**
+ * Takes a listing out of automatic grouping, so it gets a resume of its own,
+ * or lets it be grouped again. Drafts that already exist keep their resume.
+ */
+export const setListingGrouping = action(postingRef.extend({ grouped: z.boolean() }), async ({ grouped, ...ref }) => {
+  await setListingOptOut(listingKey(ref), !grouped);
+  revalidatePath("/jobs");
+  revalidatePath("/agent");
+  return null;
+});
 
 /**
  * "Start application" (E14-8): keeps the posting with its whole text when it

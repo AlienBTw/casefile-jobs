@@ -16,6 +16,7 @@ import {
   addMatchSkill,
   assignGroup,
   leaveGroup,
+  rejoinGroup,
   markKnownGap,
   addNote,
   deleteNote,
@@ -43,6 +44,7 @@ import {
   undoMessage,
   updateNote,
 } from "./actions";
+import { removeMemberFromGroup } from "../../groups/actions";
 import { ApplicationView, letterPlaces, type ApplicationViewProps } from "./application-view";
 
 vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
@@ -81,11 +83,16 @@ vi.mock("./actions", () => ({
   undoEmailRewrite: vi.fn(async () => ({ ok: true, data: null })),
   stopWritingApplication: vi.fn(async () => ({ ok: true, data: null })),
   leaveGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: "grp-1", groupName: "Junior AI Engineer" } })),
+  rejoinGroup: vi.fn(async () => ({ ok: true, data: null })),
   assignGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: null } })),
   createGroupFromApplication: vi.fn(async () => ({ ok: true, data: { id: "grp-new" } })),
   setApplicationFitToPage: vi.fn(async () => ({ ok: true, data: null })),
 }));
-vi.mock("@/lib/copy-text", () => ({ copyText: vi.fn(async () => true) }));
+vi.mock("../../groups/actions", () => ({
+  removeMemberFromGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: "grp-1", groupName: "Junior AI Engineer" } })),
+  putBackInGroup: vi.fn(async () => ({ ok: true, data: null })),
+}));
+vi.mock("@/lib/copy-text",() => ({ copyText: vi.fn(async () => true) }));
 vi.mock("@/lib/jobs/actions", () => ({ retry: vi.fn(async () => ({ ok: true, data: null })) }));
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => null }));
@@ -499,7 +506,7 @@ describe("editing a unit (E8-3)", () => {
     render(<ApplicationView {...props} resume={{ units, theme: theme("editorial") }} />);
     const marker = screen.getByRole("button", { name: "Check this: “40%”, “2019”" });
     await user.click(marker);
-    expect(screen.getByText(/I couldn't find “40%”, “2019” in your profile or the posting/)).toBeInTheDocument();
+    expect(screen.getByText(/I couldn't find “40%”, “2019” in your profile\. If/)).toBeInTheDocument();
   });
 });
 
@@ -1530,9 +1537,27 @@ describe("group resume indicators on ApplicationView", () => {
     );
     expect(screen.getByText(/Shared resume:/)).toBeInTheDocument();
     expect(screen.getByText(/live across 3 unsent drafts/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Leave group" }));
+    await user.click(screen.getByRole("button", { name: /^Leave group: / }));
     expect(leaveGroup).toHaveBeenCalledWith({ id: "app-1" });
     expect(assignGroup).not.toHaveBeenCalled();
+    // Undo goes through the call that refuses to drop an edited copy.
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.any(String), { action: { label: "Undo", onClick: expect.any(Function) } }));
+    vi.mocked(toast).mock.calls.at(-1)![1]!.action!.onClick();
+    await waitFor(() => expect(rejoinGroup).toHaveBeenCalledWith({ id: "app-1", groupResumeId: "grp-1" }));
+  });
+
+  it("says why the applications share the resume, and removes another one in one click", async () => {
+    const why = { reasons: ["Both ask for Python."], members: [], against: "profile" as const };
+    render(
+      <ApplicationView
+        {...props}
+        resumeSource={{ kind: "group-live", groupResumeId: "grp-1", groupName: "Junior AI Engineer", liveMemberCount: 2 }}
+        sharedGroup={{ id: "grp-1", name: "Junior AI Engineer", why, members: [{ id: "app-1", label: "AI Engineer · Acme", awaitingReview: false }, { id: "app-2", label: "AI Engineer · Globex", awaitingReview: false }] }}
+      />,
+    );
+    expect(screen.getByRole("list", { name: "Why they're grouped" })).toHaveTextContent("Both ask for Python.");
+    await userEvent.click(screen.getByRole("button", { name: "Remove AI Engineer · Globex from the group" }));
+    expect(removeMemberFromGroup).toHaveBeenCalledWith({ applicationId: "app-2" });
   });
 
   it("shows frozen snapshot banner and keeps submitted resume read-only", () => {

@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Prisma } from "@/generated/prisma/client";
 import { isAiConfigured } from "@/lib/ai/config";
 import { atsTargetFromApplications } from "@/lib/ats-readiness";
-import { loadGroupResume, loadSuggestionsForGroup } from "@/lib/group-resumes";
+import { loadGroupResume, loadSharedGroups, loadSuggestionsForGroup } from "@/lib/group-resumes";
 import { findUnfinishedJobs } from "@/lib/jobs/runner";
 import { tailorGroupJobKey } from "@/lib/jobs/tailor-group-resume";
 import { prisma } from "@/lib/prisma";
@@ -50,6 +50,7 @@ export default async function GroupDetailPage({ params, searchParams }: PageProp
     findUnfinishedJobs(tailorGroupJobKey(group.id)),
   ]);
 
+  const shared = (await loadSharedGroups([group.id])).get(group.id);
   const theme = group.theme ?? (await loadTheme(own.baseThemeId)) ?? BUILT_IN_THEMES[0];
   const parsedSections = sectionLayoutSchema.safeParse(group.sections);
   const sections = parsedSections.success ? parsedSections.data : own.resumeSections;
@@ -81,6 +82,9 @@ export default async function GroupDetailPage({ params, searchParams }: PageProp
         showPhoto: group.showPhoto,
         fitToPage: group.fitToPage,
       }}
+      waitingCount={group.waitingCount}
+      why={shared?.why}
+      waiting={shared?.members.filter((member) => member.awaitingReview)}
       liveMembers={group.liveMembers.map((m) => ({
         id: m.id,
         role: m.role || m.title || "Untitled",

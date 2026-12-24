@@ -36,6 +36,20 @@ describe("extractContacts", () => {
     ]);
   });
 
+  it("doesn't turn headings, job titles or nearby words into a person's name", () => {
+    for (const text of [
+      "Our Team <team@acme.de>",
+      "Contact Our Team at team@acme.de",
+      "Senior Designer jane@acme.de",
+      "New York jane@acme.de",
+      "Kind Regards, jobs@acme.de",
+    ]) {
+      expect(extractContacts(text).contacts.map((c) => c.name), text).toEqual([""]);
+    }
+    // Next to a mailbox spelled like it, a name is still read.
+    expect(extractContacts("Jane Doe, jdoe@acme.de").contacts[0]?.name).toBe("Jane Doe");
+  });
+
   it("caps extracted contacts at 25", () => {
     const lines = Array.from({ length: 35 }, (_, i) => `person${i}@acme.de`).join("\n");
     const res = extractContacts(lines);

@@ -3,13 +3,15 @@ import "server-only";
 import { keyGuardedFetch } from "@/lib/ai/providers/guarded-fetch";
 import { APOLLO_KEY, decryptSecret, HUNTER_KEY } from "@/lib/secrets";
 import type { SettingsData } from "@/lib/settings";
+import { emailOnDomain } from "@/lib/startups/text";
 
 import { normaliseEmail } from "./find-contacts";
 
 /**
  * Bring-your-own-key (BYOK) recruiter contact providers (Feature 5).
- * Only calls documented public APIs (Hunter v2 domain-search, Apollo v1
- * mixed_people/api_search); never scrapes behind logins.
+ * Only calls documented public APIs (Hunter v2 domain-search); never scrapes
+ * behind logins. Apollo isn't called: its people search never returns email
+ * addresses, so it can't produce a contact.
  */
 
 type ByokContact = {
@@ -17,16 +19,16 @@ type ByokContact = {
   role: string;
   email: string;
   company: string;
-  source: "hunter" | "apollo";
+  source: "hunter";
   sourceUrl: string;
   confidence: "found" | "guess";
   domain: string;
 };
 
 export type ByokProvider = {
-  id: "hunter" | "apollo";
+  id: "hunter";
   name: string;
-  settingsKey: "hunterKeyEnc" | "apolloKeyEnc";
+  settingsKey: "hunterKeyEnc";
   lookup(key: string, input: { domain: string }, signal?: AbortSignal): Promise<ByokContact[]>;
 };
 
@@ -42,7 +44,9 @@ type HunterResponse = {
     organization?: string | null;
     emails?: Array<{
       value?: string | null;
-      source_type?: string | null;
+      /** "found" (seen on a public page) or "inferred" (worked out from a name and the company's pattern). */
+      provenance?: string | null;
+      sources?: Array<{ uri?: string | null }> | null;
       first_name?: string | null;
       last_name?: string | null;
       position?: string | null;
@@ -50,16 +54,14 @@ type HunterResponse = {
   } | null;
 };
 
-type ApolloResponse = {
-  people?: Array<{
-    first_name?: string | null;
-    last_name?: string | null;
-    name?: string | null;
-    title?: string | null;
-    email?: string | null;
-    organization?: { name?: string | null } | null;
-  }> | null;
-};
+/** The first page Hunter says it saw the address on, or "" when it names none. */
+function firstWebSource(sources: Array<{ uri?: string | null }> | null | undefined): string {
+  for (const source of sources ?? []) {
+    const uri = source?.uri?.trim() ?? "";
+    if (URL.canParse(uri) && /^https?:$/.test(new URL(uri).protocol)) return uri;
+  }
+  return "";
+}
 
 export const hunterProvider: ByokProvider = {
   id: "hunter",
@@ -85,16 +87,19 @@ export const hunterProvider: ByokProvider = {
     for (const item of emails) {
       const email = item.value ? normaliseEmail(item.value) : "";
       if (!email || !email.includes("@")) continue;
+      // An address on another domain isn't this employer's.
+      if (!emailOnDomain(email, domain)) continue;
       const name = [item.first_name?.trim(), item.last_name?.trim()].filter(Boolean).join(" ");
-      const isGuess = item.source_type === "generated";
+      // Anything but "found", including values Hunter adds later, is a guess.
+      const isFound = item.provenance === "found";
       results.push({
         name,
         role: item.position?.trim() ?? "",
         email,
         company: org,
         source: "hunter",
-        sourceUrl: isGuess ? "" : "https://hunter.io",
-        confidence: isGuess ? "guess" : "found",
+        sourceUrl: isFound ? firstWebSource(item.sources) : "",
+        confidence: isFound ? "found" : "guess",
         domain,
       });
     }
@@ -102,50 +107,7 @@ export const hunterProvider: ByokProvider = {
   },
 };
 
-export const apolloProvider: ByokProvider = {
-  id: "apollo",
-  name: "Apollo",
-  settingsKey: "apolloKeyEnc",
-  async lookup(key, { domain }, signal) {
-    const response = await keyGuardedFetch(fetch)("https://api.apollo.io/api/v1/mixed_people/api_search", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-Api-Key": key,
-      },
-      body: JSON.stringify({
-        q_organization_domains_list: [domain],
-        per_page: 10,
-      }),
-      signal: requestSignal(signal),
-    });
-    if (!response.ok) {
-      throw new Error(`Apollo API error (${response.status})`);
-    }
-    const payload = (await response.json()) as ApolloResponse;
-    const people = payload.people ?? [];
-    const results: ByokContact[] = [];
-    for (const person of people) {
-      const email = person.email ? normaliseEmail(person.email) : "";
-      if (!email || !email.includes("@") || email.startsWith("email_not_unlocked@")) continue;
-      const name = person.name?.trim() || [person.first_name?.trim(), person.last_name?.trim()].filter(Boolean).join(" ");
-      results.push({
-        name,
-        role: person.title?.trim() ?? "",
-        email,
-        company: person.organization?.name?.trim() ?? "",
-        source: "apollo",
-        sourceUrl: "https://app.apollo.io",
-        confidence: "found",
-        domain,
-      });
-    }
-    return results;
-  },
-};
-
-export const BYOK_PROVIDERS: readonly ByokProvider[] = [hunterProvider, apolloProvider];
+export const BYOK_PROVIDERS: readonly ByokProvider[] = [hunterProvider];
 
 function tryDecrypt(kind: typeof HUNTER_KEY | typeof APOLLO_KEY, stored: string | null): string | null {
   if (!stored) return null;

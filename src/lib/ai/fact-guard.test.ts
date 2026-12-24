@@ -19,7 +19,7 @@ const extracted = {
   asksForReferences: false,
   language: "English",
 };
-const sources = sourcesFor(profile, extracted, sample.ledgerly.posting, 11);
+const sources = sourcesFor(profile, extracted, sample.ledgerly.posting, 11, { correspondence: true });
 const check = (text: string) => unverifiedFacts(text, sources);
 
 describe("the fact guard (E6-6)", () => {
@@ -60,7 +60,8 @@ describe("the fact guard (E6-6)", () => {
     // Jane is certified in accessibility (#293).
     expect(check("A Certified Accessibility Specialist since 2022")).toEqual([]);
     expect(check("An MSc in Design for Interaction from TU Delft")).toEqual([]);
-    expect(check("Knows WCAG 2.2 well")).toEqual([]);
+    // Only the posting asks for it, which backs nothing about Jane.
+    expect(check("Knows WCAG 2.2 well")).toEqual(["WCAG", "2.2"]);
   });
 
   it("takes what the candidate's own sections say as true (#298)", () => {
@@ -81,6 +82,39 @@ describe("the fact guard (E6-6)", () => {
     expect(unverifiedFacts(claim, sourcesFor(profile, extracted, sample.ledgerly.posting, 11))).toEqual(["Klarna", "Config"]);
     expect(unverifiedFacts(claim, sourcesFor(told, extracted, sample.ledgerly.posting, 11))).toEqual(["Config"]);
     expect(unverifiedFacts(claim, guardSources(told, extracted, sample.ledgerly.posting, ["I gave a talk at Config last year."]))).toEqual([]);
+  });
+});
+
+describe("the posting is not proof about the candidate", () => {
+  const posting = "Kubernetes Engineer at Ledgerly, Berlin. 10 years of Kubernetes and a certified background needed. Contact Priya Raman. Ref: LP-4411.";
+  const job = { ...extracted, title: "Kubernetes Engineer", role: "Kubernetes Engineer", location: "Berlin" };
+  const uncertified = { ...profile, certifications: [] };
+  const resume = guardSources(uncertified, job, posting);
+  const letter = guardSources(uncertified, job, posting, [], { correspondence: true });
+
+  it("flags a skill and a number only the posting has, on the resume", () => {
+    const units = guardUnits([{ id: "summary", label: "Summary", text: "Engineer with 10 years of Kubernetes." }], resume);
+    expect(units[0].unverified).toEqual(["Kubernetes", "10"]);
+    expect(unverifiedFacts("Now certified, and based in Berlin.", resume)).toEqual(["Berlin", "certified"]);
+  });
+
+  it("lets a letter name the employer, the job and who it greets", () => {
+    expect(unverifiedFacts("I'd love to join Ledgerly in Berlin as your Kubernetes Engineer (LP-4411).", letter)).toEqual([]);
+    const units = guardUnits(
+      [
+        { id: "greeting", label: "Greeting", text: "Dear Priya Raman," },
+        { id: "paragraph:1", label: "Closing", text: "I'd be glad to talk with Priya at Ledgerly." },
+      ],
+      letter,
+    );
+    expect(units.map((unit) => unit.unverified)).toEqual([undefined, undefined]);
+    expect(unverifiedFacts("Hi Priya,\n\nI have 10 years behind me and am certified.", letter)).toEqual(["10", "certified"]);
+  });
+
+  it("lets a letter quote a title with a credential in it, but not claim the credential", () => {
+    const titled = guardSources(uncertified,{ ...job, title: "Licensed Electrician", role: null }, posting, [], { correspondence: true });
+    expect(unverifiedFacts("I'm applying for the Licensed Electrician role.", titled)).toEqual([]);
+    expect(unverifiedFacts("I am licensed.", titled)).toEqual(["licensed"]);
   });
 });
 

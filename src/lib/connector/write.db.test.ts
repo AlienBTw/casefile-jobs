@@ -156,6 +156,21 @@ describe("a Draft revised in Claude chat (public issue 116)", () => {
     expect(loaded.profileIds).toEqual([backend.id]);
   });
 
+  it("gives an application with a shared resume its own copy, leaving the others' as it was", async () => {
+    const { applicationId } = await saveWrittenApplication(written());
+    const shared = await units(applicationId, "RESUME");
+    const group = await prisma().groupResume.create({ data: { id: "shared", name: "Designer", profileId: (await prisma().application.findUniqueOrThrow({ where: { id: applicationId } })).profileId, units: shared } });
+    await prisma().document.delete({ where: { applicationId_kind: { applicationId, kind: "RESUME" } } });
+    await prisma().application.update({ where: { id: applicationId }, data: { groupResumeId: group.id } });
+
+    const revised = await reviseWrittenApplication(applicationId, { resume: { ...written().resume, summary: "Keen to join Acme." }, change: "New summary" });
+
+    expect(revised).toMatchObject({ ownCopy: true });
+    expect((await prisma().groupResume.findUniqueOrThrow({ where: { id: group.id } })).units).toEqual(shared);
+    expect((await prisma().application.findUniqueOrThrow({ where: { id: applicationId } })).groupResumeId).toBeNull();
+    expect((await units(applicationId, "RESUME")).find((unit) => unit.id === "summary")?.text).toBe("Keen to join Acme.");
+  });
+
   it("refuses an application that was sent", async () => {
     const { applicationId } = await saveWrittenApplication(written());
     await prisma().application.update({ where: { id: applicationId }, data: { status: "SENT" } });

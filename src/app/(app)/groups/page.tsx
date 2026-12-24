@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { Prisma } from "@/generated/prisma/client";
-import { listGroupResumes, loadGroupSuggestions } from "@/lib/group-resumes";
+import { listGroupResumes, loadGroupSuggestions, loadSharedGroups } from "@/lib/group-resumes";
 import { prisma } from "@/lib/prisma";
 import { listProfiles, openProfileId } from "@/lib/profiles";
 
@@ -23,8 +23,11 @@ export default async function GroupsPage() {
     }),
   ]);
 
+  const shared = await loadSharedGroups(groups.map((group) => group.id));
+
   return (
     <GroupsScreen
+      shared={Object.fromEntries(shared)}
       groups={groups}
       suggestions={suggestions}
       profiles={profiles}
