@@ -16,6 +16,8 @@ export type RecruiterContactView = {
   domain: string;
   mxStatus: string;
   foundAt: Date;
+  /** Why a saved address can't be shown as found, when a guess badge alone would mislead. */
+  unverifiedReason?: string;
 };
 
 export type SaveRecruiterContactInput = {
@@ -29,6 +31,15 @@ export type SaveRecruiterContactInput = {
   domain: string;
   mxStatus?: string;
 };
+
+/**
+ * Older lookups saved every Hunter address as "found", inferred ones too, with
+ * Hunter's homepage as the source. That pair can't be trusted until a new lookup
+ * finds the address again.
+ */
+function isUnprovenHunter(row: { source: string; sourceUrl: string }): boolean {
+  return row.source === "hunter" && row.sourceUrl === "https://hunter.io";
+}
 
 export async function loadSavedRecruiterContacts(company?: string): Promise<RecruiterContactView[]> {
   const trimmed = company?.trim();
@@ -49,10 +60,12 @@ export async function loadSavedRecruiterContacts(company?: string): Promise<Recr
       foundAt: true,
     },
   });
-  return rows.map((row) => ({
-    ...row,
-    confidence: row.source === "pattern" ? "guess" : row.confidence,
-  }));
+  // Only the view changes: reading never rewrites what's saved.
+  return rows.map((row) =>
+    isUnprovenHunter(row)
+      ? { ...row, confidence: "guess", unverifiedReason: "An older lookup saved this without checking whether Hunter had seen it published." }
+      : { ...row, confidence: row.source === "pattern" ? "guess" : row.confidence },
+  );
 }
 
 export async function countRecruiterContacts(): Promise<number> {
@@ -125,7 +138,8 @@ export async function saveRecruiterContacts(contacts: readonly SaveRecruiterCont
       });
       continue;
     }
-    const existingIsGuess = existing.confidence === "guess" || existing.source === "pattern";
+    // An untrusted Hunter row is replaced like a guess, even by a find that names no page.
+    const existingIsGuess = existing.confidence === "guess" || existing.source === "pattern" || isUnprovenHunter(existing);
     const upgradeConfidence = existingIsGuess && item.confidence === "found";
     await prisma.recruiterContact.update({
       where: { id: existing.id },
@@ -133,8 +147,7 @@ export async function saveRecruiterContacts(contacts: readonly SaveRecruiterCont
         name: existing.name || item.name,
         role: existing.role || item.role,
         source: upgradeConfidence ? item.source : existing.source || item.source,
-        // Older Hunter lookups stored its homepage; a real page replaces that.
-        sourceUrl: upgradeConfidence || (existing.sourceUrl === "https://hunter.io" && item.sourceUrl) ? item.sourceUrl : existing.sourceUrl || item.sourceUrl,
+        sourceUrl: upgradeConfidence ? item.sourceUrl : existing.sourceUrl || item.sourceUrl,
         confidence: upgradeConfidence ? "found" : existingIsGuess ? "guess" : existing.confidence,
         domain: existing.domain || item.domain,
         mxStatus: item.mxStatus || existing.mxStatus,

@@ -185,6 +185,30 @@ describe("RecruiterCard", () => {
     await waitFor(() => expect(screen.queryByText("old@acme.de")).not.toBeInTheDocument());
   });
 
+  it("shows an untrusted saved row as unverified with its reason, not as found, and still forgettable", async () => {
+    const row = { id: "old-1", company: "Acme", name: "", role: "", email: "old@acme.de", source: "hunter", sourceUrl: "https://hunter.io", confidence: "guess", domain: "acme.de", mxStatus: "", foundAt: new Date() };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialContacts={[{ ...row, unverifiedReason: "Saved without a check." }]} />);
+
+    expect(screen.getByText("Unverified addresses")).toBeInTheDocument();
+    expect(screen.getByText("Unverified")).toBeInTheDocument();
+    expect(screen.getByText("Saved without a check.")).toBeInTheDocument();
+    expect(screen.queryByText("Found")).not.toBeInTheDocument();
+    expect(screen.queryByText(/found contact/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Email/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Forget old@acme.de" }));
+    await waitFor(() => expect(screen.queryByText("old@acme.de")).not.toBeInTheDocument());
+  });
+
+  it("drops the old reason once a new lookup reports the address as a guess", () => {
+    const row = { id: "old-1", company: "Acme", name: "", role: "", email: "old@acme.de", source: "hunter", sourceUrl: "https://hunter.io", confidence: "guess", domain: "acme.de", mxStatus: "", foundAt: new Date() };
+    jobHook.current = { id: "job-1", status: "DONE", result: { contacts: [], guesses: [{ ...row, sourceUrl: "" }] } };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" initialContacts={[{ ...row, unverifiedReason: "Saved without a check." }]} />);
+
+    expect(screen.getByText("Unverified guess")).toBeInTheDocument();
+    expect(screen.queryByText("Saved without a check.")).not.toBeInTheDocument();
+  });
+
   it("drops made-up pattern addresses left in an earlier lookup's result", () => {
     const guess = { name: "", role: "", sourceUrl: "", confidence: "guess", domain: "acme.de", mxStatus: "" };
     jobHook.current = {

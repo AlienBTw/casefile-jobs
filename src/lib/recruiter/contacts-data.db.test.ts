@@ -1,5 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { buildExport } from "@/lib/data-export";
+import { importExport, parseExport } from "@/lib/data-import";
 import { createTestClient, resetDatabase } from "@/test/db";
 
 import {
@@ -16,6 +18,8 @@ vi.mock("@/lib/prisma", async () => {
   db.client = createTestClient();
   return { prisma: db.client };
 });
+
+vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32) } }));
 
 const prisma = () => db.client!;
 
@@ -37,7 +41,7 @@ describe("contacts-data", () => {
         role: "Recruiter",
         email: "jane.doe@acme.de",
         source: "hunter",
-        sourceUrl: "https://hunter.io",
+        sourceUrl: "https://acme.de/team",
         confidence: "found",
         domain: "acme.de",
         mxStatus: "valid",
@@ -52,7 +56,7 @@ describe("contacts-data", () => {
       role: "Recruiter",
       email: "jane.doe@acme.de",
       source: "hunter",
-      sourceUrl: "https://hunter.io",
+      sourceUrl: "https://acme.de/team",
       confidence: "found",
       domain: "acme.de",
       mxStatus: "valid",
@@ -65,6 +69,45 @@ describe("contacts-data", () => {
     await saveRecruiterContacts([{ ...contact, sourceUrl: "https://hunter.io" }]);
     await saveRecruiterContacts([{ ...contact, sourceUrl: "https://acme.de/team" }]);
     expect((await loadSavedRecruiterContacts("Acme"))[0]?.sourceUrl).toBe("https://acme.de/team");
+  });
+
+  const oldHunterRow = {
+    company: "Acme",
+    name: "",
+    email: "old@acme.de",
+    source: "hunter",
+    sourceUrl: "https://hunter.io",
+    confidence: "found",
+    domain: "acme.de",
+  };
+
+  it("doesn't show an older Hunter row as found, before or after an export and import, and leaves it as saved", async () => {
+    await prisma().recruiterContact.create({ data: oldHunterRow });
+    const unverified = { confidence: "guess", unverifiedReason: expect.stringContaining("without checking") };
+
+    expect((await loadSavedRecruiterContacts("Acme"))[0]).toMatchObject(unverified);
+    expect(await prisma().recruiterContact.findFirstOrThrow()).toMatchObject(oldHunterRow);
+
+    const file = parseExport(JSON.stringify(await buildExport(prisma(), { now: new Date() })));
+    if (!file.ok) throw new Error(file.error);
+    await importExport(prisma(), file.data);
+    expect((await loadSavedRecruiterContacts("Acme"))[0]).toMatchObject(unverified);
+  });
+
+  it("trusts an older Hunter row again once a lookup finds it, even with no source page", async () => {
+    await prisma().recruiterContact.create({ data: oldHunterRow });
+    await saveRecruiterContacts([{ ...oldHunterRow, sourceUrl: "", confidence: "found" }]);
+
+    const [saved] = await loadSavedRecruiterContacts("Acme");
+    expect(saved).toMatchObject({ confidence: "found", sourceUrl: "" });
+    expect(saved?.unverifiedReason).toBeUndefined();
+  });
+
+  it("keeps an older Hunter row unverified when it is only reported as a guess", async () => {
+    await prisma().recruiterContact.create({ data: oldHunterRow });
+    await saveRecruiterContacts([{ ...oldHunterRow, sourceUrl: "https://acme.de/team", confidence: "guess" }]);
+
+    expect((await loadSavedRecruiterContacts("Acme"))[0]?.confidence).toBe("guess");
   });
 
   it("never returns legacy source='pattern' rows as found even if stored with confidence='found'", async () => {
