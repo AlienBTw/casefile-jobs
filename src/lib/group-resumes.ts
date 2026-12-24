@@ -6,21 +6,31 @@ import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DocumentKind, VersionCause } from "@/generated/prisma/enums";
 import { ActionError } from "@/lib/action";
 import { profileUnits } from "@/lib/ai/tasks/tailor-resume";
-import { trimmedSchema, unitsSchema, type Unit } from "@/lib/application-data";
+import { matchSchema, trimmedSchema, unitsSchema, type Unit } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
+import { POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
 import { breakdownOf } from "@/lib/fit";
+import type { Breakdown } from "@/lib/scoring/factors";
+import { byBestFit, coverageOf } from "@/lib/posting-coverage";
 import {
+  autoGroupOffers,
+  compareForAutoGroup,
+  explainGroup,
+  mentionsCompany,
   offerFromApplication,
   offerFromPosting,
+  postingLanguageOf,
   suggestOfferGroups,
   suggestOffersForGroup,
   type GroupableOffer,
+  type GroupWhy,
   type OfferGroupSuggestion,
   type SuggestedOfferMatch,
 } from "@/lib/posting-groups";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
 import { loadProfileSettings, profileIdOr } from "@/lib/profiles";
+import { loadSettings } from "@/lib/settings-data";
 import { THEME_FIELDS } from "@/lib/theme-data";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -122,6 +132,10 @@ export async function createGroupResume(input: {
   themeId?: string | null;
   language?: string;
   writtenWith?: string | null;
+  /** Set by a caller that may save twice, so it can tell the group is there already. */
+  id?: string;
+  /** What the first version says it is. */
+  detail?: string;
 }): Promise<{ id: string }> {
   const cleanName = input.name.trim();
   if (!cleanName) throw new ActionError("Give the resume group a name.");
@@ -182,6 +196,7 @@ export async function createGroupResume(input: {
 
     const created = await tx.groupResume.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         name: cleanName,
         profileId,
         units: units as Prisma.InputJsonValue,
@@ -197,7 +212,7 @@ export async function createGroupResume(input: {
     });
     await saveGroupVersion(tx, created.id, units, {
       cause: VersionCause.WRITTEN,
-      detail: input.fromApplicationId ? "Created from application" : "Created group resume",
+      detail: input.detail ?? (input.fromApplicationId ? "Created from application" : "Created group resume"),
     });
     return created;
   });
@@ -244,6 +259,8 @@ export async function assignApplicationToGroup(applicationId: string, groupResum
     });
     // Live group applications draw from GroupResume; remove any draft-only RESUME doc so there is one source of truth.
     await tx.document.deleteMany({ where: { applicationId, kind: DocumentKind.RESUME } });
+    // Put there by the user, so it's no longer one to keep out.
+    await writeOptOuts(tx, await applicationOptOutKeys(applicationId, tx), false);
     return { previousGroupResumeId: application.groupResumeId };
   });
 }
@@ -294,8 +311,26 @@ export async function leaveGroupResume(applicationId: string): Promise<{ previou
       where: { id: application.id },
       data: { groupResumeId: null },
     });
+    // It stays out: not grouped again, nor its listing if the application is deleted.
+    await writeOptOuts(tx, await applicationOptOutKeys(application.id, tx), true);
     return { previousGroupResumeId: group.id, groupName: group.name };
   });
+}
+
+/**
+ * Undo of leaving a group. Joining drops the application's own resume, so a
+ * copy edited since it was made is left where it is.
+ */
+export async function rejoinGroupResume(applicationId: string, groupResumeId: string): Promise<void> {
+  const copy = await prisma.document.findUnique({
+    where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } },
+    select: { units: true, versions: { orderBy: { createdAt: "asc" }, take: 1, select: { units: true } } },
+  });
+  const text = (units: unknown) => JSON.stringify(unitsSchema.parse(units));
+  if (copy?.versions[0] && text(copy.units) !== text(copy.versions[0].units)) {
+    throw new ActionError("This application's own resume has been edited since, so it stays on its own.");
+  }
+  await assignApplicationToGroup(applicationId, groupResumeId);
 }
 
 /**
@@ -373,6 +408,8 @@ export type GroupResumeSummary = {
   versionCount: number;
   liveCount: number;
   frozenCount: number;
+  /** Agent drafts not approved yet, which share this resume too. */
+  waitingCount?: number;
   companies: string[];
   updatedAt: string;
 };
@@ -387,17 +424,17 @@ export async function listGroupResumes(profileId?: string | null, db: Db = prism
       theme: { select: { id: true, name: true } },
       _count: { select: { versions: true } },
       applications: {
-        where: { awaitingReview: false },
-        select: { id: true, company: true, sentAt: true, frozenGroupResume: true },
+        select: { id: true, company: true, sentAt: true, frozenGroupResume: true, awaitingReview: true },
         orderBy: { updatedAt: "desc" },
       },
     },
   });
 
   return rows.map((row) => {
-    const liveCount = row.applications.filter((app) => app.sentAt === null && app.frozenGroupResume === null).length;
-    const frozenCount = row.applications.length - liveCount;
-    const companies = [...new Set(row.applications.map((app) => app.company.trim()).filter(Boolean))];
+    const applications = row.applications.filter((app) => !app.awaitingReview);
+    const liveCount = applications.filter((app) => app.sentAt === null && app.frozenGroupResume === null).length;
+    const frozenCount = applications.length - liveCount;
+    const companies = [...new Set(applications.map((app) => app.company.trim()).filter(Boolean))];
     return {
       id: row.id,
       name: row.name,
@@ -410,6 +447,7 @@ export async function listGroupResumes(profileId?: string | null, db: Db = prism
       versionCount: row._count.versions,
       liveCount,
       frozenCount,
+      waitingCount: row.applications.length - applications.length,
       companies,
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -446,6 +484,7 @@ export async function loadGroupResume(id: string, db: Db = prisma) {
   });
   if (!row) return null;
 
+  const waitingCount = await db.application.count({ where: { groupResumeId: id, awaitingReview: true } });
   const liveMembers = row.applications.filter((app) => app.sentAt === null && app.frozenGroupResume === null);
   const frozenMembers = row.applications.filter((app) => app.sentAt !== null || app.frozenGroupResume !== null);
   return {
@@ -454,6 +493,297 @@ export async function loadGroupResume(id: string, db: Db = prisma) {
     trimmed: trimmedSchema.nullable().catch(null).parse(row.trimmed),
     liveMembers,
     frozenMembers,
+    waitingCount,
+  };
+}
+
+// ─── Automatic grouping of scored listings ──────────────────────────────────
+
+/** Listings the user took out of their group, by "source:externalId": each gets a resume of its own. */
+const LISTING_OPT_OUT_SETTING = "listingGroupOptOuts";
+const MAX_OPT_OUTS = 2_000;
+const MAX_LISTINGS = 200;
+
+export const listingKey = (posting: { source: string; externalId: string }) => `${posting.source}:${posting.externalId}`;
+
+export async function loadListingOptOuts(db: Db = prisma): Promise<Set<string>> {
+  const row = await db.setting.findUnique({ where: { key: LISTING_OPT_OUT_SETTING }, select: { value: true } });
+  try {
+    const parsed: unknown = JSON.parse(row?.value ?? "[]");
+    return new Set(Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+async function writeOptOuts(tx: Db, changed: readonly string[], optedOut: boolean): Promise<void> {
+  const keys = await loadListingOptOuts(tx);
+  // Nothing to lift, so nothing to write.
+  if (!optedOut && !changed.some((key) => keys.has(key))) return;
+  for (const key of changed) {
+    if (optedOut) keys.add(key);
+    else keys.delete(key);
+  }
+  const value = JSON.stringify([...keys].slice(-MAX_OPT_OUTS));
+  await tx.setting.upsert({ where: { key: LISTING_OPT_OUT_SETTING }, create: { key: LISTING_OPT_OUT_SETTING, value }, update: { value } });
+}
+
+export async function setListingOptOut(key: string, optedOut: boolean): Promise<void> {
+  await prisma.$transaction((tx) => writeOptOuts(tx, [key], optedOut));
+}
+
+const applicationKey =(applicationId: string) => `application:${applicationId}`;
+
+/** An application's own key, and those of the listings it was made from. */
+async function applicationOptOutKeys(applicationId: string, db: Db): Promise<string[]> {
+  const linked = { where: { applicationId }, select: { source: true, externalId: true } };
+  const refs = [...(await db.posting.findMany(linked)), ...(await db.agentCandidate.findMany(linked))];
+  return [...new Set([applicationKey(applicationId), ...refs.map(listingKey)])];
+}
+
+/** One-click removal from a suggested group, before anything is drafted; `optedOut: false` undoes it. */
+export async function setOfferOptOut(offer: { kind: "posting" | "application"; id: string }, optedOut: boolean): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    if (offer.kind === "application") return writeOptOuts(tx, await applicationOptOutKeys(offer.id, tx), optedOut);
+    const posting = await tx.posting.findUnique({ where: { id: offer.id }, select: { source: true, externalId: true } });
+    if (!posting) throw new ActionError("That posting is no longer in Casefile Jobs.");
+    await writeOptOuts(tx, [listingKey(posting)], optedOut);
+  });
+}
+
+/** Whether documents are written in each posting's own language, so two languages can't share a resume. */
+async function followsPostingLanguage(): Promise<boolean> {
+  return (await loadSettings()).docLanguage === POSTING_LANGUAGE_SETTING;
+}
+
+export type ListingOffer = {
+  /** Its id is the listing's key. */
+  offer: GroupableOffer;
+  postingId: string;
+  breakdown: Breakdown;
+};
+
+/**
+ * The scored listings still open to a draft, each as scored by `profileId`, or
+ * by the profile it fits best. One without scored requirements isn't here.
+ */
+export async function loadListingOffers({ profileId, db = prisma }: { profileId?: string; db?: Db } = {}): Promise<ListingOffer[]> {
+  const [postings, byLanguage] = await Promise.all([
+    db.posting.findMany({
+      where: { mergedIntoId: null, removedAt: null, dismissedAt: null, archivedAt: null, applicationId: null },
+      orderBy: [{ lastFoundAt: "desc" }, { id: "asc" }],
+      take: MAX_LISTINGS,
+      select: { id: true, source: true, externalId: true, title: true, company: true, place: true, description: true },
+    }),
+    followsPostingLanguage(),
+  ]);
+  if (postings.length === 0) return [];
+  const scores = await db.postingScore.findMany({
+    where: { OR: postings.map(({ source, externalId }) => ({ source, externalId })), ...(profileId ? { profileId } : {}) },
+    orderBy: { profileId: "asc" },
+    select: { source: true, externalId: true, profileId: true, breakdown: true },
+  });
+  const best = new Map<string, { profileId: string; breakdown: Breakdown }>();
+  for (const score of scores) {
+    const breakdown = breakdownOf(score.breakdown);
+    if (!breakdown?.requirements.length) continue;
+    const key = listingKey(score);
+    const kept = best.get(key);
+    const coverage = (entry: Breakdown) => ({ coverage: coverageOf({ breakdown: entry }), at: 0 });
+    if (!kept || byBestFit(coverage(breakdown), coverage(kept.breakdown)) < 0) best.set(key, { profileId: score.profileId, breakdown });
+  }
+  return postings.flatMap((posting) => {
+    const scored = best.get(listingKey(posting));
+    if (!scored) return [];
+    const offer = offerFromPosting({ ...posting, id: listingKey(posting), profileId: scored.profileId, breakdown: scored.breakdown });
+    return [{ offer: { ...offer, ...(byLanguage ? { language: postingLanguageOf(posting.description) } : {}) }, postingId: posting.id, breakdown: scored.breakdown }];
+  });
+}
+
+type LiveGroup = { id: string; name: string; profileId: string | null; text: string; members: GroupableOffer[] };
+
+const MEMBER_FIELDS = { id: true, role: true, title: true, company: true, location: true, postingText: true, extracted: true, match: true } as const;
+
+type MemberData = Prisma.ApplicationGetPayload<{ select: typeof MEMBER_FIELDS }>;
+
+/**
+ * Applications as offers. Each is compared by its listing's scored
+ * requirements, as the listings were, else by what was read from its posting.
+ */
+async function memberOffers(rows: readonly { profileId: string | null; applications: readonly MemberData[] }[], byLanguage: boolean, db: Db): Promise<GroupableOffer[][]> {
+  const ids = rows.flatMap((row) => row.applications.map((app) => app.id));
+  const linked = { where: { applicationId: { in: ids } }, select: { applicationId: true, source: true, externalId: true } };
+  const refs = ids.length ? (await Promise.all([db.posting.findMany(linked), db.agentCandidate.findMany(linked)])).flat() : [];
+  const scores = refs.length
+    ? await db.postingScore.findMany({ where: { OR: refs.map(({ source, externalId }) => ({ source, externalId })) }, select: { source: true, externalId: true, profileId: true, breakdown: true } })
+    : [];
+  const breakdowns = new Map(scores.map((score) => [`${listingKey(score)}|${score.profileId}`, breakdownOf(score.breakdown)]));
+  const refOf = new Map(refs.map((ref) => [ref.applicationId, listingKey(ref)]));
+
+  return rows.map((row) =>
+    row.applications.map((app) => {
+      const read = offerFromApplication({ ...app, profileId: row.profileId });
+      const scored = breakdowns.get(`${refOf.get(app.id)}|${row.profileId}`);
+      const requirements = scored?.requirements.length ? scored.requirements : null;
+      const match = matchSchema.safeParse(app.match);
+      const uncovered = requirements
+        ? requirements.filter((entry) => !entry.covered).map((entry) => entry.skill || entry.text)
+        : match.success
+          ? match.data.items.filter((item) => item.result === "gap").map((item) => item.skill || item.requirement)
+          : [];
+      return {
+        ...read,
+        ...(requirements ? { requirements: requirements.map((entry) => entry.text), skills: requirements.flatMap((entry) => entry.skill ?? []) } : {}),
+        ...(uncovered.length > 0 ? { uncovered } : {}),
+        ...(byLanguage ? { language: postingLanguageOf(app.postingText) } : {}),
+      };
+    }),
+  );
+}
+
+const unitsText = (units: unknown) =>
+  unitsSchema
+    .parse(units)
+    .map((unit) => unit.text)
+    .join("\n");
+
+const UNSENT = { sentAt: null, frozenGroupResume: { equals: Prisma.DbNull } };
+
+/** Groups with a written resume and at least one unsent member, those a new listing can join. */
+async function loadLiveGroups(db: Db): Promise<LiveGroup[]> {
+  const [rows, byLanguage] = await Promise.all([
+    db.groupResume.findMany({
+      where: { writtenWith: { not: null }, applications: { some: UNSENT } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      include: { applications: { where: UNSENT, select: MEMBER_FIELDS } },
+    }),
+    followsPostingLanguage(),
+  ]);
+  const members = await memberOffers(rows, byLanguage, db);
+  return rows.map((row, index) => ({ id: row.id, name: row.name, profileId: row.profileId, text: unitsText(row.units), members: members[index] }));
+}
+
+/** How a listing or application is named in a group. */
+export const memberLabel = (title: string, company: string) => [title.trim() || "Untitled posting", company.trim()].filter(Boolean).join(" · ");
+
+export type SharedGroup = {
+  id: string;
+  name: string;
+  /** The unsent applications using its resume, those waiting for review too. */
+  members: { id: string; label: string; awaitingReview: boolean }[];
+  why: GroupWhy;
+};
+
+/** For each of these groups: who shares its resume now, and why they're together. */
+export async function loadSharedGroups(groupIds: readonly string[], { profileIds, db = prisma }: { profileIds?: readonly string[]; db?: Db } = {}): Promise<Map<string, SharedGroup>> {
+  if (groupIds.length === 0) return new Map();
+  const rows = await db.groupResume.findMany({
+    where: { id: { in: [...groupIds] } },
+    include: {
+      applications: {
+        where: { ...UNSENT, ...(profileIds ? { profileId: { in: [...profileIds] } } : {}) },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { ...MEMBER_FIELDS, awaitingReview: true },
+      },
+    },
+  });
+  const offers = await memberOffers(rows, false, db);
+  return new Map(
+    rows.map((row, index) => [
+      row.id,
+      {
+        id: row.id,
+        name: row.name,
+        members: row.applications.map((app) => ({ id: app.id, label: memberLabel(app.role || app.title, app.company), awaitingReview: app.awaitingReview })),
+        why: explainGroup(offers[index], unitsText(row.units)),
+      },
+    ]),
+  );
+}
+
+/** The first group whose every unsent member the listing is similar to, and whose resume names none of their companies. */
+async function groupFitting(offer: GroupableOffer, groups: readonly LiveGroup[], db: Db): Promise<LiveGroup | null> {
+  for (const group of groups) {
+    if (group.profileId !== offer.profileId || !group.members.every((member) => compareForAutoGroup(member, offer))) continue;
+    const named = [offer, ...group.members].map((member) => member.company).filter((company) => mentionsCompany(group.text, [company]));
+    if (named.length > 0) {
+      // A former employer belongs on the resume; the company applied to doesn't, on a shared one.
+      const employers = await db.experience.findMany({ where: { profileId: group.profileId ?? undefined }, select: { company: true } });
+      if (named.some((company) => !employers.some((entry) => mentionsCompany(entry.company, [company])))) continue;
+    }
+    return group;
+  }
+  return null;
+}
+
+/** The unsent group a listing would join as it is, with why, and who is in it. */
+export async function fittingGroupResume(offer: GroupableOffer, db: Db = prisma): Promise<{ id: string; name: string; why: GroupWhy; others: string[] } | null> {
+  const group = await groupFitting(offer, await loadLiveGroups(db), db);
+  return (
+    group && {
+      id: group.id,
+      name: group.name,
+      why: explainGroup([...group.members, offer], group.text),
+      others: group.members.map((member) => memberLabel(member.title, member.company)),
+    }
+  );
+}
+
+export type ListingGroup = {
+  key: string;
+  /** The role the listings share. */
+  name: string;
+  members: { key: string; postingId: string; title: string; company: string }[];
+  sharedSkills: string[];
+  /** The group resume they'd join, when one is written already. */
+  groupResume: { id: string; name: string } | null;
+  /** The applications already using that resume. */
+  applications?: { id: string; label: string }[];
+  /** Why they're together; its members are listing keys and application ids. */
+  why?: GroupWhy;
+};
+
+export type ListingGrouping = { groups: ListingGroup[]; optedOut: string[] };
+
+/**
+ * Which open listings get one resume between them, worked out from their scores
+ * as they are now. Preparing their drafts goes the same way (sharedResumeFor).
+ */
+export async function loadListingGroups(db: Db = prisma): Promise<ListingGrouping> {
+  const [listings, optedOut, live] = await Promise.all([loadListingOffers({ db }), loadListingOptOuts(db), loadLiveGroups(db)]);
+  const byKey = new Map(listings.map((listing) => [listing.offer.id, listing]));
+  const member = (offer: GroupableOffer) => ({ key: offer.id, postingId: byKey.get(offer.id)!.postingId, title: offer.title, company: offer.company });
+
+  const joining = new Map<LiveGroup, GroupableOffer[]>();
+  const open: GroupableOffer[] = [];
+  for (const { offer } of listings) {
+    if (optedOut.has(offer.id)) continue;
+    const group = await groupFitting(offer, live, db);
+    if (group) joining.set(group, [...(joining.get(group) ?? []), offer]);
+    else open.push(offer);
+  }
+
+  return {
+    optedOut: [...optedOut],
+    groups: [
+      ...[...joining].map(([group, offers]) => ({
+        key: group.id,
+        name: group.name,
+        members: offers.map(member),
+        sharedSkills: [],
+        groupResume: { id: group.id, name: group.name },
+        applications: group.members.map((entry) => ({ id: entry.id, label: memberLabel(entry.title, entry.company) })),
+        why: explainGroup([...group.members, ...offers], group.text),
+      })),
+      ...autoGroupOffers(open).map((group) => ({
+        key: group.key,
+        name: group.suggestedName,
+        members: group.members.map(member),
+        sharedSkills: group.sharedSkills,
+        groupResume: null,
+        why: explainGroup(group.members),
+      })),
+    ],
   };
 }
 
@@ -487,7 +817,8 @@ export async function loadSuggestionsForGroup(
 }
 
 async function loadGroupableCandidates(db: Db, { profileId }: { profileId?: string | null } = {}): Promise<GroupableOffer[]> {
-  const [defaultPid, draftApps, postings] = await Promise.all([
+  const [optedOut, defaultPid, draftApps, postings] = await Promise.all([
+    loadListingOptOuts(db),
     profileId !== undefined ? Promise.resolve(profileId) : profileIdOr(null, db),
     db.application.findMany({
       where: {
@@ -554,14 +885,17 @@ async function loadGroupableCandidates(db: Db, { profileId }: { profileId?: stri
     }
   }
 
-  const appOffers = draftApps.map((app) =>
-    offerFromApplication({
-      ...app,
-      profileId: app.profileId ?? defaultPid,
-    }),
-  );
+  // What the user took out of a group isn't suggested again.
+  const appOffers = draftApps
+    .filter((app) => !optedOut.has(applicationKey(app.id)))
+    .map((app) =>
+      offerFromApplication({
+        ...app,
+        profileId: app.profileId ?? defaultPid,
+      }),
+    );
 
-  const postingOffers = postings.map((posting) => {
+  const postingOffers = postings.filter((posting) => !optedOut.has(listingKey(posting))).map((posting) => {
     const scored = bestScoreByPosting.get(`${posting.source}:${posting.externalId}`);
     return offerFromPosting({
       id: posting.id,

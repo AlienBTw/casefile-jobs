@@ -13,6 +13,7 @@ import { REVISE_PROFILE_DELETED } from "@/lib/connector/grant";
 import { documentLabels } from "@/lib/document-labels";
 import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
+import { leaveGroupResume } from "@/lib/group-resumes";
 import { FRAME_LABELS, isFrameUnit, withFrame, type Frame } from "@/lib/letter-frame";
 import { prisma } from "@/lib/prisma";
 import { loadFactTexts, loadProfile } from "@/lib/profile-data";
@@ -28,7 +29,7 @@ import { TONES } from "@/lib/tones";
 // of its own for this. The parts are checked like the AI's: roles, projects
 // and degrees must be the profile's, skills its own skills, certifications,
 // publications and custom sections come from the profile word for word, and with "Never invent experience" on,
-// names and numbers the profile and posting don't back are marked "check this".
+// names and numbers the profile doesn't back are marked "check this" (the posting only names the employer).
 // A Draft saved this way can be revised the same way (public issue 116,
 // update_application), rather than saved again as a second application.
 
@@ -158,9 +159,8 @@ export async function saveWrittenApplication(input: WrittenApplication): Promise
   let letter = letterUnits(input.letter, signOffFor(input.letter, tone, details.language));
   if (settings.strict) {
     const facts = input.note.trim() ? [input.note.trim()] : [];
-    const sources = guardSources(profile, extracted, input.posting, facts);
-    resume = checked(resume, sources);
-    letter = checked(letter, sources);
+    resume = checked(resume, guardSources(profile, extracted, input.posting, facts));
+    letter = checked(letter, guardSources(profile, extracted, input.posting, facts, { correspondence: true }));
   }
 
   const applicationId = await createApplicationFromDocuments({
@@ -205,7 +205,7 @@ export async function reviseWrittenApplication(
   applicationId: string,
   revision: WrittenRevision,
   options?: { strict?: boolean },
-): Promise<{ error: string } | { unverified: { part: string; items: string[] }[] }> {
+): Promise<{ error: string } | { unverified: { part: string; items: string[] }[]; ownCopy?: boolean }> {
   const application = await prisma.application.findUnique({
     where: { id: applicationId, awaitingReview: false },
     select: {
@@ -233,7 +233,7 @@ export async function reviseWrittenApplication(
   const strict = options?.strict === true;
   if (strict && !application.profileId) return { error: REVISE_PROFILE_DELETED };
   const has = (kind: DocumentKind) => application.documents.some((document) => document.kind === kind);
-  const liveGroupId = application.frozenGroupResume === null && application.groupResume ? application.groupResume.id : null;
+  let liveGroupId = application.frozenGroupResume === null && application.groupResume ? application.groupResume.id : null;
   if (revision.resume && !has(DocumentKind.RESUME) && !liveGroupId) {
     return { error: "This application has no tailored resume. The user can write one from the application in Casefile Jobs." };
   }
@@ -252,9 +252,17 @@ export async function reviseWrittenApplication(
   let resume = revision.resume ? resumeUnits(profile, revision.resume, documentLabels(language)) : null;
   let letter = revision.letter ? letterUnits(revision.letter, signOffFor(revision.letter, application.tone, language)) : null;
   if (settings.strict) {
-    const sources = guardSources(profile, extractedOf(application), application.postingText, facts);
-    if (resume) resume = checked(resume, sources);
-    if (letter) letter = checked(letter, sources);
+    const extracted = extractedOf(application);
+    if (resume) resume = checked(resume, guardSources(profile, extracted, application.postingText, facts));
+    if (letter) letter = checked(letter, guardSources(profile, extracted, application.postingText, facts, { correspondence: true }));
+  }
+
+  // A resume written for this one posting mustn't change the other members' or
+  // put its company on a shared one: the application takes its own copy first.
+  const ownCopy = Boolean(resume && liveGroupId);
+  if (ownCopy) {
+    await leaveGroupResume(applicationId);
+    liveGroupId = null;
   }
 
   let leftOut: Trimmed | null = null;
@@ -264,9 +272,7 @@ export async function reviseWrittenApplication(
       if (resume) {
         // What's left out stays out (#217). The revision holds every part of the profile, so the parts
         // left out come off it again, and Put back brings the revised part rather than the old one.
-        const rawTrimmed = liveGroupId
-          ? (await tx.groupResume.findUniqueOrThrow({ where: { id: liveGroupId }, select: { trimmed: true } })).trimmed
-          : (await tx.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, select: { trimmed: true } })).trimmed;
+        const rawTrimmed = (await tx.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, select: { trimmed: true } })).trimmed;
         const trimmed = trimmedSchema.safeParse(rawTrimmed);
         const cuts = trimmed.success ? trimmed.data : [];
         const units = resume;
@@ -292,11 +298,7 @@ export async function reviseWrittenApplication(
   // Written after the document itself: updateDocuments checks it wasn't changed meanwhile.
   const cuts = leftOut as Trimmed | null;
   if (cuts) {
-    if (liveGroupId) {
-      await prisma.groupResume.update({ where: { id: liveGroupId }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
-    } else {
-      await prisma.document.update({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
-    }
+    await prisma.document.update({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
   }
-  return { unverified: unverifiedOf([...(resume ?? []), ...(letter ?? [])]) };
+  return { unverified: unverifiedOf([...(resume ?? []), ...(letter ?? [])]), ...(ownCopy ? { ownCopy } : {}) };
 }

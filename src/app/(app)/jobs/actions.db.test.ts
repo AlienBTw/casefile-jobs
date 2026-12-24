@@ -12,6 +12,7 @@ import {
   dismissFoundPosting,
   loadFullText,
   removeJobSearch,
+  setListingGrouping,
   restorePosting,
   retryAiBatchFailed,
   runJobSearch,
@@ -31,6 +32,7 @@ vi.mock("@/lib/prisma", async () => {
   db.client = createTestClient();
   return { prisma: db.client };
 });
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth/session", () => ({
   getSession: async () => ({ persistent: false, issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) }),
 }));
@@ -200,6 +202,17 @@ describe("Score (#208)", () => {
     );
 
     expect(await startApplicationFrom({ posting })).toEqual({ ok: true, data: { postingId: canonical.id } });
+  });
+});
+
+describe("Automatic grouping", () => {
+  it("keeps a listing out of its group until it is let back in", async () => {
+    const ref = { source: posting.source, externalId: posting.externalId };
+    const stored = async () => (await prisma().setting.findUnique({ where: { key: "listingGroupOptOuts" } }))?.value;
+    expect((await setListingGrouping({ ...ref, grouped: false })).ok).toBe(true);
+    expect(await stored()).toBe(JSON.stringify([`${ref.source}:${ref.externalId}`]));
+    expect((await setListingGrouping({ ...ref, grouped: true })).ok).toBe(true);
+    expect(await stored()).toBe("[]");
   });
 });
 

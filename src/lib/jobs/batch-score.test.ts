@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AiConfig } from "@/lib/ai/config";
 import { factorsFrom, SCORE_POSTING_VERSION } from "@/lib/ai/tasks/score-posting";
+import { forgetAllAnswers } from "@/lib/db-retry";
 import { demoProfile } from "@/lib/demo-profile";
 import { fitFromAnswers } from "@/lib/fit";
 import type { FoundPosting } from "@/lib/job-search/search";
@@ -104,6 +105,8 @@ const job = { id: "job-1", signal: new AbortController().signal, step: vi.fn(asy
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The mocked runners never report an item saved, so its answer would reach the next test.
+  forgetAllAnswers();
   mockPrisma.posting.findUnique.mockResolvedValue(null);
   mockLoadAiConfig.mockResolvedValue(anthropic);
   mockLoadProfile.mockResolvedValue(profile);

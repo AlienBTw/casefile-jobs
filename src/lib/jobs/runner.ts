@@ -8,6 +8,7 @@ import { loadAiConfig } from "@/lib/ai/config";
 import { AiError } from "@/lib/ai/errors";
 import { providerOption } from "@/lib/ai/provider-options";
 import { ConnectorProfileError } from "@/lib/connector/grant";
+import { forgetAnswer, keptAnswer, withDbRetry } from "@/lib/db-retry";
 import { logServerError, logServerWarning } from "@/lib/log";
 import { PdfBrowserError } from "@/lib/pdf/errors";
 import { prisma } from "@/lib/prisma";
@@ -198,7 +199,8 @@ async function finish(
   id: string,
   data: { status: JobStatus; result?: Prisma.InputJsonValue; error?: string },
 ): Promise<void> {
-  const { count } = await prisma.job.updateMany({ where: { id }, data: { ...data, finishedAt: new Date() } });
+  // The result may have cost an AI call: a database that's briefly away mustn't lose it.
+  const { count } = await withDbRetry(() => prisma.job.updateMany({ where: { id }, data: { ...data, finishedAt: new Date() } }));
   if (count > 0) await notify(id);
 }
 
@@ -256,18 +258,24 @@ async function execute(id: string, controller: AbortController): Promise<void> {
     const definition = state.definitions.get(job.type);
     if (!definition) throw new Error(`No job type "${job.type}" is defined.`);
 
-    const result = await definition.run(definition.input.parse(job.input), {
-      id,
-      signal: controller.signal,
-      step: async (name) => {
-        // Deleted meanwhile: there's no one left to do it for.
-        const { count } = await prisma.job.updateMany({ where: { id }, data: { step: name } });
-        if (count === 0) controller.abort();
-        else await notify(id);
-      },
+    // A Retry of a job whose result couldn't be saved saves that result, without doing the work again.
+    const key = `job:${id}`;
+    const result = await keptAnswer(key, async () => {
+      const done = await definition.run(definition.input.parse(job.input), {
+        id,
+        signal: controller.signal,
+        step: async (name) => {
+          // Deleted meanwhile: there's no one left to do it for.
+          const { count } = await prisma.job.updateMany({ where: { id }, data: { step: name } });
+          if (count === 0) controller.abort();
+          else await notify(id);
+        },
+      });
+      // A NUL character can't be saved; the schema checks the result without them, as it will be saved.
+      return definition.result.parse(withoutNul(done)) as Prisma.InputJsonValue;
     });
-    // A NUL character can't be saved; the schema checks the result without them, as it will be saved.
-    await finish(id, { status: JobStatus.DONE, result: definition.result.parse(withoutNul(result)) as Prisma.InputJsonValue });
+    await finish(id, { status: JobStatus.DONE, result });
+    forgetAnswer(key);
   } catch (error) {
     // AI and PDF browser failures already say what to do; anything else is logged and kept vague.
     const stated = error instanceof AiError || error instanceof PdfBrowserError || error instanceof ConnectorProfileError;

@@ -6,6 +6,7 @@ import { getAiProvider } from "@/lib/ai";
 import { loadTaskOptions } from "@/lib/ai/task-options";
 import { extractPosting } from "@/lib/ai/tasks";
 import { extractedSchema, matchFromRequirements, matchSchema } from "@/lib/application-data";
+import { answerKey, forgetAnswer, keptAnswer } from "@/lib/db-retry";
 import { breakdownOf, breakdownSchema, type PostingFit } from "@/lib/fit";
 import { stringsOf } from "@/lib/agent/candidates";
 import { saveScore } from "@/lib/posting-scores";
@@ -58,7 +59,9 @@ export const readPostingJob = defineJob({
     const [provider, options] = await Promise.all([getAiProvider(), loadTaskOptions()]);
 
     await step(READ_POSTING_STEPS[1]);
-    const extraction = await extractPosting(provider, { posting }, { ...options, signal });
+    // Both answers are kept until the score is saved, so reading it again after a failed save asks nothing twice.
+    const readKey = answerKey("read", posting);
+    const extraction = await keptAnswer(readKey, () => extractPosting(provider, { posting }, { ...options, signal }));
 
     await step(READ_POSTING_STEPS[2]);
     const canonical = scored ? await resolveCanonicalPosting(scored) : null;
@@ -67,6 +70,7 @@ export const readPostingJob = defineJob({
     const keptBreakdown = kept ? breakdownOf(kept.breakdown) : null;
     const waiting = kept && keptBreakdown ? null : await levelsProblem(profileId, prisma, strict === true);
     if (waiting) {
+      forgetAnswer(readKey);
       return {
         extracted: extraction.data,
         extractedWith: extraction.promptVersion,
@@ -84,16 +88,21 @@ export const readPostingJob = defineJob({
       const [score, profile] = await Promise.all([loadPostingScorer(), loadScoringProfile(profileId, undefined, strict === true)]);
       const extracted = extraction.data;
       const remote = /\b(remote|home ?office)\b/i.test(extracted.mode ?? "") ? true : null;
-      ({ data: fit, scoredWith } = await score(
-        { title: extracted.title ?? extracted.role ?? "", company: extracted.company ?? "", place: extracted.location ?? "", remote, salary: extracted.salary ?? "", description: posting },
-        profile,
-        signal,
+      const scoreKey = answerKey("read-score", posting, profile);
+      ({ data: fit, scoredWith } = await keptAnswer(scoreKey, () =>
+        score(
+          { title: extracted.title ?? extracted.role ?? "", company: extracted.company ?? "", place: extracted.location ?? "", remote, salary: extracted.salary ?? "", description: posting },
+          profile,
+          signal,
+        ),
       ));
       if (scoreRef) {
         if (strict) await requireLiveProfile(profileId, prisma);
         await saveScore(scoreRef, fit, scoredWith, profileId);
       }
+      forgetAnswer(scoreKey);
     }
+    forgetAnswer(readKey);
 
     return {
       extracted: extraction.data,

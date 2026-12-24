@@ -3,6 +3,8 @@ import "server-only";
 import { AgentCandidateStatus, JobStatus } from "@/generated/prisma/enums";
 import { formatDateTime } from "@/lib/dates";
 import { fitBand } from "@/lib/fit";
+import { listingKey, loadListingGroups, loadSharedGroups, memberLabel } from "@/lib/group-resumes";
+import type { GroupWhy } from "@/lib/posting-groups";
 import { loadJobSearchConfig } from "@/lib/job-search/config";
 import { postedAgo } from "@/lib/job-search/search";
 import { sourceInfo } from "@/lib/job-search/sources";
@@ -56,6 +58,16 @@ export type AgentCandidateView = {
   description: string;
   /** Under Skipped (E32-5): why it was left out. */
   why?: string;
+  /** The resume it shares with similar listings; absent when it gets its own. */
+  shared?: {
+    headline: string;
+    others: string[];
+    why?: GroupWhy;
+    /** Every member with what takes it out: an application that uses the resume, or a listing not drafted yet. */
+    members?: { id: string; label: string; self: boolean; applicationId?: string; listing?: { source: string; externalId: string } }[];
+    /** The group resume, once there is one. */
+    groupResumeId?: string;
+  };
 };
 
 type SearchWatermarkView = { portal: string; name: string; at: string };
@@ -144,6 +156,48 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     for (const run of settings.agentRuns) if (run.message === null) run.message = interruptedRunMessage(run);
   }
   const draftJob = new Map(draftJobs.map((job) => [job.key?.replace(/^agent-candidate:/, ""), job.id]));
+  const [grouping, groupedDrafts] = await Promise.all([
+    loadListingGroups(),
+    prisma.application.findMany({
+      where: { id: { in: candidates.flatMap((candidate) => candidate.applicationId ?? []) }, groupResumeId: { not: null } },
+      select: { id: true, groupResumeId: true },
+    }),
+  ]);
+  const groupResumes = await loadSharedGroups([...new Set(groupedDrafts.flatMap((draft) => draft.groupResumeId ?? []))]);
+  // A draft shares what it was written into; a find, what preparing it would use now.
+  const sharedByDraft = new Map(
+    groupedDrafts.map((draft) => {
+      const group = groupResumes.get(draft.groupResumeId!)!;
+      return [
+        draft.id,
+        {
+          headline: `Shares the resume “${group.name}”`,
+          others: group.members.filter((other) => other.id !== draft.id).map((other) => other.label),
+          why: group.why,
+          members: group.members.map((member) => ({ id: member.id, label: member.label, self: member.id === draft.id, applicationId: member.id })),
+          groupResumeId: group.id,
+        },
+      ];
+    }),
+  );
+  const refOf = (key: string) => ({ source: key.slice(0, key.indexOf(":")), externalId: key.slice(key.indexOf(":") + 1) });
+  const sharedByListing = new Map(
+    grouping.groups.flatMap((group) =>
+      group.members.map((member) => [
+        member.key,
+        {
+          headline: group.groupResume ? `Uses the resume of “${group.groupResume.name}”` : `One resume for ${group.members.length} similar listings`,
+          others: group.members.filter((other) => other.key !== member.key).map((other) => memberLabel(other.title, other.company)),
+          why: group.why,
+          members: [
+            ...group.members.map((other) => ({ id: other.key, label: memberLabel(other.title, other.company), self: other.key === member.key, listing: refOf(other.key) })),
+            ...(group.applications ?? []).map((application) => ({ ...application, self: false, applicationId: application.id })),
+          ],
+          groupResumeId: group.groupResume?.id,
+        },
+      ]),
+    ),
+  );
 
   const setupProblem = await agentSetupProblem();
   const watermarkRows = await listSearchWatermarks(searches.map((search) => search.id));
@@ -180,6 +234,7 @@ export async function loadAgentView(now = new Date()): Promise<AgentView> {
     applicationId: candidate.applicationId,
     draftJobId: draftJob.get(candidate.id) ?? null,
     description: candidate.description,
+    shared: candidate.applicationId ? sharedByDraft.get(candidate.applicationId) : sharedByListing.get(listingKey(candidate)),
   });
   const last = settings.agentRuns[0];
   const slots = planSlots(agentPlan(searches, config));

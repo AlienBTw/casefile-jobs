@@ -4,7 +4,7 @@ import { AgentCandidateStatus, ApplicationOrigin, ApplicationStatus, type Tone }
 import { ActionError } from "@/lib/action";
 import { summaryText, tailoringSummary } from "@/lib/ai/tailoring-summary";
 import { calendarDay } from "@/lib/application-documents";
-import type { Extracted, Match } from "@/lib/application-data";
+import { unitsSchema, type Extracted, type Match } from "@/lib/application-data";
 import { documentLabels } from "@/lib/document-labels";
 import { documentLanguage, resolveDocumentLanguage } from "@/lib/document-language";
 import type { WriteDocumentsResult } from "@/lib/jobs/write-documents";
@@ -69,6 +69,8 @@ export type CreateApplicationInput = {
   language?: string;
   /** Connector drafts require this profile. Other callers leave it off and keep the first-profile fallback. */
   strict?: boolean;
+  /** The group whose resume it shares; `documents` then holds no resume of its own. */
+  groupResumeId?: string | null;
 };
 
 const CLAIMED = "application:";
@@ -99,6 +101,7 @@ async function createOnce({
   profileId: asked,
   language: explicitLanguage,
   strict = false,
+  groupResumeId = null,
 }: CreateApplicationInput): Promise<{ id: string; isNew: boolean }> {
   const profileId = strict ? await requireLiveProfile(asked, prisma) : await profileIdOr(asked);
   const [settings, profile, own] = await Promise.all([loadSettings(), loadProfile(profileId, prisma, strict), loadProfileSettings(profileId, prisma, strict)]);
@@ -124,12 +127,15 @@ async function createOnce({
       labels: documentLabels(language),
     }),
   );
+  const group = groupResumeId ? await prisma.groupResume.findUnique({ where: { id: groupResumeId }, select: { name: true, profileId: true, units: true } }) : null;
+  if (groupResumeId && !group) throw new ActionError("That group resume no longer exists.");
+  if (group?.profileId && group.profileId !== profileId) throw new ActionError("That group resume belongs to a different profile.");
   const summary = tailoringSummary({
     profile,
     company: details.company,
     role: details.role,
     match,
-    resume: documents.resume,
+    resume: group ? unitsSchema.parse(group.units) : documents.resume,
     letter: documents.letter,
     tone,
     note,
@@ -153,7 +159,12 @@ async function createOnce({
         where: { id: claim.candidateId, status: AgentCandidateStatus.DRAFTING },
         data: { status: AgentCandidateStatus.DRAFTED, error: null },
       });
-      if (count === 0) throw new ActionError("That posting is no longer waiting for a draft.");
+      if (count === 0) {
+        // A retry after a save that landed although its answer didn't.
+        const made = await tx.agentCandidate.findFirst({ where: { id: claim.candidateId, status: AgentCandidateStatus.DRAFTED }, select: { applicationId: true } });
+        if (made?.applicationId) return { id: made.applicationId, isNew: false };
+        throw new ActionError("That posting is no longer waiting for a draft.");
+      }
     } else if (claim.kind === "batch") {
       // Lock the posting so it can't be linked between this check and the link below:
       // a write that changes nothing locks it in PostgreSQL and SQLite alike.
@@ -165,6 +176,7 @@ async function createOnce({
     const application = await tx.application.create({
       data: {
         profileId,
+        ...(groupResumeId ? { groupResumeId } : {}),
         // An agent draft stays on the Agent screen until it's approved (#195).
         ...(claim.kind === "agent" ? { origin: ApplicationOrigin.AGENT, agentScore: claim.score, awaitingReview: true } : {}),
         title: details.title || [details.role, details.company].filter(Boolean).join(" · ") || "Untitled application",
@@ -212,7 +224,7 @@ async function createOnce({
               : []),
           ],
         },
-        messages: { create: { role: "AI", text: summaryText(summary) } },
+        messages: { create: { role: "AI", text: [summaryText(summary), group ? `The resume is shared with similar listings, as the group “${group.name}”.` : ""].filter(Boolean).join("\n\n") } },
       },
       select: { id: true },
     });

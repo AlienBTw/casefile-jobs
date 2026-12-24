@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { FitDetails } from "@/components/fit-details";
+import { GroupMembers, GroupReasons, removeWithUndo, type GroupRow } from "@/components/group-why";
 import { ScoreMenu } from "@/components/score-menu";
 import { listingList, listingPreview, ListingRow, listingSplit, PreviewBody, PreviewCard, PreviewFacts, PreviewHeader, RowTag } from "@/components/listing";
 import { ScoreRing } from "@/components/score-ring";
@@ -21,6 +22,7 @@ import { cn } from "@/lib/cn";
 import { isBoardLink } from "@/lib/dedupe";
 import { postingSearchUrl } from "@/lib/posting-search-url";
 import type { BatchView } from "@/lib/ai/batch/runner";
+import type { ListingGroup, ListingGrouping } from "@/lib/group-resumes";
 import type { JobView } from "@/lib/jobs/runner";
 import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type PostingState, type ProfileFit, type ShownPosting } from "@/lib/job-search/search";
 import { portalNames, postingPage, sourceInfo } from "@/lib/job-search/sources";
@@ -36,12 +38,14 @@ import {
   removeArchivedPostings,
   restorePosting,
   savePostingForLater,
+  setListingGrouping,
   splitSameJob,
   startBatchScore,
   startBatchTailor,
   startScoringPosting,
   unsavePosting,
 } from "./actions";
+import { putBackInGroup, removeMemberFromGroup } from "../groups/actions";
 import { AgentDraft } from "./agent-draft";
 import { useStartApplication } from "./use-start-application";
 
@@ -65,7 +69,23 @@ export type PostingResultsProps = {
   profiles?: { id: string; name: string }[];
   /** Called when a batch job starts so the parent screen can track and render it across filter changes. */
   onBatchStarted?: (batch: BatchView) => void;
+  /** Which listings get one resume between them, and which the user took out. */
+  grouping?: ListingGrouping;
 };
+
+/** A listing's share of a resume: with whom, or that the user took it out. */
+type Sharing = { group: ListingGroup | null; optedOut: boolean };
+
+const sharingOf = (grouping: ListingGrouping | undefined, key: string): Sharing => ({
+  group: grouping?.groups.find((group) => group.members.some((member) => member.key === key)) ?? null,
+  optedOut: grouping?.optedOut.includes(key) ?? false,
+});
+
+/** The row's tag: how many listings the one resume is for, or that it's an existing group's. */
+const sharingTag = ({ group }: Sharing) => (!group ? "" : group.groupResume ? "Shared resume" : `One resume for ${group.members.length}`);
+
+/** A postingKey taken apart again: source ids have no colon. */
+const refOf = (key: string) => ({ source: key.slice(0, key.indexOf(":")), externalId: key.slice(key.indexOf(":") + 1) });
 
 /** What a score job gives: the posting's best score and all its scores (E25-5). */
 type Scored = { score: ProfileFit | null; scores: ProfileFit[] };
@@ -218,8 +238,11 @@ export function PostingResults(props: PostingResultsProps) {
   const scoringChanged = (key: string, job: JobView<Scored>) => {
     if (job.status === "DONE" || job.status === "FAILED") {
       setScoring((current) => without(current, key));
-      if (job.status === "DONE" && job.result) updateState(key, job.result);
-      else toast(job.error ?? "The posting couldn't be scored. Try again.");
+      if (job.status === "DONE" && job.result) {
+        updateState(key, job.result);
+        // The new score can put it with similar listings, or take it out.
+        router.refresh();
+      } else toast(job.error ?? "The posting couldn't be scored. Try again.");
       return;
     }
     setScoring((current) => (current[key] ? { ...current, [key]: { ...current[key], step: job.step } } : current));
@@ -306,6 +329,33 @@ export function PostingResults(props: PostingResultsProps) {
     const result = toastResult(await splitSameJob({ postingId: posting.state.postingId }));
     if (result.ok) router.refresh();
   };
+
+  /** One click takes a listing (by its key) out of its group, with Undo. */
+  const ungroup = (key: string) => {
+    const ref = refOf(key);
+    void removeWithUndo({
+      remove: () => setListingGrouping({ ...ref, grouped: false }),
+      undo: () => setListingGrouping({ ...ref, grouped: true }),
+      message: "It gets a resume of its own from now on.",
+      changed: () => router.refresh(),
+    });
+  };
+
+  const regroup = async (posting: ShownPosting) => {
+    const result = toastResult(await setListingGrouping({ source: posting.source, externalId: posting.externalId, grouped: true }));
+    if (!result.ok) return;
+    toast("It can share a resume with similar listings again.");
+    router.refresh();
+  };
+
+  /** Takes an application already using the group's resume out of it. */
+  const leaveGroupWith = (applicationId: string, groupResumeId: string) =>
+    void removeWithUndo({
+      remove: () => removeMemberFromGroup({ applicationId }),
+      undo: () => putBackInGroup({ applicationId, groupResumeId }),
+      message: "Removed from the group. It kept its own editable copy of the resume.",
+      changed: () => router.refresh(),
+    });
 
   const lookupLink = async (posting: ShownPosting) => {
     const key = postingKey(posting);
@@ -429,6 +479,7 @@ export function PostingResults(props: PostingResultsProps) {
             now={now}
             onSelect={select}
             scoring={scoring}
+            grouping={props.grouping}
           />
         )}
 
@@ -458,6 +509,12 @@ export function PostingResults(props: PostingResultsProps) {
           lookingUp={Boolean(lookingUp[postingKey(selected)])}
           lookupNote={lookupNote[postingKey(selected)] ?? null}
           onLookupLink={() => void lookupLink(selected)}
+          sharing={sharingOf(props.grouping, postingKey(selected))}
+          shownKeys={new Set(visible.map(postingKey))}
+          onShow={(key) => select(key)}
+          onUngroup={ungroup}
+          onRegroup={() => void regroup(selected)}
+          onLeaveGroup={leaveGroupWith}
         >
           {!selected.state.dismissed && (
             <StartButton starting={starting === postingKey(selected)} onClick={() => void start(withoutState(selected), postingKey(selected))} />
@@ -506,7 +563,9 @@ function PostingList({
   now,
   onSelect,
   scoring,
+  grouping,
 }: {
+  grouping?: ListingGrouping;
   postings: ShownPosting[];
   /** In the Archive: the postings selected, by postingKey; null elsewhere. */
   chosen: ReadonlySet<string> | null;
@@ -565,7 +624,7 @@ function PostingList({
                 )
               }
               title={title}
-              tag={<StateBadges state={posting.state} now={now} />}
+              tag={<StateBadges state={posting.state} now={now} shared={sharingTag(sharingOf(grouping, key))} />}
               sub={[posting.company, posting.place, posting.remote ? "Remote" : ""].filter(Boolean).join(" · ")}
               meta={[
                 postedAgo(posting.postedAt, now),
@@ -597,8 +656,9 @@ function PostingList({
   );
 }
 
-function StateBadges({ state, now }: { state: PostingState; now: Date }) {
+function StateBadges({ state, now, shared }: { state: PostingState; now: Date; shared: string }) {
   const badges = [
+    shared,
     // In the Archive, nothing is new; one a search found again there is "Still listed" (E22-7).
     state.archived ? state.stillListedAt && `Still listed · ${postedAgo(state.stillListedAt, now)}` : state.new && "New",
     state.applicationId && "Applied",
@@ -618,6 +678,68 @@ function StateBadges({ state, now }: { state: PostingState; now: Date }) {
         <RowTag key={badge}>{badge}</RowTag>
       ))}
     </span>
+  );
+}
+
+/** Says which listings get one resume with this one and why, with a way out for each and back. */
+function SharedResumeNote({
+  sharing: { group, optedOut },
+  own,
+  shownKeys,
+  onShow,
+  onUngroup,
+  onRegroup,
+  onLeaveGroup,
+}: {
+  sharing: Sharing;
+  own: string;
+  shownKeys: ReadonlySet<string>;
+  onShow: (key: string) => void;
+  onUngroup: (key: string) => void;
+  onRegroup: () => void;
+  onLeaveGroup: (applicationId: string, groupResumeId: string) => void;
+}) {
+  if (optedOut) {
+    return (
+      <p role="note" className="rounded-card bg-track px-4 py-3 text-meta text-muted">
+        This listing gets a resume of its own.{" "}
+        <button type="button" onClick={onRegroup} className="underline underline-offset-2 hover:text-ink">
+          Group it with similar listings again
+        </button>
+      </p>
+    );
+  }
+  if (!group) return null;
+  // This one first, then the others, then what already uses the resume.
+  const listings = [...group.members].sort((a, b) => Number(b.key === own) - Number(a.key === own));
+  const rows: GroupRow[] = [
+    ...listings.map((member) => {
+      const label = [member.title || "Untitled posting", member.company].filter(Boolean).join(" · ");
+      return {
+        id: member.key,
+        label,
+        ...(member.key === own
+          ? { note: "This one", remove: { text: "Give this one its own resume", name: `Give this one its own resume: ${label}` } }
+          : { onShow: shownKeys.has(member.key) ? () => onShow(member.key) : undefined }),
+        onRemove: () => onUngroup(member.key),
+      };
+    }),
+    ...(group.applications ?? []).map((application) => ({
+      id: application.id,
+      label: application.label,
+      note: "Already drafted",
+      onRemove: () => onLeaveGroup(application.id, group.groupResume!.id),
+    })),
+  ];
+  return (
+    <div role="note" className="flex flex-col items-start gap-2 rounded-card bg-track px-4 py-3 text-meta">
+      <p className="font-medium">
+        {group.groupResume ? `Uses the resume of “${group.groupResume.name}”` : `One resume for ${group.members.length} similar listings`}
+      </p>
+      <GroupReasons reasons={group.why?.reasons ?? []} />
+      <GroupMembers why={group.why} rows={rows} />
+      <p className="text-muted">Preparing drafts writes one resume for them, without any company&apos;s name, and a cover letter for each.</p>
+    </div>
   );
 }
 
@@ -641,8 +763,22 @@ function PostingDetail({
   lookingUp,
   lookupNote,
   onLookupLink,
+  sharing,
+  shownKeys,
+  onShow,
+  onUngroup,
+  onRegroup,
+  onLeaveGroup,
   children,
 }: {
+  sharing: Sharing;
+  /** The postings in the list now: a member among them can be opened from here. */
+  shownKeys: ReadonlySet<string>;
+  onShow: (key: string) => void;
+  /** Takes a listing out of automatic grouping; lets this one back in. */
+  onUngroup: (key: string) => void;
+  onRegroup: () => void;
+  onLeaveGroup: (applicationId: string, groupResumeId: string) => void;
   ref: Ref<HTMLElement>;
   posting: ShownPosting;
   now: Date;
@@ -845,6 +981,18 @@ function PostingDetail({
             Not the same job
           </button>
         </p>
+      )}
+
+      {!state.applicationId && !state.dismissed && !state.archived && (
+        <SharedResumeNote
+          sharing={sharing}
+          own={postingKey(posting)}
+          shownKeys={shownKeys}
+          onShow={onShow}
+          onUngroup={onUngroup}
+          onRegroup={onRegroup}
+          onLeaveGroup={onLeaveGroup}
+        />
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

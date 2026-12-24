@@ -8,12 +8,17 @@ import { ActionError } from "@/lib/action";
 import { AiError } from "@/lib/ai/errors";
 import { createApplicationFromDocuments, type ApplicationDetails } from "@/lib/application-create";
 import type { Extracted } from "@/lib/application-data";
+import { withDbRetry } from "@/lib/db-retry";
+import { breakdownOf } from "@/lib/fit";
+import { listingKey } from "@/lib/group-resumes";
 import { fullText } from "@/lib/job-search/find";
 import { postingText, type FoundPosting } from "@/lib/job-search/search";
-import { readPostingJob } from "@/lib/jobs/read-posting";
+import { readPostingJob, type ReadPostingResult } from "@/lib/jobs/read-posting";
 import { cancelJob, defineJob, findUnfinishedJobs, type JobContext } from "@/lib/jobs/runner";
-import { writeDocumentsJob } from "@/lib/jobs/write-documents";
+import { sharedResumeFor, type DraftListing } from "@/lib/jobs/tailor-group-resume";
+import { writeDocumentsJob, type WriteDocumentsResult } from "@/lib/jobs/write-documents";
 import { logServerError } from "@/lib/log";
+import { postingLanguageOf, type GroupableOffer } from "@/lib/posting-groups";
 import { dismissPosting, storePosting, unmarkPosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { emit } from "@/lib/notifications/notify";
@@ -27,6 +32,9 @@ import { bestProfileFor } from "@/lib/posting-scores";
 // A candidate's draft (E16-5): written the way New application writes one,
 // kept off Applications until it's approved (#195), and never sent.
 // Adapted from avinashbatchala's fork of Dossier.
+
+/** What a candidate's AI calls gave, kept until its draft is saved, so a retry doesn't pay for them again. */
+const paid = new Map<string, { profileId: string; reading?: ReadPostingResult; written?: { documents: WriteDocumentsResult; groupResumeId: string | null } }>();
 
 /** The key of a candidate's draft job, so a second click finds the one under way. */
 export const draftJobKey = (candidateId: string) => `agent-candidate:${candidateId}`;
@@ -62,6 +70,33 @@ function detailsFrom(extracted: Extracted): ApplicationDetails {
   };
 }
 
+/** The candidate as a listing to group, by its scored requirements when it has them. */
+async function draftListing(candidate: AgentCandidate, description: string, posting: string, profileId: string, reading: ReadPostingResult, docLanguage: string): Promise<DraftListing> {
+  const score = await prisma.postingScore.findUnique({
+    where: { source_externalId_profileId: { source: candidate.source, externalId: candidate.externalId, profileId } },
+    select: { breakdown: true },
+  });
+  const scored = (breakdownOf(score?.breakdown) ?? reading.fit?.breakdown)?.requirements;
+  const requirements = scored?.length ? scored : reading.extracted.requirements;
+  const offer: GroupableOffer = {
+    id: listingKey(candidate),
+    kind: "posting",
+    title: candidate.title,
+    company: reading.extracted.company ?? candidate.company,
+    place: candidate.place,
+    profileId,
+    requirements: requirements.map((entry) => entry.text),
+    skills: requirements.flatMap((entry) => entry.skill ?? []),
+    description,
+    ...(docLanguage === "__posting" ? { language: postingLanguageOf(description) } : {}),
+  };
+  const { extracted, match } = reading;
+  return {
+    offer,
+    member: { role: extracted.role ?? candidate.title, company: offer.company, location: extracted.location ?? candidate.place, mode: extracted.mode ?? "", postingText: posting, extracted, match, facts: [] },
+  };
+}
+
 /**
  * Prepares a candidate's draft. It's claimed first (SCORED → DRAFTING), so a
  * retry, a second click and auto-draft can't make two applications; a failure
@@ -94,33 +129,46 @@ export async function draftCandidate(candidateId: string, context: JobContext): 
     const best = foundBy?.search?.allProfiles ? await bestProfileFor(candidate) : null;
     const profileId = await profileIdOr(best ?? foundBy?.search?.profileId);
 
+    const kept = paid.get(candidateId)?.profileId === profileId ? paid.get(candidateId)! : { profileId };
+    paid.set(candidateId, kept);
     await context.step(`Reading the posting from ${name}`);
     // Its score for that profile, when the agent kept one, answers How you match with no new call (E25-7).
-    const reading = await readPostingJob.run({ posting, profileId, scored: { source: candidate.source, externalId: candidate.externalId } }, context);
+    const reading = kept.reading ?? (await readPostingJob.run({ posting, profileId, scored: { source: candidate.source, externalId: candidate.externalId } }, context));
+    kept.reading = reading;
     await context.step(`Writing the draft for ${name}`);
     const settings = await loadSettings();
-    const documents = await writeDocumentsJob.run(
-      { readJobId: context.id, posting, extracted: reading.extracted, match: reading.match, tone: settings.defaultTone, note: "", write: "both", profileId },
-      context,
-    );
+    if (!kept.written) {
+      // Similar listings share one resume; this draft then only writes its own letter.
+      const groupResumeId = await sharedResumeFor(await draftListing(candidate, description, posting, profileId, reading, settings.docLanguage), { signal: context.signal });
+      const documents = await writeDocumentsJob.run(
+        { readJobId: context.id, posting, extracted: reading.extracted, match: reading.match, tone: settings.defaultTone, note: "", write: groupResumeId ? "letter" : "both", profileId },
+        context,
+      );
+      kept.written = { documents, groupResumeId };
+    }
+    const { documents, groupResumeId } = kept.written;
     // Keep the whole text, so a retry doesn't fetch it again.
     if (!candidate.complete && description !== candidate.description) {
-      await prisma.agentCandidate.update({ where: { id: candidateId }, data: { description, complete: true } });
+      await withDbRetry(() => prisma.agentCandidate.update({ where: { id: candidateId }, data: { description, complete: true } }));
     }
 
-    const applicationId = await createApplicationFromDocuments({
-      reading: { posting, ...reading },
-      documents,
-      match: reading.match,
-      details: detailsFrom(reading.extracted),
-      postingUrl: candidate.url,
-      tone: settings.defaultTone,
-      note: "",
-      claim: { kind: "agent", candidateId, score: candidate.score },
-      profileId,
-    });
+    const applicationId = await withDbRetry(() =>
+      createApplicationFromDocuments({
+        reading: { posting, ...reading },
+        documents,
+        groupResumeId,
+        match: reading.match,
+        details: detailsFrom(reading.extracted),
+        postingUrl: candidate.url,
+        tone: settings.defaultTone,
+        note: "",
+        claim: { kind: "agent", candidateId, score: candidate.score },
+        profileId,
+      }),
+    );
+    paid.delete(candidateId);
     // The job holds nothing of the draft, but goes with it all the same.
-    await prisma.job.updateMany({ where: { id: context.id }, data: { applicationId } });
+    await withDbRetry(() => prisma.job.updateMany({ where: { id: context.id }, data: { applicationId } }));
     return applicationId;
   } catch (error) {
     const known = error instanceof AiError || error instanceof ActionError;
@@ -191,6 +239,7 @@ export async function dismissCandidate(candidateId: string): Promise<{ undo: Dis
   if (candidate.status === AgentCandidateStatus.APPROVED) throw new ActionError("That draft was approved: it's in Applications now.");
 
   for (const job of await findUnfinishedJobs(draftJobKey(candidateId))) await cancelJob(job.id);
+  paid.delete(candidateId);
   const hadDraft = Boolean(candidate.applicationId) || candidate.status !== AgentCandidateStatus.SCORED;
   await dismissPosting(foundFromCandidate(candidate));
   await prisma.$transaction(async (tx) => {

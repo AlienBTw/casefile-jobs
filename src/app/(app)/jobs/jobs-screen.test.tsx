@@ -30,6 +30,7 @@ import {
   unsavePosting,
 } from "./actions";
 import { prepareAgentDraft } from "../agent/actions";
+import { setListingGrouping } from "./actions";
 import { JobsScreen } from "./jobs-screen";
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
@@ -65,6 +66,7 @@ vi.mock("./actions", () => ({
   cancelAiBatchAction: vi.fn(),
   retryAiBatchFailed: vi.fn(),
   getAiBatchStatus: vi.fn(),
+  setListingGrouping: vi.fn(async () => ({ ok: true, data: null })),
 }));
 
 const countries = [
@@ -1051,5 +1053,51 @@ describe("exclude keywords in SourceBar and Positions LibraryBar", () => {
     await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent(/Casefile couldn't find a verified posting link/));
     expect(screen.getByRole("link", { name: /^Find posting/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Open posting/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("listings that share a resume", () => {
+  const grouping = {
+    optedOut: ["JSEARCH:c"],
+    groups: [
+      {
+        key: "JSEARCH:a",
+        name: "Product Designer",
+        sharedSkills: [],
+        groupResume: null,
+        members: ["a", "b"].map((id) => ({ key: `JSEARCH:${id}`, postingId: `p-${id}`, title: `Designer ${id}`, company: `Company ${id}` })),
+      },
+    ],
+  };
+  const list = () => renderScreen({ ...found([posting("a"), posting("b"), posting("c")]), grouping });
+
+  it("says which listings get one resume, opens a member, and takes one out", async () => {
+    list();
+    expect(screen.getAllByText("One resume for 2")).toHaveLength(2);
+    expect(screen.getByText("One resume for 2 similar listings")).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole("list", { name: "Listings sharing the resume" })).getByRole("button", { name: "Designer b · Company b" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Designer b" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Give this one its own resume: Designer b · Company b" }));
+    expect(setListingGrouping).toHaveBeenCalledWith({ source: "JSEARCH", externalId: "b", grouped: false });
+    await waitFor(() => expect(router.refresh).toHaveBeenCalled());
+  });
+
+  it("removes another member in one click, with Undo, and no dialog", async () => {
+    list();
+    await userEvent.click(within(screen.getByRole("list", { name: "Listings sharing the resume" })).getByRole("button", { name: "Designer b · Company b" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove Designer a · Company a from the group" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(setListingGrouping).toHaveBeenLastCalledWith({ source: "JSEARCH", externalId: "a", grouped: false });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.any(String), { action: { label: "Undo", onClick: expect.any(Function) } }));
+    vi.mocked(toast).mock.calls.at(-1)![1]!.action!.onClick();
+    await waitFor(() => expect(setListingGrouping).toHaveBeenLastCalledWith({ source: "JSEARCH", externalId: "a", grouped: true }));
+  });
+
+  it("leaves a single listing on its own, and lets one that was taken out back in", async () => {
+    list();
+    await userEvent.click(screen.getByRole("button", { name: /Designer c/ }));
+    expect(screen.queryByText(/similar listings$/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Group it with similar listings again" }));
+    expect(setListingGrouping).toHaveBeenCalledWith({ source: "JSEARCH", externalId: "c", grouped: true });
   });
 });

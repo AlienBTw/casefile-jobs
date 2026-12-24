@@ -5,7 +5,7 @@ import type { Extracted } from "@/lib/application-data";
 import type { ProfileData } from "@/lib/profile";
 import { TONES } from "@/lib/tones";
 
-import { factSources, guardSources, unverifiedFacts } from "../fact-guard";
+import { guardSources, unverifiedFacts } from "../fact-guard";
 
 import { emailForPrompt, UNTRUSTED_EMAIL } from "./classify-reply";
 import { applicationFacts, candidateFacts, CREATIVITY, jobForPrompt, NO_EM_DASHES, profileForPrompt, system, truthfulness, type Task } from "./prompt-parts";
@@ -89,9 +89,10 @@ export const draftReply: Task<DraftReplyInput, DraftedReply> = async (provider, 
   const body = [answer.greeting.trim(), ...answer.paragraphs.map((text) => text.trim()).filter(Boolean), [signOff, profile.basics.name.trim()].filter(Boolean).join("\n")]
     .filter(Boolean)
     .join("\n\n");
-  // The employer's mail, the note and the slots may be quoted back: they back facts too.
+  // The employer's mail, the note and the slots may be quoted back: they back facts too. The posting
+  // only says who the job is with.
   const sources = options.strict
-    ? factSources([guardSources(profile, extracted, posting, facts).text, email.body, email.from, email.subject, note, ...slots, ...thread])
+    ? guardSources(profile, extracted, posting, [...facts, email.body, email.from, email.subject, note, ...slots, ...thread], { correspondence: true })
     : null;
   return {
     data: { body, gaps: answer.gaps.map((gap) => gap.trim()).filter(Boolean), unverified: sources ? unverifiedFacts(body, sources) : [] },

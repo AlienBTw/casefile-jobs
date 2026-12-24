@@ -4,9 +4,14 @@ import { z } from "zod";
 
 import { createApplicationFromDocuments, type ApplicationDetails } from "@/lib/application-create";
 import type { Extracted } from "@/lib/application-data";
-import { readPostingJob } from "@/lib/jobs/read-posting";
+import { POSTING_LANGUAGE_SETTING } from "@/lib/document-language";
+import { breakdownOf } from "@/lib/fit";
+import { listingKey } from "@/lib/group-resumes";
+import { readPostingJob, type ReadPostingResult } from "@/lib/jobs/read-posting";
 import { defineJob } from "@/lib/jobs/runner";
+import { sharedResumeFor, type DraftListing } from "@/lib/jobs/tailor-group-resume";
 import { writeDocumentsJob } from "@/lib/jobs/write-documents";
+import { postingLanguageOf } from "@/lib/posting-groups";
 import { prisma } from "@/lib/prisma";
 import { loadSettings } from "@/lib/settings-data";
 
@@ -41,6 +46,39 @@ async function guardDraft(familyId: string | null, profileId: string): Promise<s
   return requireLiveProfile(profileId, prisma);
 }
 
+/** What's being drafted as a listing to group: its Positions posting's, when it came from one. */
+async function draftListing(jobId: string, text: string, postingId: string | null, profileId: string, reading: ReadPostingResult, docLanguage: string): Promise<DraftListing> {
+  const stored = postingId ? await prisma.posting.findUnique({ where: { id: postingId } }) : null;
+  const score = stored
+    ? await prisma.postingScore.findUnique({
+        where: { source_externalId_profileId: { source: stored.source, externalId: stored.externalId, profileId } },
+        select: { breakdown: true },
+      })
+    : null;
+  const { extracted, match } = reading;
+  const scored = (breakdownOf(score?.breakdown) ?? reading.fit?.breakdown)?.requirements;
+  const requirements = scored?.length ? scored : extracted.requirements;
+  const description = stored?.description || text;
+  const role = extracted.role ?? stored?.title ?? "";
+  const company = extracted.company ?? stored?.company ?? "";
+  const location = extracted.location ?? stored?.place ?? "";
+  return {
+    offer: {
+      id: stored ? listingKey(stored) : `connector:${jobId}`,
+      kind: "posting",
+      title: stored?.title || role,
+      company,
+      place: location,
+      profileId,
+      requirements: requirements.map((entry) => entry.text),
+      skills: requirements.flatMap((entry) => entry.skill ?? []),
+      description,
+      ...(docLanguage === POSTING_LANGUAGE_SETTING ? { language: postingLanguageOf(description) } : {}),
+    },
+    member: { role, company, location, mode: extracted.mode ?? "", postingText: text, extracted, match, facts: [] },
+  };
+}
+
 export const connectorDraftJob = defineJob({
   type: "connector-draft",
   input: z.object({
@@ -61,14 +99,21 @@ export const connectorDraftJob = defineJob({
     const reading = await readPostingJob.run({ posting, profileId, strict: true }, context);
     const settings = await loadSettings();
     const still = await guardDraft(familyId, asked);
+    // Similar listings share one resume, as in the agent's and batch drafts. A note asks for this one's own.
+    const shared = note.trim()
+      ? null
+      : await sharedResumeFor(await draftListing(context.id, posting, postingId, still, reading, settings.docLanguage), { signal: context.signal });
+    // Only a group this profile can use: else it would be left with no resume of its own.
+    const groupResumeId = shared && (await prisma.groupResume.count({ where: { id: shared, profileId: still } })) ? shared : null;
     const documents = await writeDocumentsJob.run(
-      { readJobId: context.id, posting, extracted: reading.extracted, match: reading.match, tone: settings.defaultTone, note, write: "both", profileId: still, strict: true },
+      { readJobId: context.id, posting, extracted: reading.extracted, match: reading.match, tone: settings.defaultTone, note, write: groupResumeId ? "letter" : "both", profileId: still, strict: true },
       context,
     );
     const profileForApplication = await guardDraft(familyId, asked);
     const applicationId = await createApplicationFromDocuments({
       reading: { posting, ...reading },
       documents,
+      groupResumeId,
       match: reading.match,
       details: detailsFrom(reading.extracted),
       postingUrl,

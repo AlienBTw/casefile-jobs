@@ -303,7 +303,7 @@ describe("GroupResume lifecycle, freeze-on-Sent, AI cost, compatibility, and exp
     expect(docs2.resume?.units[0].text).toBe("Tailored once for the entire Junior AI Engineer group.");
   });
 
-  it("supports connector update_application on live group drafts with #165 trimmed reconciliation and refuses sent apps", async () => {
+  it("gives a grouped draft its own copy on connector update_application, with #165 trimmed reconciliation, and refuses sent apps", async () => {
     const { id: groupId } = await createGroupResume({
       name: "Junior AI Engineer",
       profileId: TEST_PROFILE_ID,
@@ -327,16 +327,26 @@ describe("GroupResume lifecycle, freeze-on-Sent, AI cost, compatibility, and exp
       data: { id: "mcp-app", profileId: TEST_PROFILE_ID, groupResumeId: groupId, company: "Acme", role: "Junior AI Engineer" },
     });
 
+    const before = await prisma().groupResume.findUniqueOrThrow({ where: { id: groupId } });
     const revised = await reviseWrittenApplication(app.id, {
       change: "Updated summary",
       resume: { summary: "Refined via MCP", roles: [], projects: [], education: [], skills: ["Python"] },
     });
-    expect("error" in revised).toBe(false);
+    expect(revised).toMatchObject({ ownCopy: true });
 
+    // The change is for this application only: the shared resume is left as it was.
     const group = await prisma().groupResume.findUniqueOrThrow({ where: { id: groupId } });
-    expect(unitsSchema.parse(group.units).map((u) => u.id)).not.toContain("skills");
+    expect(group.units).toEqual(before.units);
+    expect(group.trimmed).toEqual(before.trimmed);
+    expect((await prisma().application.findUniqueOrThrow({ where: { id: app.id } })).groupResumeId).toBeNull();
+
     // Bullets restored by profile lines are no longer in trimmed, while left-out unit stays out (#165).
-    expect(trimmedSchema.parse(group.trimmed)).toEqual([{ kind: "unit", unit: expect.objectContaining({ id: "skills" }), index: 2, byHand: true }]);
+    const own = await prisma().document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId: app.id, kind: DocumentKind.RESUME } } });
+    const units = unitsSchema.parse(own.units);
+    expect(units.find((u) => u.id === "summary")?.text).toBe("Refined via MCP");
+    expect(units.find((u) => u.id === "experience:exp-1")?.text).toBe("Built Python services");
+    expect(units.map((u) => u.id)).not.toContain("skills");
+    expect(trimmedSchema.parse(own.trimmed)).toEqual([{ kind: "unit", unit: expect.objectContaining({ id: "skills", text: "Python" }), index: 2, byHand: true }]);
 
     await applyStatusChange(prisma(), app.id, ApplicationStatus.SENT, new Date("2026-11-24T13:00:00Z"));
     const blocked = await reviseWrittenApplication(app.id, { change: "Too late", match: [] });

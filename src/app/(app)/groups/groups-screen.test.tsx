@@ -1,16 +1,17 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "@/components/toast";
 
-import { createGroup, deleteGroup, renameGroup } from "./actions";
+import { createGroup, deleteGroup, renameGroup, setSuggestionMember } from "./actions";
 import { GroupsScreen, type GroupsScreenProps } from "./groups-screen";
 
 vi.mock("./actions", () => ({
   createGroup: vi.fn(async () => ({ ok: true, data: { id: "grp-new" } })),
   renameGroup: vi.fn(async () => ({ ok: true, data: null })),
   deleteGroup: vi.fn(async () => ({ ok: true, data: { detachedDrafts: 2, preservedSent: 1 } })),
+  setSuggestionMember: vi.fn(async () => ({ ok: true, data: null })),
 }));
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (r: unknown) => r }));
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
@@ -47,6 +48,13 @@ describe("GroupsScreen", () => {
     expect(router.push).toHaveBeenCalledWith("/groups/grp-new");
   });
 
+  it("says new drafts are grouped automatically, and suggestions wait to be created", () => {
+    render(<GroupsScreen {...baseProps} />);
+    expect(screen.getByText(/New drafts from similar listings are grouped automatically\./)).toBeInTheDocument();
+    expect(screen.getByText("These drafts and listings are left alone until you create the group")).toBeInTheDocument();
+    expect(screen.queryByText(/nothing is assigned automatically/)).not.toBeInTheDocument();
+  });
+
   it("lists groups across companies, renames, and confirms before deleting", async () => {
     const user = userEvent.setup();
     render(
@@ -64,6 +72,7 @@ describe("GroupsScreen", () => {
             fitToPage: true,
             versionCount: 2,
             liveCount: 2,
+            waitingCount: 3,
             frozenCount: 1,
             companies: ["Acme AI", "Globex Robotics", "Initech Labs"],
             updatedAt: "2026-11-24T10:00:00.000Z",
@@ -74,6 +83,7 @@ describe("GroupsScreen", () => {
 
     expect(screen.getByText("2 live drafts")).toBeInTheDocument();
     expect(screen.getByText("1 frozen snapshot")).toBeInTheDocument();
+    expect(screen.getByText("3 waiting for your review")).toBeInTheDocument();
     expect(screen.getByText(/Acme AI, Globex Robotics, Initech Labs/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Rename" }));
@@ -113,7 +123,8 @@ describe("GroupsScreen", () => {
     );
 
     expect(createGroup).not.toHaveBeenCalled();
-    expect(screen.getByText("Shared requirements: Python, PyTorch")).toBeInTheDocument();
+    // Worked out from the two offers, which share no skill: not the passed-in summary line.
+    expect(screen.getByRole("list", { name: "Why they're grouped" })).toHaveTextContent("They have no requirement in common.");
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expect(createGroup).toHaveBeenCalledWith({
       name: "Junior AI Engineer",
@@ -121,5 +132,21 @@ describe("GroupsScreen", () => {
       fromApplicationId: "a1",
       memberApplicationIds: ["a1"],
     });
+  });
+
+  it("takes an offer out of a suggested group in one click, before any draft exists", async () => {
+    const user = userEvent.setup();
+    const offer = (id: string, company: string) => ({ id, kind: "posting" as const, title: "AI Engineer", company, place: "Berlin", profileId: "p1", skills: ["Python"], requirements: ["Python"] });
+    render(
+      <GroupsScreen
+        {...baseProps}
+        suggestions={[{ key: "p1|p2", suggestedName: "AI Engineer", profileId: "p1", overlapScore: 1, sharedSkills: ["Python"], reason: "", members: [offer("p1", "Acme"), offer("p2", "Globex")] }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Remove AI Engineer · Globex from the suggested group" }));
+    expect(setSuggestionMember).toHaveBeenCalledWith({ kind: "posting", id: "p2", out: true });
+    expect(toast).toHaveBeenCalledWith(expect.any(String), { action: { label: "Undo", onClick: expect.any(Function) } });
+    vi.mocked(toast).mock.calls.at(-1)![1]!.action!.onClick();
+    await waitFor(() => expect(setSuggestionMember).toHaveBeenLastCalledWith({ kind: "posting", id: "p2", out: false }));
   });
 });

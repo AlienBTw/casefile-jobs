@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { FitDetails } from "@/components/fit-details";
+import { GroupReasons, MemberWhyLines } from "@/components/group-why";
 import { ScoreRing } from "@/components/score-ring";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -27,7 +28,7 @@ import { TONES } from "@/lib/tones";
 import { ApplicationHeader } from "../applications/[id]/application-header";
 import { FitColumn, FitPanel, type GapActions } from "../applications/[id]/fit-column";
 
-import type { Details } from "./new-application";
+import type { Details, JoinedGroup } from "./new-application";
 
 const TONE_OPTIONS = Object.values(Tone).map((tone) => ({ value: tone, label: TONES[tone].label }));
 const WRITE_LABELS: Record<DocumentsToWrite, string> = { both: "Resume and letter", resume: "Resume", letter: "Cover letter" };
@@ -90,6 +91,8 @@ export function ReviewStep({
   groupResumes = [],
   groupResumeId = null,
   onGroupResumeId,
+  joined = null,
+  onOwnResume,
   starting,
   onStart,
   saving,
@@ -127,6 +130,9 @@ export function ReviewStep({
   groupResumes?: readonly GroupResumeSummary[];
   groupResumeId?: string | null;
   onGroupResumeId?: (id: string | null) => void;
+  /** The similar group it was joined to by default. */
+  joined?: JoinedGroup | null;
+  onOwnResume?: () => void;
   starting: boolean;
   onStart: () => void;
   saving: boolean;
@@ -302,6 +308,11 @@ export function ReviewStep({
                     groupResumes={groupResumes}
                     groupResumeId={groupResumeId}
                     onGroupResumeId={onGroupResumeId}
+                    joinedNote={
+                      joined && joined.id === groupResumeId && onOwnResume ? (
+                        <JoinedNote joined={joined} name={[details.role || details.title, details.company].filter(Boolean).join(" · ")} onOwnResume={onOwnResume} />
+                      ) : null
+                    }
                   />
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
@@ -438,6 +449,22 @@ function PostingCard({ posting, postingUrl, match, onHide }: { posting: string; 
   );
 }
 
+/** Why it was joined to a group without asking, and one click out. */
+function JoinedNote({ joined, name, onOwnResume }: { joined: JoinedGroup; name: string; onOwnResume: () => void }) {
+  // The posting being read is the last one compared.
+  const own = joined.why.members.at(-1);
+  return (
+    <div role="note" className="flex flex-col items-start gap-1.5 rounded-card bg-track px-4 py-3 text-meta">
+      <p className="font-medium">It shares the resume “{joined.name}” with {joined.others.join(", ")}.</p>
+      <GroupReasons reasons={joined.why.reasons} />
+      {own && <MemberWhyLines member={own} against={joined.why.against} />}
+      <button type="button" aria-label={`Give ${name || "this posting"} its own resume`} onClick={onOwnResume} className="underline underline-offset-2 hover:text-ink">
+        Give it its own resume
+      </button>
+    </div>
+  );
+}
+
 /** "How to write it" (E31-3, design 6a2): what to write, the letter's tone, its language, and a note kept as a fact. */
 function HowToWrite({
   roleTitle,
@@ -454,7 +481,9 @@ function HowToWrite({
   groupResumes,
   groupResumeId,
   onGroupResumeId,
+  joinedNote,
 }: {
+  joinedNote?: ReactNode;
   roleTitle: string;
   write: DocumentsToWrite;
   onWrite: (write: DocumentsToWrite) => void;
@@ -504,6 +533,7 @@ function HowToWrite({
             Resume
           </span>
           <div className="flex flex-col gap-2.5">
+            {joinedNote}
             <SegmentedControl
               aria-labelledby={resumeSourceId}
               options={[

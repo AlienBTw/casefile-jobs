@@ -6,12 +6,18 @@ import { toast } from "@/components/toast";
 import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 
 import { approveAgentDraft, dismissAgentCandidate, lookupCandidateLink, prepareAgentDraft, runAgentNow } from "./actions";
+import { putBackInGroup, removeMemberFromGroup } from "../groups/actions";
 import { AgentScreen } from "./agent-screen";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/agent" }));
 vi.mock("@/hooks/use-job", () => ({ useJob: () => null }));
 vi.mock("@/components/toast", () => ({ toast: vi.fn(), toastResult: (result: { ok: boolean }) => result }));
+vi.mock("../jobs/actions", () => ({ setListingGrouping: vi.fn(async () => ({ ok: true, data: null })) }));
+vi.mock("../groups/actions", () => ({
+  removeMemberFromGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: "grp-1", groupName: "Designer" } })),
+  putBackInGroup: vi.fn(async () => ({ ok: true, data: null })),
+}));
 vi.mock("./actions", () => ({
   runAgentNow: vi.fn(async () => ({ ok: true, data: { jobId: "run-1", reused: false } })),
   prepareAgentDraft: vi.fn(async () => ({ ok: true, data: { jobId: "draft-1", applicationId: null } })),
@@ -73,6 +79,33 @@ const open = (changes: Partial<AgentView> = {}, tab?: "drafts" | "finds" | "skip
 beforeEach(() => vi.clearAllMocks());
 
 describe("AgentScreen (E16-6)", () => {
+  it("says when a draft shares its resume, and that dismissing it keeps that resume", async () => {
+    const shared = { headline: "Shares the resume “Designer”", others: ["Designer · Other GmbH"] };
+    open({ drafts: [card("d1", 91, { applicationId: "app-1", shared })] });
+    expect(screen.getByText("Shares the resume “Designer”")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Listings sharing the resume" })).getByText("Designer · Other GmbH")).toBeInTheDocument();
+    expect(screen.getByText("Shared resume and its own letter, ready to review")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss with its draft" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("The resume it shares with similar listings stays.");
+  });
+
+  it("says why, and takes a member out in one click with Undo", async () => {
+    const shared = {
+      headline: "Shares the resume “Designer”",
+      others: ["Designer · Other GmbH"],
+      groupResumeId: "grp-1",
+      why: { reasons: ["Both ask for Figma."], members: [], against: "profile" as const },
+      members: [{ id: "app-2", label: "Designer · Other GmbH", self: false, applicationId: "app-2" }],
+    };
+    open({ drafts: [card("d1", 91, { applicationId: "app-1", shared })] });
+    expect(screen.getByRole("list", { name: "Why they're grouped" })).toHaveTextContent("Both ask for Figma.");
+    await userEvent.click(screen.getByRole("button", { name: "Remove Designer · Other GmbH from the group" }));
+    expect(removeMemberFromGroup).toHaveBeenCalledWith({ applicationId: "app-2" });
+    expect(toast).toHaveBeenCalledWith(expect.any(String), { action: { label: "Undo", onClick: expect.any(Function) } });
+    vi.mocked(toast).mock.calls.at(-1)![1]!.action!.onClick();
+    await waitFor(() => expect(putBackInGroup).toHaveBeenCalledWith({ groupResumeId: "grp-1", applicationId: "app-2" }));
+  });
+
   it.each([null, "The agent scan was interrupted. Try again."])("does not present a collected source page as overall success for batch outcome %s", (batchMessage) => {
     const search = { id: "one", name: "Incomplete", query: { keywords: "Designer", place: "", country: "", radiusKm: 25 as const, remoteOnly: false, postedWithin: "any" as const, excludeKeywords: [] }, enabled: false, sort: 0, profileId: null, allProfiles: false, createdAt: new Date(), updatedAt: new Date() };
     open({ searches: [search], searchHistory: [{ searchId: "one", searchName: search.name, found: 3, fresh: 0, error: null, at: "Tue 20 Oct, 07:00", batchMessage }] });

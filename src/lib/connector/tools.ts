@@ -9,7 +9,7 @@ import { isAiUsable } from "@/lib/ai/config";
 import { profileForPrompt } from "@/lib/ai/tasks/prompt-parts";
 import { unitsSchema } from "@/lib/application-data";
 import { fitBand, fitFrom } from "@/lib/fit";
-import { readFrozenGroupResume } from "@/lib/group-resumes";
+import { loadSharedGroups, readFrozenGroupResume } from "@/lib/group-resumes";
 import { countryCodeFor, countryName } from "@/lib/job-search/countries";
 import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { fullText } from "@/lib/job-search/find";
@@ -184,6 +184,25 @@ function groupResumeVisible(grant: ConnectorGrant, profileId: string | null): bo
 }
 
 /** "product designer in Berlin (remote only, entry level, minus senior manager, C++)": what search_jobs searched. */
+type GroupedRow = { id: string; groupResumeId: string | null; sentAt: Date | null; frozenGroupResume: unknown };
+
+/** How many other applications a change to each row's resume would reach: the unsent ones on the same
+ *  group resume that this connection may see. A sent one keeps its own frozen copy. */
+async function sharedCounts(grant: ConnectorGrant, rows: readonly GroupedRow[]): Promise<(row: GroupedRow) => number | undefined> {
+  const ids = [...new Set(rows.flatMap((row) => row.groupResumeId ?? []))];
+  const members = ids.length
+    ? await prisma.application.findMany({
+        where: { groupResumeId: { in: ids }, sentAt: null },
+        select: { id: true, profileId: true, groupResumeId: true, frozenGroupResume: true },
+      })
+    : [];
+  const live = members.filter((member) => member.frozenGroupResume === null && applicationInGrant(grant, member));
+  return (row) =>
+    row.groupResumeId && row.sentAt === null && row.frozenGroupResume === null
+      ? live.filter((member) => member.groupResumeId === row.groupResumeId && member.id !== row.id).length
+      : undefined;
+}
+
 function searchedLine(query: SearchQuery, country: string): string {
   const level = EXPERIENCE_LEVELS.find((option) => option.value === experienceAskedFor(query));
   const notes = [
@@ -633,8 +652,11 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
           profileId: true,
           groupResumeId: true,
           groupResume: { select: { name: true, profileId: true } },
+          sentAt: true,
+          frozenGroupResume: true,
         },
       });
+      const shared = await sharedCounts(grant, rows);
       return text(
         rows.filter((row) => applicationInGrant(grant, row)).map((row) => {
           const showGroup =
@@ -650,7 +672,7 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
             status: statusInfo(row.status).label,
             updated: row.updatedAt.toISOString().slice(0, 10),
             posting: row.postingUrl || undefined,
-            ...(showGroup ? { group_resume_id: row.groupResumeId, group_resume_name: row.groupResume?.name } : {}),
+            ...(showGroup ? { group_resume_id: row.groupResumeId, group_resume_name: row.groupResume?.name, resume_shared_with: shared(row) } : {}),
             link: linkTo(`/applications/${row.id}`),
           };
         }),
@@ -715,6 +737,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
                 group_resume_id: application.groupResume.id,
                 group_resume_name: application.groupResume.name,
                 group_resume_frozen: false,
+                resume_shared_with: (await sharedCounts(grant, [application]))(application),
+                grouped_because: (await loadSharedGroups([application.groupResume.id], grant.profileIds === "all" ? {} : { profileIds: grant.profileIds })).get(application.groupResume.id)?.why.reasons,
               }
             : {};
       return text({
@@ -731,6 +755,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         match: application.match,
         ...groupFields,
         resume: doc(DocumentKind.RESUME),
+        // It has a resume, one this connection can't read: not to be taken as having none.
+        ...(blocked && !doc(DocumentKind.RESUME) ? { resume_unavailable: RESUME_BLOCKED } : {}),
         cover_letter: doc(DocumentKind.COVER_LETTER),
         link: linkTo(`/applications/${application.id}`),
       });
@@ -812,7 +838,7 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         status: "Draft",
         link: linkTo(`/applications/${saved.applicationId}`),
         check_these: saved.unverified.length > 0 ? saved.unverified : undefined,
-        next: saved.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile or posting; tell the user to check them." : undefined,
+        next: saved.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile; tell the user to check them." : undefined,
         earlier_application: earlier
           ? {
               application_id: earlier,
@@ -831,6 +857,7 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       description:
         "Replaces the resume, the cover letter or the match of a Draft application, for changes the user asks for after save_application. " +
         "Read it with get_application first and keep what the user changed by hand. Give only the parts that change, each whole, in save_application's form; the rest stays. " +
+        "A resume shared with other applications isn't changed for them: this one gets its own copy. " +
         "Only a Draft can be changed. Only use facts from the profile. Nothing is sent.",
       inputSchema: z.object({
         application_id: z.string().min(1).max(100),
@@ -865,7 +892,10 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         link: linkTo(`/applications/${application_id}`),
         ...(resumeBlocked ? { resume_unchanged: RESUME_BLOCKED } : {}),
         check_these: revised.unverified.length > 0 ? revised.unverified : undefined,
-        next: revised.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile or posting; tell the user to check them." : undefined,
+        ...(revised.ownCopy
+          ? { resume_note: "This resume was shared with similar applications. This one now has its own copy with your change; tell the user the others are unchanged." }
+          : {}),
+        next: revised.unverified.length > 0 ? "Casefile Jobs marked names or numbers it couldn't find in the profile; tell the user to check them." : undefined,
       });
     }),
   );

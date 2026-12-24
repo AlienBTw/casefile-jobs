@@ -11,6 +11,7 @@ import { plainUnit, type UnitRenderer } from "@/components/documents/document-pa
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { TailoredResume } from "@/components/documents/tailored-documents";
+import { GroupMembers, GroupReasons, MemberWhyLines, removeWithUndo } from "@/components/group-why";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -30,7 +31,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { type ApplicationStatus, type PaperSize, VersionCause } from "@/generated/prisma/enums";
 import { useJob } from "@/hooks/use-job";
 import type { Trimmed, Unit } from "@/lib/application-data";
-import type { SuggestedOfferMatch } from "@/lib/posting-groups";
+import type { GroupWhy, SuggestedOfferMatch } from "@/lib/posting-groups";
 import type { ProfileData } from "@/lib/profile";
 import type { SectionLayout } from "@/lib/resume-sections";
 import { evaluateAtsReadiness, findingsForUnit, type AtsTarget } from "@/lib/ats-readiness";
@@ -45,6 +46,7 @@ import {
   deleteGroup,
   leaveOutGroupUnit,
   putBackGroupTrimmed,
+  putBackInGroup,
   removeMemberFromGroup,
   renameGroup,
   restoreGroupVersion,
@@ -86,6 +88,9 @@ export function GroupDetail({
   group,
   liveMembers,
   frozenMembers,
+  waitingCount = 0,
+  why,
+  waiting = [],
   suggestions,
   availableDrafts,
   profile,
@@ -115,6 +120,11 @@ export function GroupDetail({
   };
   liveMembers: MemberRow[];
   frozenMembers: MemberRow[];
+  /** Agent drafts waiting for review that use this resume too; not listed as members until approved. */
+  waitingCount?: number;
+  /** Why the members share the resume, and what each asks for. */
+  why?: GroupWhy;
+  waiting?: { id: string; label: string }[];
   suggestions: SuggestedOfferMatch[];
   availableDrafts: { id: string; label: string }[];
   profile: ProfileData;
@@ -210,19 +220,13 @@ export function GroupDetail({
     router.refresh();
   };
 
-  const handleRemoveMember = async (member: MemberRow) => {
-    const res = toastResult(await removeMemberFromGroup({ applicationId: member.id }));
-    if (!res.ok) return;
-    toast(`Removed ${member.company} (${member.role}) — it kept its own editable copy.`, {
-      action: {
-        label: "Undo",
-        onClick: () => {
-          void addMemberToGroup({ groupResumeId: group.id, applicationId: member.id }).then(() => router.refresh());
-        },
-      },
+  const handleRemoveMember = (id: string, name: string) =>
+    removeWithUndo({
+      remove: () => removeMemberFromGroup({ applicationId: id }),
+      undo: () => putBackInGroup({ groupResumeId: group.id, applicationId: id }),
+      message: `Removed ${name} — it kept its own editable copy.`,
+      changed: () => router.refresh(),
     });
-    router.refresh();
-  };
 
   const saveUnitText = async (unit: Unit, text: string) => {
     setSavingUnitId(unit.id);
@@ -388,6 +392,7 @@ export function GroupDetail({
             {liveMembers.length} live {liveMembers.length === 1 ? "draft" : "drafts"} · {frozenMembers.length} frozen{" "}
             {frozenMembers.length === 1 ? "snapshot" : "snapshots"}
             {group.profileName ? ` · ${group.profileName}` : ""}
+            {waitingCount > 0 && ` · also used by ${waitingCount} agent ${waitingCount === 1 ? "draft" : "drafts"} waiting for your review`}
           </span>
         }
         actions={
@@ -460,6 +465,23 @@ export function GroupDetail({
               )}
             </div>
 
+            {why && why.reasons.length > 0 && (
+              <div className="rounded-card bg-track px-4 py-3 text-meta">
+                <GroupReasons reasons={why.reasons} />
+              </div>
+            )}
+
+            {waiting.length > 0 && (
+              <div className="flex flex-col gap-2 text-meta">
+                <h3 className="font-medium text-ink">Agent drafts waiting for your review</h3>
+                <GroupMembers
+                  why={why}
+                  label="Drafts waiting for review"
+                  rows={waiting.map((draft) => ({ id: draft.id, label: draft.label, onRemove: () => void handleRemoveMember(draft.id, draft.label) }))}
+                />
+              </div>
+            )}
+
             {liveMembers.length === 0 ? (
               <p className="text-sm text-muted">
                 No unsent draft applications in this group yet. Add a draft above or start an application from a suggested offer below.
@@ -481,12 +503,24 @@ export function GroupDetail({
                         {member.company}
                         {member.location ? ` · ${member.location}` : ""} · {statusInfo(member.status).label}
                       </p>
+                      {why?.members
+                        .filter((entry) => entry.id === member.id)
+                        .map((entry) => (
+                          <p key={entry.id} className="text-meta">
+                            <MemberWhyLines member={entry} against={why.against} />
+                          </p>
+                        ))}
                     </div>
                     <div className="flex items-center gap-2">
                       <Link href={`/applications/${member.id}`} className={buttonClassName("secondary", "sm")}>
                         Open
                       </Link>
-                      <Button size="sm" variant="text" onClick={() => void handleRemoveMember(member)}>
+                      <Button
+                        size="sm"
+                        variant="text"
+                        aria-label={`Remove from group: ${member.role} · ${member.company}`}
+                        onClick={() => void handleRemoveMember(member.id, `${member.company} (${member.role})`)}
+                      >
                         Remove from group
                       </Button>
                     </div>

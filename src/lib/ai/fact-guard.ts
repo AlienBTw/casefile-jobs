@@ -4,9 +4,16 @@ import { experienceMonths, formatDateRange, formatMonthYear, languageLevelLabel,
 
 // The fact guard (E6-6, PRD §7, §12 "zero invented facts"): after each
 // generation, the names, numbers, percentages, years and credentials in the
-// text are checked against the profile and the posting. What can't be found
-// is stored with the unit and shown as "check this" (E8-3). It's a safety
-// net for strict mode, tuned to stay quiet about what's legitimately there.
+// text are checked against what the candidate has said: the profile, their
+// facts, and the years of experience the profile adds up to. What can't be
+// found is stored with the unit and shown as "check this" (E8-3).
+//
+// The job posting is not proof of anything about the candidate: a skill or a
+// number it asks for is still flagged when only the posting has it. It only
+// says who the employer is, which text may name: the company, and in letters,
+// emails and messages also the job's title, role, location, reference number
+// and the person greeted. It's a safety net for strict mode, tuned to stay
+// quiet about what's legitimately there.
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -31,6 +38,12 @@ const CREDENTIAL = /\b(certified|certification|certificate|licensed|license|accr
 // A number as people write it: "4,000+", "4 000", "120k", "30%", "2.5", "12".
 const NUMBER = /(?<![\p{L}\p{N}])(\d{1,3}(?:[,.\u00A0\u202F ]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|m)?%?(?![\p{L}\p{N}])/giu;
 
+// A greeting up to its comma, e.g. "Dear Anna Smith": the names in it are who's written to.
+const SALUTATION = /^[ \t]*(?:dear|hi|hello|hey|good (?:morning|afternoon|day)|hallo|guten tag|sehr geehrte[rs]?|liebe[rs]?|bonjour|chère?|hola|estimad[oa])(?![\p{L}])[^\n,:!]{0,60}/gimu;
+
+// A posting's reference number, which an email is often asked to quote.
+const REFERENCE = /\b(?:ref(?:erence)?|job[ -]?id|vacancy|req(?:uisition)?)\b\.?[ \t]*(?:no\.?|number|code)?[ \t]*[:#]?[ \t]*([\p{L}\p{N}/_-]*\d[\p{L}\p{N}/_-]*)/giu;
+
 /** A number's value, whatever its formatting: "4,000+" and "4000" are the same. */
 function numberValue(digits: string, suffix: string | undefined): number {
   const thousands = /^\d{1,3}(?:[,.\u00A0\u202F ]\d{3})+$/.test(digits);
@@ -48,10 +61,17 @@ function numbersIn(text: string): { raw: string; value: number }[] {
   return found;
 }
 
-/** Everything a claim may be backed by, lowercased for word lookups. */
-export type FactSources = { text: string; words: Set<string>; numbers: Set<number> };
+/** Text to look things up in, lowercased. */
+type Lookup = { text: string; words: Set<string>; numbers: Set<number> };
 
-export function factSources(parts: string[]): FactSources {
+/**
+ * Everything a claim may be backed by; with, apart from it, the employer's
+ * identity (which may be named, but proves nothing about the candidate) and
+ * the posting a greeted person's name is looked for in.
+ */
+export type FactSources = Lookup & { employer?: Lookup & { phrases: string[]; posting: Set<string> } };
+
+function lookup(parts: string[]): Lookup {
   const text = parts.join("\n").toLowerCase();
   return {
     text,
@@ -60,8 +80,27 @@ export function factSources(parts: string[]): FactSources {
   };
 }
 
-/** The profile and posting as fact sources, plus the years of experience the profile adds up to. */
-export function sourcesFor(profile: ProfileData, extracted: Extracted | null, posting: string, experienceYears?: number): FactSources {
+export function factSources(parts: string[], employer: string[] = [], posting = ""): FactSources {
+  const phrases = employer.map((phrase) => phrase.trim().toLowerCase()).filter(Boolean);
+  return { ...lookup(parts), employer: { ...lookup(phrases), phrases, posting: lookup([posting]).words } };
+}
+
+export type GuardOptions = {
+  /** A letter, email or message, which names the job it's about; a resume may only name the company. */
+  correspondence?: boolean;
+  /** Who it's written to, as kept: an email's "to". */
+  recipient?: string;
+};
+
+/** The profile as fact sources, plus the years of experience it adds up to; the posting only says who the employer is. */
+export function sourcesFor(
+  profile: ProfileData,
+  extracted: Extracted | null,
+  posting: string,
+  experienceYears?: number,
+  { correspondence = false, recipient = "" }: GuardOptions = {},
+  facts: string[] = [],
+): FactSources {
   const { basics } = profile;
   const parts = [
     basics.name, basics.headline, basics.city, basics.country, basics.summary,
@@ -88,11 +127,14 @@ export function sourcesFor(profile: ProfileData, extracted: Extracted | null, po
     ...profile.references.flatMap((reference) => [reference.name, reference.relation, reference.company]),
     // What the candidate says about themselves backs claims like the rest (PRO-14).
     ...profile.facts.map((fact) => fact.text),
-    extracted ? [extracted.title, extracted.company, extracted.role, extracted.location, extracted.mode, extracted.salary].filter(Boolean).join(" ") : "",
-    posting,
+    ...facts,
     experienceYears === undefined ? "" : String(experienceYears),
   ];
-  return factSources(parts);
+  const employer = [
+    extracted?.company,
+    ...(correspondence ? [extracted?.title, extracted?.role, extracted?.location, recipient, ...[...posting.matchAll(REFERENCE)].map((match) => match[1])] : []),
+  ];
+  return factSources(parts, employer.map((phrase) => phrase ?? ""), correspondence ? posting : "");
 }
 
 /** `word` without any of `marks` at its end: a loop, as a pattern would be slow on a long run of them inside a word. */
@@ -110,15 +152,24 @@ function sentenceStarts(text: string): Set<number> {
   return starts;
 }
 
+/** The words of `text`'s greetings that the posting has too: the contact it names. */
+function greeted(text: string, posting: Set<string>): string[] {
+  return [...text.matchAll(SALUTATION)].flatMap((match) => [...lookup([match[0]]).words].filter((word) => posting.has(word)));
+}
+
 /**
  * What in `text` the sources don't back: names and acronyms, numbers
  * (including years and percentages) and credentials, in order, once each.
+ * `greetings` is more of the same document, whose greeting names who it's to.
  */
-export function unverifiedFacts(text: string, sources: FactSources): string[] {
+export function unverifiedFacts(text: string, sources: FactSources, greetings = ""): string[] {
   const flags: string[] = [];
   const flag = (value: string) => {
     if (!flags.includes(value)) flags.push(value);
   };
+  const { employer } = sources;
+  const contacts = new Set(employer ? greeted(`${greetings}\n${text}`, employer.posting) : []);
+  const has = (source: Lookup, word: string) => source.words.has(word) || source.text.includes(word);
 
   // Names: capitalised words that don't start a sentence, and acronyms anywhere.
   const starts = sentenceStarts(text);
@@ -129,21 +180,23 @@ export function unverifiedFacts(text: string, sources: FactSources): string[] {
     const acronym = (word.match(/\p{Lu}/gu)?.length ?? 0) >= 2;
     if (starts.has(match.index) && !acronym) continue;
     if (NOT_NAMES.has(lower) || MONTHS_AND_DAYS.has(lower)) continue;
-    if (sources.words.has(lower) || sources.text.includes(lower)) continue;
+    if (has(sources, lower) || contacts.has(lower) || (employer && has(employer, lower))) continue;
     flag(word);
   }
 
   // Numbers, years and percentages, however they're formatted.
   for (const number of numbersIn(text)) {
-    if (sources.numbers.has(number.value)) continue;
+    if (sources.numbers.has(number.value) || employer?.numbers.has(number.value)) continue;
     // "one of the…", "a single…" aren't claims.
     if (/^[a-z]+$/i.test(number.raw) && number.value <= 2) continue;
     flag(number.raw);
   }
 
-  // Credentials in words: "certified", "licensed"…
+  // Credentials in words: "certified", "licensed"… The job's own title may have one, but only quoted whole.
+  const claims = (employer?.phrases ?? []).reduce((rest, phrase) => rest.replaceAll(phrase, " "), text.toLowerCase());
   for (const match of text.matchAll(CREDENTIAL)) {
-    if (!sources.text.includes(match[1].toLowerCase().slice(0, 7))) flag(match[1]);
+    const word = match[1].toLowerCase();
+    if (claims.includes(word) && !sources.text.includes(word.slice(0, 7))) flag(match[1]);
   }
   return flags;
 }
@@ -151,25 +204,28 @@ export function unverifiedFacts(text: string, sources: FactSources): string[] {
 /**
  * Checks each unit and notes what couldn't be backed on the unit itself.
  * Units built from the profile in code (skills, languages, the sign-off)
- * aren't checked.
+ * aren't checked. `document` is the whole they're from, when it's more than them.
  */
-export function guardUnits(units: Unit[], sources: FactSources): Unit[] {
+export function guardUnits(units: Unit[], sources: FactSources, document: readonly { text: string }[] = units): Unit[] {
+  // A letter's greeting is its own unit: who it greets may be named in the paragraphs too.
+  const greetings = document.map((unit) => unit.text).join("\n");
   return units.map(({ id, label, text, serves }) => {
     // Which requirements it serves (E30-4) stays; a new guard replaces an old one.
     const unit = { id, label, text, ...(serves ? { serves } : {}) };
     if (["skills", "languages", "sign-off"].includes(id)) return unit;
-    const unverified = unverifiedFacts(text, sources);
+    const unverified = unverifiedFacts(text, sources, greetings);
     return unverified.length > 0 ? { ...unit, unverified } : unit;
   });
 }
 
-/** The sources for checking a generation for this profile and posting, and the facts given for the application (APP-15). */
+/** The sources for checking a generation for this profile and job, and the facts given for the application (APP-15). */
 export function guardSources(
   profile: ProfileData,
   extracted: Extracted | null,
   posting: string,
   facts: string[] = [],
+  options: GuardOptions = {},
   today = new Date(),
 ): FactSources {
-  return sourcesFor(profile, extracted, [posting, ...facts].join("\n"), Math.floor(experienceMonths(profile, today) / 12));
+  return sourcesFor(profile, extracted, posting, Math.floor(experienceMonths(profile, today) / 12), options, facts);
 }

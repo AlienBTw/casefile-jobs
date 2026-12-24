@@ -25,7 +25,7 @@ import { fromLine } from "@/lib/google/mime";
 import { pullInterviewEvents } from "@/lib/google/availability";
 import { applicationChoices, loadConversation } from "@/lib/google/inbox-data";
 import { readFrozenCopy } from "@/lib/frozen-copy";
-import { listGroupResumes } from "@/lib/group-resumes";
+import { listGroupResumes, loadSharedGroups } from "@/lib/group-resumes";
 import { profileUpdate } from "@/lib/profile-update";
 import { refineSuggestions } from "@/lib/refine-suggestions";
 import { resumeContent, sectionsWithContent } from "@/lib/resume-content";
@@ -196,6 +196,7 @@ export default async function ApplicationPage({ params, searchParams }: PageProp
       resume={resume}
       resumeSource={resumeSource}
       groupResumes={groupResumes}
+      sharedGroup={resumeSource.kind === "group-live" ? (await loadSharedGroups([resumeSource.groupResumeId])).get(resumeSource.groupResumeId) : null}
       letter={letter}
       themes={themes}
       baseThemeId={baseThemeId}

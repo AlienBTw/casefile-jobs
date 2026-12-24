@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AiProvider } from "@/generated/prisma/enums";
 import type { AiConfig } from "@/lib/ai/config";
 import { AiError } from "@/lib/ai/errors";
+import { DB_RETRY_DELAYS } from "@/lib/db-retry";
 
 const mockPrisma = vi.hoisted(() => ({
   aiBatch: {
@@ -439,10 +440,14 @@ describe("cloud batch recovery", () => {
   });
 
   it("keeps the remote output when saving is interrupted", async () => {
-    // Both the success write and the per-item failure write fail, as with a lost database.
-    mockPrisma.aiBatchItem.updateMany.mockRejectedValueOnce(new Error("db down")).mockRejectedValueOnce(new Error("db down"));
+    // The success write, each further try of it and the per-item failure write fail, as with a lost database.
+    for (let write = 0; write < DB_RETRY_DELAYS.length + 2; write++) mockPrisma.aiBatchItem.updateMany.mockRejectedValueOnce(new Error("db down"));
 
-    await expect(run()).rejects.toThrow("db down");
+    vi.useFakeTimers();
+    const failed = expect(run()).rejects.toThrow("db down");
+    await vi.runAllTimersAsync();
+    await failed;
+    vi.useRealTimers();
 
     expect(mockCleanupOpenAi).not.toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(["out"]));
     expect(mockPrisma.aiBatch.updateMany).not.toHaveBeenCalledWith(forgotten);

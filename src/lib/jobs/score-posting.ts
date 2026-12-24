@@ -2,6 +2,8 @@ import "server-only";
 
 import { z } from "zod";
 
+import { answerKey, forgetAnswer, keptAnswer } from "@/lib/db-retry";
+
 import { fullText } from "@/lib/job-search/find";
 import { foundPostingSchema, postingKey, type FoundPosting } from "@/lib/job-search/search";
 import { saveScore } from "@/lib/posting-scores";
@@ -59,13 +61,19 @@ export const scorePostingJob = defineJob({
       description = (await fullText(posting)) ?? posting.description;
     }
     const score = await loadPostingScorer();
+    const answered: string[] = [];
     for (const { id, name } of scoring) {
       if (existingScores.has(id)) continue;
       await step(all.length > 1 ? `Scoring it against “${name}”` : "Scoring it against your profile");
       const profile = await loadScoringProfile(id);
-      const { data, scoredWith } = await score({ ...posting, description }, profile, signal);
+      // Kept until all are saved, so scoring again after a failed save asks only for what's missing.
+      // Keyed on what was scored: an edited profile or posting is scored afresh.
+      const key = answerKey("score", postingKey(posting), description, profile);
+      const { data, scoredWith } = await keptAnswer(key, () => score({ ...posting, description }, profile, signal));
+      answered.push(key);
       await saveScore(posting, data, scoredWith, id);
     }
+    answered.forEach(forgetAnswer);
     const state = (await postingStates([posting])).get(postingKey(posting));
     return { score: state?.score ?? null, scores: state?.scores ?? [] };
   },

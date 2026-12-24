@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach,describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { AiError } from "@/lib/ai/errors";
@@ -60,6 +60,11 @@ const release = (name: string) => eventually(async () => {
   open!();
 });
 
+// The runner loads every job type before its first job. A cold first load can
+// outlast a test's wait, so it happens here, with its own time limit.
+beforeAll(async () => {
+  await import("./definitions");
+}, 60_000);
 beforeEach(async () => {
   gates.clear();
   await resetDatabase(prisma());

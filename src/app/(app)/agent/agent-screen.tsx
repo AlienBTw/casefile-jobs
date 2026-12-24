@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type ReactNode } from "react";
 
 import { FilterChip, FilterChips, listingList, listingPreview, ListingRow, listingScreen, listingSplit, ListingTabs, PreviewBody, PreviewCard, PreviewFacts, PreviewHeader, PreviewReasons, RowTag, SourceBar } from "@/components/listing";
+import { GroupMembers, GroupReasons, removeWithUndo } from "@/components/group-why";
 import { PageHeader } from "@/components/page-header";
 import { ScoreRing } from "@/components/score-ring";
 import { linksAttribution, SourceAttribution } from "@/components/source-attribution";
@@ -18,6 +19,8 @@ import type { AgentCandidateView, AgentView } from "@/lib/agent/view";
 import { coversLine, fitWords, withoutPoints } from "@/lib/posting-coverage";
 import { postingSearchUrl } from "@/lib/posting-search-url";
 
+import { putBackInGroup, removeMemberFromGroup } from "../groups/actions";
+import { setListingGrouping } from "../jobs/actions";
 import { approveAgentDraft, dismissAgentCandidate, lookupCandidateLink, prepareAgentDraft, restoreAgentCandidate, runAgentNow } from "./actions";
 import { AGENT_TABS, type AgentTab } from "./tabs";
 
@@ -319,13 +322,62 @@ export function AgentScreen({ view, tab = "drafts" }: { view: AgentView; tab?: A
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
         title="Dismiss this draft?"
-        description="Its resume, cover letter and chat are deleted, and the posting won't come back."
+        description={
+          confirming?.shared
+            ? "Its cover letter and chat are deleted, and the posting won't come back. The resume it shares with similar listings stays."
+            : "Its resume, cover letter and chat are deleted, and the posting won't come back."
+        }
         confirmLabel="Dismiss draft"
         onConfirm={() => {
           if (confirming) dismiss(confirming);
           setConfirming(null);
         }}
       />
+    </div>
+  );
+}
+
+/** The resume it shares and why, with one click to take any member out. */
+function SharedNote({ shared }: { shared: NonNullable<AgentCandidateView["shared"]> }) {
+  const router = useRouter();
+  const takeOut = (member: NonNullable<typeof shared.members>[number]) => {
+    const { applicationId, listing } = member;
+    void removeWithUndo(
+      listing
+        ? {
+            remove: () => setListingGrouping({ ...listing, grouped: false }),
+            undo: () => setListingGrouping({ ...listing, grouped: true }),
+            message: "It gets a resume of its own from now on.",
+            changed: () => router.refresh(),
+          }
+        : {
+            remove: () => removeMemberFromGroup({ applicationId: applicationId! }),
+            undo: () => putBackInGroup({ applicationId: applicationId!, groupResumeId: shared.groupResumeId! }),
+            message: "Removed from the group. It kept its own editable copy of the resume.",
+            changed: () => router.refresh(),
+          },
+    );
+  };
+  return (
+    <div role="note" className="flex flex-col gap-2 rounded-card bg-track px-4 py-3 text-meta">
+      <p className="font-medium">{shared.headline}</p>
+      <GroupReasons reasons={shared.why?.reasons ?? []} />
+      {shared.members ? (
+        <GroupMembers
+          why={shared.why}
+          rows={[...shared.members]
+            .sort((a, b) => Number(b.self) - Number(a.self))
+            .map((member) => ({ id: member.id, label: member.label, note: member.self ? "This one" : undefined, onRemove: () => takeOut(member) }))}
+        />
+      ) : (
+        shared.others.length > 0 && (
+          <ul aria-label="Listings sharing the resume" className="flex flex-col gap-1">
+            {shared.others.map((other, index) => (
+              <li key={`${other}-${index}`}>{other}</li>
+            ))}
+          </ul>
+        )
+      )}
     </div>
   );
 }
@@ -419,6 +471,7 @@ function AgentPreview({
           The last try at a draft didn&apos;t work: {candidate.error}
         </p>
       )}
+      {candidate.shared && <SharedNote shared={candidate.shared} />}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <PreviewCard label="How it fits">
           <div className="flex items-center gap-3.5">
@@ -442,7 +495,7 @@ function AgentPreview({
         <PreviewCard label="Facts">
           <PreviewFacts
             facts={[
-              { label: "Draft", value: tab === "drafts" ? "Resume and letter, ready to review" : "", tone: "success" as const },
+              { label: "Draft", value: tab !== "drafts" ? "" : candidate.shared ? "Shared resume and its own letter, ready to review" : "Resume and letter, ready to review", tone: "success" as const },
               { label: "Found by", value: candidate.searches.map((entry) => `${entry.searchName}${entry.searchId === null ? " (deleted search)" : ""}`).join(", ") },
               { label: "Listed", value: candidate.origin },
               { label: "Sent?", value: "No. The agent never sends" },

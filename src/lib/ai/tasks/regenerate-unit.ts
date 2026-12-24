@@ -170,7 +170,11 @@ export const regenerateUnit: Task<RegenerateInput, Unit> = async (provider, inpu
     data:
       options.strict && !isFrameUnit(unit.id)
         ? // The email's greeting names its recipient, from the posting or typed in by the user.
-          guardUnits([updated], guardSources(profile, extracted, kind === DocumentKind.EMAIL ? [posting, emailParts(document).to].join("\n") : posting, facts))[0]
+          guardUnits(
+            [updated],
+            guardSources(profile, extracted, posting, facts, { correspondence: kind !== DocumentKind.RESUME, recipient: kind === DocumentKind.EMAIL ? emailParts(document).to : "" }),
+            document,
+          )[0]
         : { ...updated, unverified: undefined },
     promptVersion: REGENERATE_UNIT_VERSION,
   };

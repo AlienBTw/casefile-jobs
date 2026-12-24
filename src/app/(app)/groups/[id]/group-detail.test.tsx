@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ import { demoProfile, demoResumeUnits } from "@/lib/demo-profile";
 import { DEFAULT_SECTION_LAYOUT } from "@/lib/resume-sections";
 import { BUILT_IN_THEMES } from "@/lib/themes";
 
-import { addMemberToGroup, removeMemberFromGroup, setGroupFitToPage } from "../actions";
+import { addMemberToGroup, putBackInGroup, removeMemberFromGroup, setGroupFitToPage } from "../actions";
 import { GroupDetail } from "./group-detail";
 
 vi.mock("@/app/(app)/actions", () => ({ setAtsMode: vi.fn(async () => ({ ok: true, data: null })) }));
@@ -17,6 +17,7 @@ vi.mock("../actions", () => ({
   deleteGroup: vi.fn(async () => ({ ok: true, data: { detachedDrafts: 1, preservedSent: 1 } })),
   leaveOutGroupUnit: vi.fn(async () => ({ ok: true, data: { index: 0 } })),
   putBackGroupTrimmed: vi.fn(async () => ({ ok: true, data: null })),
+  putBackInGroup: vi.fn(async () => ({ ok: true, data: null })),
   removeMemberFromGroup: vi.fn(async () => ({ ok: true, data: { previousGroupResumeId: "grp-1", groupName: "Junior AI Engineer" } })),
   renameGroup: vi.fn(async () => ({ ok: true, data: null })),
   restoreGroupVersion: vi.fn(async () => ({ ok: true, data: null })),
@@ -91,12 +92,21 @@ describe("GroupDetail", () => {
       "/new?posting=post-1&group=grp-1",
     );
 
-    await user.click(screen.getByRole("button", { name: "Remove from group" }));
+    await user.click(screen.getByRole("button", { name: "Remove from group: Junior AI Engineer · Acme AI" }));
     expect(removeMemberFromGroup).toHaveBeenCalledWith({ applicationId: "app-1" });
     expect(toast).toHaveBeenCalledWith(
       expect.stringContaining("kept its own editable copy"),
       expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
     );
+    // Undo goes through the call that refuses to drop an edited copy.
+    vi.mocked(toast).mock.calls.at(-1)![1]!.action!.onClick();
+    await waitFor(() => expect(putBackInGroup).toHaveBeenCalledWith({ groupResumeId: "grp-1", applicationId: "app-1" }));
+    expect(addMemberToGroup).not.toHaveBeenCalled();
+  });
+
+  it("counts the agent drafts waiting for review that use the resume", () => {
+    render(<GroupDetail {...props} waitingCount={2} />);
+    expect(screen.getByText(/also used by 2 agent drafts waiting for your review/)).toBeInTheDocument();
   });
 
   it("renders Shared resume tab with Fit to one page toggle", async () => {
