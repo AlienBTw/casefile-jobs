@@ -196,15 +196,11 @@ function aboutStatus({ about }: StatusInputs): SectionStatus {
 }
 
 function recruiterStatus({ recruiter }: StatusInputs): SectionStatus {
-  const providers = [recruiter.hunter && "Hunter", recruiter.apollo && "Apollo"].filter(Boolean);
+  // A saved Apollo key isn't used (its search returns no addresses), so it connects nothing.
   const saved = plural(recruiter.savedCount, "saved contact");
-  if (providers.length > 0) {
-    return on(`${providers.join(" and ")} connected`, `${saved} · plus regex and MX`, providers.join(" · "));
-  }
-  if (recruiter.savedCount > 0) {
-    return on(saved, "Regex and MX only · optional Hunter/Apollo keys", saved);
-  }
-  return off("Regex and MX only", "Optional Hunter and Apollo keys");
+  if (recruiter.hunter) return on("Hunter connected", `${saved} · plus the posting and company website`, "Hunter");
+  if (recruiter.savedCount > 0) return on(saved, "Posting and company website · optional Hunter key", saved);
+  return off("Posting and company website only", "Optional Hunter key");
 }
 
 /** Every section's status. */

@@ -133,7 +133,8 @@ export async function saveRecruiterContacts(contacts: readonly SaveRecruiterCont
         name: existing.name || item.name,
         role: existing.role || item.role,
         source: upgradeConfidence ? item.source : existing.source || item.source,
-        sourceUrl: upgradeConfidence ? item.sourceUrl : existing.sourceUrl || item.sourceUrl,
+        // Older Hunter lookups stored its homepage; a real page replaces that.
+        sourceUrl: upgradeConfidence || (existing.sourceUrl === "https://hunter.io" && item.sourceUrl) ? item.sourceUrl : existing.sourceUrl || item.sourceUrl,
         confidence: upgradeConfidence ? "found" : existingIsGuess ? "guess" : existing.confidence,
         domain: existing.domain || item.domain,
         mxStatus: item.mxStatus || existing.mxStatus,

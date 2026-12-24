@@ -59,6 +59,12 @@ describe("settingsStatus (E34-1)", () => {
     expect(problemsBanner(status)).toBeNull();
   });
 
+  it("counts only Hunter as a connected contact service, not a saved Apollo key", () => {
+    const recruiter = (input: Partial<StatusInputs["recruiter"]>) => settingsStatus({ ...healthy, recruiter: { ...healthy.recruiter, ...input } }).recruiter;
+    expect(recruiter({ apollo: true })).toMatchObject({ tone: "off", state: "Posting and company website only", meta: "Optional Hunter key" });
+    expect(recruiter({ hunter: true, apollo: true, savedCount: 2 })).toMatchObject({ state: "Hunter connected", note: "Hunter", meta: "2 saved contacts · plus the posting and company website" });
+  });
+
   it("says nothing leaves a local model, and Off for what isn't set up", () => {
     const status = settingsStatus({
       ...healthy,

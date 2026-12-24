@@ -68,7 +68,7 @@ describe("checkMxStatus", () => {
 });
 
 describe("rankCompanyDomainCandidates", () => {
-  it("marks slug guesses as requiring brand match while explicit/URL/email domains do not", () => {
+  it("requires a brand match for every domain the user didn't type", () => {
     const ranked = rankCompanyDomainCandidates({
       company: "Acme GmbH",
       explicitDomain: "https://www.acme-group.com/about",
@@ -76,7 +76,7 @@ describe("rankCompanyDomainCandidates", () => {
       emails: ["jobs@acme.de"],
     });
     expect(ranked[0]).toEqual({ domain: "acme-group.com", origin: "user", requireBrandMatch: false });
-    expect(ranked[1]).toEqual({ domain: "acme.de", origin: "posting-email", requireBrandMatch: false });
+    expect(ranked[1]).toEqual({ domain: "acme.de", origin: "posting-email", requireBrandMatch: true });
     expect(ranked.find((c) => c.domain === "acme.com")).toEqual({
       domain: "acme.com",
       origin: "slug",
@@ -113,8 +113,8 @@ describe("rankCompanyDomainCandidates", () => {
       urls: ["https://www.adzuna.de/details/123", "https://jobs.ledgerly.com/senior-designer"],
       explicitDomain: "admin.localhost",
     });
-    expect(ranked[0]).toEqual({ domain: "ledgerly.com", origin: "posting-url", requireBrandMatch: false });
-    expect(ranked[1]).toEqual({ domain: "jobs.ledgerly.com", origin: "posting-url", requireBrandMatch: false });
+    expect(ranked[0]).toEqual({ domain: "ledgerly.com", origin: "posting-url", requireBrandMatch: true });
+    expect(ranked[1]).toEqual({ domain: "jobs.ledgerly.com", origin: "posting-url", requireBrandMatch: true });
     expect(ranked.some((c) => c.domain.includes("adzuna") || c.domain.includes("localhost"))).toBe(false);
   });
 });

@@ -2,11 +2,11 @@ import "server-only";
 
 import { z } from "zod";
 
+import { logServerWarning } from "@/lib/log";
 import { BYOK_PROVIDERS, loadByokKeys } from "@/lib/recruiter/byok";
 import { saveRecruiterContacts } from "@/lib/recruiter/contacts-data";
 import { checkMxStatus, type MxStatus, rankCompanyDomainCandidates } from "@/lib/recruiter/domain";
-import { extractContacts, normaliseEmail } from "@/lib/recruiter/find-contacts";
-import { guessEmailPatterns } from "@/lib/recruiter/patterns";
+import { extractContacts, isIgnoredEmail, normaliseEmail } from "@/lib/recruiter/find-contacts";
 import { lookUpCompanySite } from "@/lib/recruiter/site-lookup";
 import { loadSettings } from "@/lib/settings-data";
 
@@ -34,9 +34,9 @@ function domainOfEmail(email: string): string {
 function mergeFoundContacts(items: readonly FoundContact[]): FoundContact[] {
   const byEmail = new Map<string, FoundContact>();
   for (const item of items) {
-    if (item.confidence !== "found" || item.source === "pattern") continue;
+    if (item.confidence !== "found") continue;
     const email = normaliseEmail(item.email);
-    if (!email || !email.includes("@")) continue;
+    if (!email || !email.includes("@") || isIgnoredEmail(email)) continue;
     const existing = byEmail.get(email);
     if (!existing) {
       byEmail.set(email, { ...item, email });
@@ -55,7 +55,7 @@ function mergeGuesses(items: readonly FoundContact[], foundEmails: ReadonlySet<s
   const byEmail = new Map<string, FoundContact>();
   for (const item of items) {
     const email = normaliseEmail(item.email);
-    if (!email || !email.includes("@") || foundEmails.has(email) || byEmail.has(email)) continue;
+    if (!email || !email.includes("@") || isIgnoredEmail(email) || foundEmails.has(email) || byEmail.has(email)) continue;
     byEmail.set(email, { ...item, email, confidence: "guess" });
   }
   return Array.from(byEmail.values());
@@ -64,14 +64,15 @@ function mergeGuesses(items: readonly FoundContact[], foundEmails: ReadonlySet<s
 /**
  * Finds real recruiter and hiring contacts for a posting (Feature 5):
  * 1. Extracts published contacts and emails from the posting text.
- * 2. Ranks candidate company domains and verifies slug-based domains against
- *    the live website before trusting them.
+ * 2. Ranks candidate company domains and verifies all but a typed-in one
+ *    against the live website before trusting them.
  * 3. Politely scans public company pages (respecting robots.txt, SSRF guards,
  *    page caps, and 403/429 backoff) for published emails and JSON-LD contacts.
  * 4. Checks DNS MX records strictly as a confidence signal (never proof, never SMTP).
- * 5. Queries configured BYOK providers (Hunter, Apollo) over public APIs.
- * Saves only verified `"found"` contacts to `RecruiterContact`. Pattern guesses
- * are returned separately as unverified guesses and never saved as `"found"`.
+ * 5. Queries configured BYOK providers (Hunter) over public APIs.
+ * Saves only published (`"found"`) contacts to `RecruiterContact`. No address
+ * is ever made up here; ones Hunter inferred are returned separately as
+ * unverified guesses and never saved.
  */
 export const recruiterContactFinderJob = defineJob({
   type: "find-recruiter-contacts",
@@ -86,6 +87,8 @@ export const recruiterContactFinderJob = defineJob({
     guesses: z.array(foundContactSchema).default([]),
     domain: z.string().nullable(),
     mxStatus: z.enum(["valid", "none", "unknown"]).default("unknown"),
+    /** Says Hunter couldn't be searched, when other addresses were found without it. */
+    hunterError: z.string().default(""),
   }),
   async run({ posting, company, postingUrl, domain }, { step, signal }) {
     await step(RECRUITER_STEPS[0]);
@@ -138,13 +141,27 @@ export const recruiterContactFinderJob = defineJob({
     signal.throwIfAborted();
     const byokFound: FoundContact[] = [];
     const byokGuesses: FoundContact[] = [];
+    let hunterError = "";
+    let hunterFailure: unknown;
     if (verifiedDomain) {
       const keys = loadByokKeys(await loadSettings());
       for (const provider of BYOK_PROVIDERS) {
         const key = keys[provider.id];
         if (!key) continue;
         signal.throwIfAborted();
-        const found = await provider.lookup(key, { domain: verifiedDomain }, signal);
+        let found: Awaited<ReturnType<typeof provider.lookup>>;
+        try {
+          found = await provider.lookup(key, { domain: verifiedDomain }, signal);
+        } catch (error) {
+          // Cancelling isn't Hunter failing.
+          signal.throwIfAborted();
+          // Only the status is repeated: a fetch error's text could hold the request's address, with the key in it.
+          const status = error instanceof Error ? /API error \((\d{3})\)/.exec(error.message)?.[1] : undefined;
+          hunterError = `${provider.name} couldn't be searched${status ? ` (error ${status})` : ""}. This lookup only used the posting and the company website.`;
+          hunterFailure = error;
+          logServerWarning("find-recruiter-contacts", `${provider.name} lookup failed${status ? ` (${status})` : ""}`);
+          continue;
+        }
         for (const contact of found) {
           const item: FoundContact = {
             name: contact.name,
@@ -181,7 +198,7 @@ export const recruiterContactFinderJob = defineJob({
         source: "text",
         sourceUrl: postingSourceUrl,
         confidence: "found",
-        domain: verifiedDomain ?? emailDomain,
+        domain: emailDomain,
         mxStatus: verifiedDomain && emailDomain === verifiedDomain ? mxStatus : "",
       };
     });
@@ -193,19 +210,9 @@ export const recruiterContactFinderJob = defineJob({
     const contacts = mergeFoundContacts([...textContacts, ...rawSiteContacts, ...byokFound]);
     const foundEmails = new Set(contacts.map((c) => c.email));
 
-    const names = extracted.contacts.map((c) => c.name).filter(Boolean);
-    const patternEmails = verifiedDomain ? guessEmailPatterns(verifiedDomain, names) : [];
-    const patternGuesses: FoundContact[] = patternEmails.map((email) => ({
-      name: "",
-      role: "",
-      email,
-      source: "pattern",
-      sourceUrl: "",
-      confidence: "guess",
-      domain: verifiedDomain ?? "",
-      mxStatus,
-    }));
-    const guesses = mergeGuesses([...byokGuesses, ...patternGuesses], foundEmails);
+    const guesses = mergeGuesses(byokGuesses, foundEmails);
+    // With nothing to show instead, the lookup fails and offers Retry.
+    if (hunterFailure && contacts.length === 0) throw hunterFailure;
 
     if (contacts.length > 0) {
       await saveRecruiterContacts(
@@ -223,7 +230,7 @@ export const recruiterContactFinderJob = defineJob({
       );
     }
 
-    return { contacts, guesses, domain: verifiedDomain, mxStatus };
+    return { contacts, guesses, domain: verifiedDomain, mxStatus, hunterError };
   },
 });
 

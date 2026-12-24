@@ -7,15 +7,12 @@ import { robotsAllowed } from "@/lib/startups/robots";
 import { emailOnDomain, htmlToText } from "@/lib/startups/text";
 
 import { apexDomainOf, cleanHost, domainBelongsToCompany, isPlatformHost, type RankedDomainCandidate } from "./domain";
-import { extractContacts, normaliseEmail } from "./find-contacts";
+import { cleanName, extractContacts, isIgnoredEmail, nameMatchesEmail, normaliseEmail } from "./find-contacts";
 
 const DEFAULT_PATHS = ["/", "/contact", "/careers", "/jobs", "/team", "/about", "/imprint", "/impressum"] as const;
 const MAX_PAGES = 11;
 const MAX_DISCOVERED_LINKS = 3;
 const PAGE_TIMEOUT_MS = 8_000;
-
-const IGNORED_EMAIL_RE =
-  /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example|sentry|wixpress|sentry-next|domain|email)\.|^(no-?reply|donotreply|mailer-daemon|privacy|dpo|gdpr|datenschutz|abuse|legal|security|dmca|unsubscribe|support|help|billing|invoices?|accounts?|sales|press|media|partners?|marketing)@/i;
 
 const RELEVANT_LINK_RE = /contact|kontakt|career|karriere|jobs?|team|about|ueber|imprint|impressum|people|recruit|talent/i;
 const SKIP_LINK_RE = /\/(login|signin|sign-in|auth|oauth|sso|account|register|signup|wp-login|wp-admin)\b|\.(pdf|png|jpe?g|gif|svg|webp|zip|docx?|xlsx?)$/i;
@@ -42,19 +39,17 @@ export type SiteLookupResult = {
 
 function isUsableEmail(email: string, domain: string): boolean {
   if (!email || !email.includes("@")) return false;
-  if (IGNORED_EMAIL_RE.test(email)) return false;
+  if (isIgnoredEmail(email)) return false;
   if (emailOnDomain(email, domain)) return true;
   const apex = apexDomainOf(domain);
   return Boolean(apex && apex !== domain && emailOnDomain(email, apex));
 }
 
-function looksLikePersonName(text: string, email: string): string {
-  const cleaned = text.replace(/\s+/g, " ").trim();
-  if (!cleaned || cleaned.length > 80) return "";
-  if (cleaned.includes("@") || /^https?:\/\//i.test(cleaned)) return "";
-  if (cleaned.toLowerCase() === email.toLowerCase()) return "";
-  if (/^(email|mail|contact|apply|write|send|click|here|careers?|jobs?|hr|info)$/i.test(cleaned)) return "";
-  return cleaned;
+/** A link's text can say anything ("View openings"), so it only names someone the mailbox does too. */
+function linkPersonName(text: string, email: string): string {
+  const name = cleanName(text);
+  if (name.includes("@") || /^https?:\/\//i.test(name)) return "";
+  return name && nameMatchesEmail(name, email) ? name : "";
 }
 
 function collectJsonLdContacts(value: unknown, pageUrl: string, domain: string, out: SiteContact[]): void {
@@ -67,7 +62,9 @@ function collectJsonLdContacts(value: unknown, pageUrl: string, domain: string, 
   if (typeof obj.email === "string") {
     const email = normaliseEmail(obj.email);
     if (isUsableEmail(email, domain)) {
-      const name = typeof obj.name === "string" ? looksLikePersonName(obj.name, email) : "";
+      // Only a Person's name: an Organization's or a ContactPoint's isn't somebody.
+      const isPerson = [obj["@type"]].flat().includes("Person");
+      const name = isPerson && typeof obj.name === "string" ? cleanName(obj.name) : "";
       const role =
         typeof obj.jobTitle === "string"
           ? obj.jobTitle.trim()
@@ -130,7 +127,7 @@ export function extractContactsFromHtml(html: string, pageUrl: string, domain: s
       // Keep raw address if percent-decoding fails
     }
     const email = normaliseEmail(decoded);
-    const name = looksLikePersonName(anchor.text, email);
+    const name = linkPersonName(anchor.text, email);
     add({ name, role: "", email, source: "site", sourceUrl: pageUrl, domain });
   }
 

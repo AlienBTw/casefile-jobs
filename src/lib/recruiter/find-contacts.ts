@@ -42,29 +42,25 @@ const ROLE_EMAIL_RE = new RegExp(
 );
 const NEAR_EMAIL_NAME_RE = new RegExp(`(${MULTI_NAME_PART})\\s*(?:[,(\\-\\u2013\\u2014|]\\s*|\\s+)${EMAIL_PART}`, "g");
 
-const NON_NAME_WORDS = new Set([
-  "apply",
-  "application",
-  "careers",
-  "company",
-  "contact",
-  "email",
-  "hello",
-  "hiring",
-  "hr",
-  "info",
-  "jobs",
-  "mail",
-  "please",
-  "reach",
-  "recruiter",
-  "recruiting",
-  "send",
-  "talent",
-  "team",
-  "the",
-  "your",
-]);
+/** Words that show a capitalised phrase is a heading, a job title or a sign-off, not someone's name. */
+const NON_NAME_WORDS = new Set(
+  (
+    "a acquisition and apply application applications bewerbung career careers center centre click company consultant contact cv " +
+    "department designer developer director email e-mail engineer enquiries follow for general get hello here hiring hr human info " +
+    "inquiries job jobs join junior karriere kind kontakt lead learn mail manager me meet more my now of office officer online open " +
+    "operations opportunities or our partner people personal please position positions questions reach read recruiter recruiting " +
+    "recruitment regards resources send senior specialist support talent team the to today us view we with write your " +
+    "ansprechpartner ansprechpartnerin das der die ihr ihre personalabteilung sie unser unsere"
+  ).split(" "),
+);
+
+/** Addresses that are never someone to write to about a job: images, examples, support and legal desks. */
+const IGNORED_EMAIL_RE =
+  /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example|sentry|wixpress|sentry-next|domain|email)\.|^(no-?reply|donotreply|mailer-daemon|privacy|dpo|gdpr|datenschutz|abuse|legal|security|dmca|unsubscribe|support|help|billing|invoices?|accounts?|sales|press|media|partners?|marketing)@/i;
+
+export function isIgnoredEmail(email: string): boolean {
+  return IGNORED_EMAIL_RE.test(email);
+}
 
 export function normaliseEmail(raw: string): string {
   return raw
@@ -74,12 +70,35 @@ export function normaliseEmail(raw: string): string {
     .toLowerCase();
 }
 
-function cleanName(raw: string): string {
+/** `raw` when it reads like a person's name, else "". One non-name word ("Our Team") rules it out. */
+export function cleanName(raw: string): string {
   const cleaned = raw.replace(/\s+/g, " ").trim();
   if (!cleaned || cleaned.length > 80) return "";
   const words = cleaned.split(" ");
-  if (words.every((w) => NON_NAME_WORDS.has(w.toLowerCase()))) return "";
+  if (words.length > 4 || words.some((w) => NON_NAME_WORDS.has(w.toLowerCase()))) return "";
   return cleaned;
+}
+
+function fold(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+/**
+ * Whether the mailbox is spelled like the name (jane.doe@, jdoe@). Text that
+ * only stands next to an address needs this to count as its owner's name.
+ */
+export function nameMatchesEmail(name: string, email: string): boolean {
+  const local = fold(email.split("@")[0] ?? "").replace(/[^a-z]/g, "");
+  return fold(name)
+    .split(/[^a-z]+/)
+    .some((word) => word.length > 0 && (word === local || (word.length >= 3 && local.includes(word))));
 }
 
 function upsertContact(map: Map<string, ExtractContact>, email: string, name: string, role: string): void {
@@ -110,7 +129,8 @@ export function extractContacts(text: string): ExtractResult {
     upsertContact(byEmail, match[2], match[1], "");
   }
   for (const match of text.matchAll(NEAR_EMAIL_NAME_RE)) {
-    upsertContact(byEmail, match[2], match[1], "");
+    // Mere adjacency: "Berlin Office jobs@…" names nobody.
+    upsertContact(byEmail, match[2], nameMatchesEmail(match[1], normaliseEmail(match[2])) ? match[1] : "", "");
   }
   for (const match of text.matchAll(EMAIL_RE)) {
     upsertContact(byEmail, match[1], "", "");

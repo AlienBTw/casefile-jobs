@@ -60,6 +60,13 @@ describe("contacts-data", () => {
     expect(await countRecruiterContacts()).toBe(1);
   });
 
+  it("replaces the Hunter homepage an older lookup stored with the real source page", async () => {
+    const contact = { company: "Acme", name: "", email: "a@acme.de", source: "hunter", confidence: "found" as const, domain: "acme.de" };
+    await saveRecruiterContacts([{ ...contact, sourceUrl: "https://hunter.io" }]);
+    await saveRecruiterContacts([{ ...contact, sourceUrl: "https://acme.de/team" }]);
+    expect((await loadSavedRecruiterContacts("Acme"))[0]?.sourceUrl).toBe("https://acme.de/team");
+  });
+
   it("never returns legacy source='pattern' rows as found even if stored with confidence='found'", async () => {
     await prisma().recruiterContact.create({
       data: {

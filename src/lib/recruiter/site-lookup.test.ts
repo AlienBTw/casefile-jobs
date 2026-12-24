@@ -69,6 +69,22 @@ describe("extractContactsFromHtml", () => {
   });
 });
 
+describe("names on a company page", () => {
+  it("takes them only from a Person or a link the mailbox matches", () => {
+    const html = `
+      <a href="mailto:hr@acme.de">Our Team</a>
+      <a href="mailto:careers@acme.de">View Openings</a>
+      <a href="mailto:anna.roth@acme.de">Anna Roth</a>
+      <script type="application/ld+json">[
+        {"@type": "Organization", "name": "Acme Berlin", "email": "info@acme.de"},
+        {"@type": "Person", "name": "Ben Kurz", "email": "bk@acme.de"}
+      ]</script>
+    `;
+    const names = Object.fromEntries(extractContactsFromHtml(html, "https://acme.de/", "acme.de").map((c) => [c.email, c.name]));
+    expect(names).toEqual({ "hr@acme.de": "", "careers@acme.de": "", "anna.roth@acme.de": "Anna Roth", "info@acme.de": "", "bk@acme.de": "Ben Kurz" });
+  });
+});
+
 describe("discoverSameDomainLinks", () => {
   it("discovers same-domain contact/careers links and skips external, login, and binary links", () => {
     const html = `

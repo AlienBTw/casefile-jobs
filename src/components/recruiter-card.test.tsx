@@ -185,6 +185,33 @@ describe("RecruiterCard", () => {
     await waitFor(() => expect(screen.queryByText("old@acme.de")).not.toBeInTheDocument());
   });
 
+  it("drops made-up pattern addresses left in an earlier lookup's result", () => {
+    const guess = { name: "", role: "", sourceUrl: "", confidence: "guess", domain: "acme.de", mxStatus: "" };
+    jobHook.current = {
+      id: "job-1",
+      status: "DONE",
+      result: { contacts: [], guesses: [{ ...guess, email: "jobs@acme.de", source: "pattern" }, { ...guess, email: "max@acme.de", source: "hunter" }] },
+    };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" />);
+    expect(screen.getByText("max@acme.de")).toBeInTheDocument();
+    expect(screen.queryByText("jobs@acme.de")).not.toBeInTheDocument();
+  });
+
+  it("shows only this lookup's contacts when the application has no company name", async () => {
+    const row = { company: "", name: "", role: "", source: "text", sourceUrl: "", confidence: "found", domain: "acme.de", mxStatus: "", foundAt: new Date() };
+    actionsMock.fetchSavedRecruiterContacts.mockResolvedValue({
+      ok: true,
+      data: [
+        { ...row, id: "mine", email: "mine@acme.de" },
+        { ...row, id: "other", company: "Other Co", email: "boss@other.com" },
+      ],
+    });
+    jobHook.current = { id: "job-1", status: "DONE", result: { contacts: [{ email: "mine@acme.de" }], guesses: [] } };
+    render(<RecruiterCard posting="Hiring" company="" initialJobId="job-1" />);
+    await waitFor(() => expect(screen.getByText("mine@acme.de")).toBeInTheDocument());
+    expect(screen.queryByText("boss@other.com")).not.toBeInTheDocument();
+  });
+
   it("renders loading step checklist and Cancel button while job is running", async () => {
     jobHook.current = {
       id: "job-1",
@@ -237,6 +264,14 @@ describe("RecruiterCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Hunter API error (401)");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  });
+
+  it("says Hunter couldn't be searched when the finished lookup carries that warning", () => {
+    const hunterError = "Hunter couldn't be searched (error 401). The addresses here come from the posting and the company website only.";
+    jobHook.current = { id: "job-1", status: "DONE", result: { contacts: [], guesses: [], hunterError } };
+    render(<RecruiterCard posting="Hiring" company="Acme" initialJobId="job-1" />);
+    // Inside the live region, so it is read out when the lookup finishes.
+    expect(screen.getByRole("status")).toContainElement(screen.getByText(hunterError));
   });
 
   it("renders actionable empty message when job finishes with no published contacts", async () => {

@@ -25,11 +25,22 @@ beforeEach(() => {
 });
 
 describe("RecruiterSection", () => {
-  it("renders Hunter and Apollo key fields and saved contacts count", () => {
-    render(<RecruiterSection initial={{ hunter: "none", apollo: "set" }} savedCount={3} />);
+  it("renders the Hunter key field and saved contacts count, and offers no Apollo key", () => {
+    render(<RecruiterSection initial={{ hunter: "none", apollo: "none" }} savedCount={3} />);
     expect(screen.getByLabelText("Hunter API key")).toBeInTheDocument();
-    expect(screen.getByLabelText("Apollo API key")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Apollo API key")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Apollo/)).not.toBeInTheDocument();
     expect(screen.getByText("Saved contacts: 3")).toBeInTheDocument();
+  });
+
+  it.each(["set", "unreadable"] as const)("says a saved Apollo key (%s) isn't used, and lets it be removed", async (state) => {
+    actionsMock.saveRecruiterKey.mockResolvedValue({ ok: true, data: { hunter: "none", apollo: "none" } });
+    render(<RecruiterSection initial={{ hunter: "none", apollo: state }} savedCount={0} />);
+    expect(screen.getByText(/Your saved Apollo key isn't used/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Apollo key" }));
+    await waitFor(() => expect(actionsMock.saveRecruiterKey).toHaveBeenCalledWith({ provider: "apollo", change: { action: "clear" } }));
+    await waitFor(() => expect(screen.queryByText(/Apollo/)).not.toBeInTheDocument());
   });
 
   it("saves Hunter key on blur and forgets all contacts on click", async () => {
