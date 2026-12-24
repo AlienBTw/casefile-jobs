@@ -103,6 +103,9 @@ function batch(over: Record<string, unknown> = {}) {
 
 const job = { id: "job-1", signal: new AbortController().signal, step: vi.fn(async () => {}) };
 
+/** What an item keeps about the lines it was submitted with. */
+const submitted = { lines: postingLines(description), beside: null };
+
 beforeEach(() => {
   vi.clearAllMocks();
   // The mocked runners never report an item saved, so its answer would reach the next test.
@@ -148,7 +151,9 @@ describe("batchScoreJob", () => {
 
     expect(result).toMatchObject({ status: "DONE", succeeded: 3 });
     expect(step).toHaveBeenCalledWith("Preparing 3 postings for Cloud Batch");
-    expect(mockPrisma.aiBatchItem.update).toHaveBeenCalledTimes(1);
+    // Every item keeps its lines; only the one that was fetched has a new description.
+    expect(mockPrisma.aiBatchItem.update).toHaveBeenCalledTimes(3);
+    expect(mockPrisma.aiBatchItem.update.mock.calls.map(([args]) => args.data.input.posting.description)).toEqual([description, "Fetched the full posting, with enough text to score.", "Snippet only."]);
     expect(mockPrisma.aiBatchItem.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "item-2" }, data: expect.objectContaining({ input: expect.objectContaining({ profileId: "first" }) }) }));
     expect(mockLoadProfile).toHaveBeenCalledTimes(2);
     const lines = postingLines(description);
@@ -158,7 +163,7 @@ describe("batchScoreJob", () => {
   });
 
   it("does not fetch or rebuild prompts when a cloud batch is already submitted", async () => {
-    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [{ id: "item-1", itemKey: "k1", customId: "score-0", input: { posting: { ...posting, complete: false }, profileId: "first" } }] })).mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [{ id: "item-1", itemKey: "k1", customId: "score-0", input: { posting: { ...posting, complete: false }, profileId: "first", submitted } }] })).mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
 
     await batchScoreJob.run({ batchId: "batch-1" }, job);
 
@@ -170,7 +175,7 @@ describe("batchScoreJob", () => {
     // The fetch failed at submission, and would work now.
     const snippet = { ...posting, complete: false };
     mockPrisma.aiBatch.findUniqueOrThrow
-      .mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [{ id: "item-1", itemKey: "k1", customId: "score-0", status: "PENDING", input: { posting: snippet, profileId: "first" } }] }))
+      .mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [{ id: "item-1", itemKey: "k1", customId: "score-0", status: "PENDING", input: { posting: snippet, profileId: "first", submitted } }] }))
       .mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
     mockFullText.mockResolvedValue("- Ten other lines\n- come first now\n" + description);
 
@@ -198,7 +203,9 @@ describe("batchScoreJob", () => {
       complete: true,
       mergedIntoId: null,
     });
-    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1" })).mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
+    mockPrisma.aiBatch.findUniqueOrThrow
+      .mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [{ id: "item-1", itemKey: "k1", customId: "score-0", input: { posting, profileId: "first", submitted } }] }))
+      .mockResolvedValueOnce({ status: "DONE", succeeded: 1, failed: 0, total: 1 });
 
     await batchScoreJob.run({ batchId: "batch-1" }, job);
 
@@ -208,6 +215,57 @@ describe("batchScoreJob", () => {
       SCORE_POSTING_VERSION,
       "first",
     );
+  });
+
+  const announced = { ...posting, description: `Ledgerly is hiring a Senior Product Designer.\n${description}` };
+  const announcedItem = (over: Record<string, unknown> = {}) => ({ id: "item-1", itemKey: "k1", customId: "score-0", input: { posting: announced, profileId: "first" }, ...over });
+  /** The score when line 0 is the first real requirement, not the announcement. */
+  const announcedFit = () => fitFromAnswers(factorsFrom(answer, postingLines(description)));
+
+  it("leaves the announcement out of the lines it submits, and reads a resumed answer against the saved ones", async () => {
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValueOnce(batch({ items: [announcedItem()] })).mockResolvedValue({ status: "DONE" });
+
+    await batchScoreJob.run({ batchId: "batch-1" }, job);
+
+    expect(mockSaveScore).toHaveBeenCalledWith(announced, announcedFit(), SCORE_POSTING_VERSION, "first");
+    const saved = mockPrisma.aiBatchItem.update.mock.calls[0][0].data.input;
+    expect(saved.submitted).toEqual(submitted);
+
+    // After a restart the saved lines are used as they are, even if today's rules would read the text differently.
+    forgetAllAnswers();
+    mockSaveScore.mockClear();
+    const lines = ["Kept first line", "Kept second line"];
+    mockPrisma.aiBatch.findUniqueOrThrow
+      .mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [announcedItem({ input: { ...saved, submitted: { lines, beside: null } } })] }))
+      .mockResolvedValue({ status: "DONE" });
+
+    await batchScoreJob.run({ batchId: "batch-1" }, job);
+
+    expect(mockSaveScore).toHaveBeenCalledWith(announced, fitFromAnswers(factorsFrom(answer, lines)), SCORE_POSTING_VERSION, "first");
+  });
+
+  it.each([
+    ["a resumed batch", undefined],
+    ["a retried batch", "PENDING"],
+  ])("fails an answer from %s submitted without saved lines, instead of guessing them", async (_name, status) => {
+    mockPrisma.aiBatch.findUniqueOrThrow.mockResolvedValue(batch({ externalBatchId: "msgbatch_1", items: [announcedItem({ status })] }));
+
+    // The mocked runner passes on what the real one records against the item.
+    await expect(batchScoreJob.run({ batchId: "batch-1" }, job)).rejects.toThrow("Retry failed items to score it again.");
+
+    expect(mockSaveScore).not.toHaveBeenCalled();
+  });
+
+  it("saves the answer when a retry resubmits an item that had no saved lines", async () => {
+    mockPrisma.aiBatch.findUniqueOrThrow
+      .mockResolvedValueOnce(batch({ externalBatchId: "msgbatch_1", items: [announcedItem({ status: "PENDING" })] }))
+      // The remote batch the answer comes from is a new one.
+      .mockResolvedValue({ externalBatchId: "msgbatch_2" });
+
+    await batchScoreJob.run({ batchId: "batch-1" }, job);
+
+    expect(mockPrisma.aiBatchItem.update.mock.calls[0][0].data.input.submitted).toEqual({ ...submitted, beside: "msgbatch_1" });
+    expect(mockSaveScore).toHaveBeenCalledWith(announced, announcedFit(), SCORE_POSTING_VERSION, "first");
   });
 
   it("refuses a cloud batch when the AI provider no longer matches", async () => {

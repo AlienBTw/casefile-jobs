@@ -77,7 +77,7 @@ export function RecruiterSection({
         <div className="flex flex-col gap-1">
           <h3 className="text-[15px] font-medium">Saved contacts: {savedCount}</h3>
           <p className="text-sm text-muted">
-            Published contacts found from postings, company websites, or Hunter are saved here so you can reuse or forget them anytime.
+            Contacts from postings, company websites and Hunter are saved here, including unverified older ones. Reuse or forget them anytime.
           </p>
         </div>
         <Button

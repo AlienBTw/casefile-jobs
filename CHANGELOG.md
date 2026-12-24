@@ -23,6 +23,8 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Over MCP, a sent shared resume is reported as staying as it was sent, instead of as missing.
 - Claude is no longer told that other applications are unchanged when none shared the resume.
 - MCP errors now say whether the search or the posting number is wrong, and that only http and https links work.
+- Contacts that older Hunter lookups saved are now shown as unverified, with the reason, until a new lookup finds them published.
+- In new scores, many common section headings and simple "we are hiring" lines no longer count as requirements, though other wordings still can. Longer bulleted one-word requirements such as "Kubernetes" now count. A cloud batch still waiting from before this update fails its items; retry them to score them.
 
 ## [1.17.0-beta.3] - 2026-12-24
 

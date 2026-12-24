@@ -20,6 +20,7 @@ vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "a".repeat(32) } }));
 vi.mock("./runner", () => ({ defineJob: <T,>(definition: T) => definition }));
 
 import { json, stubFetch } from "@/lib/ai/test-http";
+import { loadSavedRecruiterContacts } from "@/lib/recruiter/contacts-data";
 import { APOLLO_KEY, encryptSecret, HUNTER_KEY } from "@/lib/secrets";
 import { createTestClient, resetDatabase } from "@/test/db";
 
@@ -242,6 +243,31 @@ describe("recruiterContactFinderJob", () => {
     expect(result.contacts.map((c) => c.email).sort()).toEqual(["careers@acme.de", "jane.doe@acme.de"]);
     expect((await prisma().recruiterContact.findMany()).map((row) => row.email).sort()).toEqual(["careers@acme.de", "jane.doe@acme.de"]);
     expect(result.hunterError).toBe("Hunter couldn't be searched (error 401). This lookup only used the posting and the company website.");
+  });
+
+  it("upgrades an older Hunter row it now finds and leaves one it only infers", async () => {
+    dnsMock.resolveMx.mockResolvedValue([{ priority: 10, exchange: "mx.acme.de" }]);
+    await prisma().setting.create({ data: { key: "hunterKeyEnc", value: encryptSecret(HUNTER_KEY, "hunter-key-1") } });
+    const old = { company: "Acme", source: "hunter", sourceUrl: "https://hunter.io", confidence: "found", domain: "acme.de" };
+    await prisma().recruiterContact.createMany({ data: [{ ...old, email: "seen@acme.de" }, { ...old, email: "worked.out@acme.de" }] });
+    stubFetch(() =>
+      json({
+        data: {
+          emails: [
+            { value: "seen@acme.de", provenance: "found" },
+            { value: "worked.out@acme.de", provenance: "inferred" },
+          ],
+        },
+      }),
+    );
+
+    await recruiterContactFinderJob.run({ posting: "Senior Engineer at Acme", company: "Acme", domain: "acme.de" }, context());
+
+    const saved = await loadSavedRecruiterContacts("Acme");
+    expect(saved.map((c) => [c.email, c.confidence, c.sourceUrl]).sort()).toEqual([
+      ["seen@acme.de", "found", ""],
+      ["worked.out@acme.de", "guess", "https://hunter.io"],
+    ]);
   });
 
   it("ignores non-http(s) postingUrl for sourceUrl, skips Adzuna board host, and resolves careers subdomains to apex", async () => {

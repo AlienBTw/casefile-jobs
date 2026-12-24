@@ -29,7 +29,7 @@ export async function scoreWithJev(
   profile: ScoringProfile,
   { onUsage, ...options }: AskOptions & { onUsage?: UsageSink },
 ): Promise<{ answers: FactorAnswers; scoredWith: string }> {
-  const lines = postingLines(posting.description);
+  const lines = postingLines(posting.description, posting);
   const result = await askJev({ state: jevState(posting, profile), questions: engineQuestions(lines) }, options);
   onUsage?.({ task: "score-posting-jev", provider: "JEV", model: result.model, input: result.usage?.input_tokens ?? null, output: null });
   const answers = answersFromTyped(result.answers, lines, (detail) => typesafeError("invalid-output", `TypeSafe answer: ${detail}`));

@@ -31,6 +31,9 @@ describe("RecruiterSection", () => {
     expect(screen.queryByLabelText("Apollo API key")).not.toBeInTheDocument();
     expect(screen.queryByText(/Apollo/)).not.toBeInTheDocument();
     expect(screen.getByText("Saved contacts: 3")).toBeInTheDocument();
+    // The count takes in older addresses nobody checked, so they aren't all called published.
+    expect(screen.getByText(/including unverified older ones/)).toBeInTheDocument();
+    expect(screen.queryByText(/Published contacts/)).not.toBeInTheDocument();
   });
 
   it.each(["set", "unreadable"] as const)("says a saved Apollo key (%s) isn't used, and lets it be removed", async (state) => {

@@ -187,7 +187,7 @@ export async function scoreWithDecisions(
   profile: ScoringProfile,
   { onUsage, ...options }: DecisionsOptions & { onUsage?: UsageSink },
 ): Promise<{ answers: FactorAnswers; scoredWith: string }> {
-  const lines = postingLines(posting.description);
+  const lines = postingLines(posting.description, posting);
   const state = scoringState({ ...posting, description: posting.description.trim().slice(0, MAX_POSTING_CHARACTERS) }, profile);
   const questions = engineQuestions(lines);
   const result = await askDecisions({ state, questions }, options);

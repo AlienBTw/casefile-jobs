@@ -61,6 +61,7 @@ type GuessItem = {
   email: string;
   source: string;
   mxStatus: string;
+  unverifiedReason?: string;
 };
 
 export function RecruiterCard({
@@ -135,6 +136,7 @@ export function RecruiterCard({
         email: c.email,
         source: c.source || "pattern",
         mxStatus: c.mxStatus ?? "",
+        unverifiedReason: c.unverifiedReason,
       });
     }
 
@@ -142,7 +144,13 @@ export function RecruiterCard({
     for (const g of jobGuesses) {
       const key = g.email.toLowerCase();
       // Lookups that ran before may still hold made-up pattern addresses.
-      if (g.source === "pattern" || foundEmails.has(key) || hiddenEmails.has(key) || byEmail.has(key)) continue;
+      if (g.source === "pattern" || foundEmails.has(key) || hiddenEmails.has(key)) continue;
+      const saved = byEmail.get(key);
+      if (saved) {
+        // This lookup has now checked it and it is a guess, so the old row's reason no longer applies.
+        saved.unverifiedReason = undefined;
+        continue;
+      }
       byEmail.set(key, {
         name: g.name,
         role: g.role,
@@ -154,6 +162,9 @@ export function RecruiterCard({
 
     return Array.from(byEmail.values());
   }, [contacts, foundContacts, forgottenEmails, job]);
+
+  // Hunter may well have seen these published, so the list can't say "not found".
+  const someUnchecked = unverifiedGuesses.some((g) => g.unverifiedReason);
 
   const startLookup = async () => {
     if (isFinding || !posting.trim()) return;
@@ -403,9 +414,11 @@ export function RecruiterCard({
         {unverifiedGuesses.length > 0 && (
           <div className="flex flex-col gap-2 pt-1">
             <div className="flex flex-col gap-0.5">
-              <h3 className="text-xs font-medium text-muted">Unverified guesses (not found)</h3>
+              <h3 className="text-xs font-medium text-muted">{someUnchecked ? "Unverified addresses" : "Unverified guesses (not found)"}</h3>
               <p className="text-xs text-pretty text-muted">
-                Nobody has seen these addresses published. They were worked out from a name or an email pattern and may bounce, so check one before you write to it.
+                {someUnchecked
+                  ? "These aren't confirmed as published and may bounce, so check one before you write to it. Find again to re-check them."
+                  : "Nobody has seen these addresses published. They were worked out from a name or an email pattern and may bounce, so check one before you write to it."}
               </p>
             </div>
             <ul className="flex flex-col divide-y divide-line-card rounded-card border border-line-card bg-canvas/40">
@@ -417,7 +430,7 @@ export function RecruiterCard({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm text-ink">{guess.email}</span>
                       <span className="rounded-[6px] bg-warning/14 px-1.5 py-0.5 text-[11px] font-medium text-warning">
-                        Unverified guess
+                        {guess.unverifiedReason ? "Unverified" : "Unverified guess"}
                       </span>
                       <span className="rounded-[6px] bg-track px-1.5 py-0.5 text-[11px] font-medium text-muted">
                         {sourceLabel(guess.source)}
@@ -428,6 +441,7 @@ export function RecruiterCard({
                         </span>
                       )}
                     </div>
+                    {guess.unverifiedReason && <p className="text-xs text-pretty text-muted">{guess.unverifiedReason}</p>}
                   </div>
                   <div className="flex items-center gap-1">
                     <button

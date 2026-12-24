@@ -59,7 +59,7 @@ export const SCORING_MODELS: Record<Scorer, ScoringModel> = {
       if (!(await isAiConfigured())) throw AiError.config(AI_PROVIDER_MISSING);
       const [provider, options] = await Promise.all([getAiProvider(), loadTaskOptions()]);
       return async (posting, profile, signal) => {
-        const { data, promptVersion } = await scorePosting(provider, { posting, lines: postingLines(posting.description), profile }, { ...options, signal });
+        const { data, promptVersion } = await scorePosting(provider, { posting, lines: postingLines(posting.description, posting), profile }, { ...options, signal });
         return { answers: data, scoredWith: promptVersion };
       };
     },
@@ -103,7 +103,7 @@ export const SCORING_MODELS: Record<Scorer, ScoringModel> = {
       const provider = openRouterScorer(requireKey(config, "OPENROUTER"), config.openrouterModel);
       const options = await loadTaskOptions();
       return async (posting, profile, signal) => {
-        const { data, promptVersion } = await scorePosting(provider, { posting, lines: postingLines(posting.description), profile }, { ...options, signal });
+        const { data, promptVersion } = await scorePosting(provider, { posting, lines: postingLines(posting.description, posting), profile }, { ...options, signal });
         return { answers: data, scoredWith: `${promptVersion} (${config.openrouterModel})` };
       };
     },

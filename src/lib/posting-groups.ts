@@ -331,7 +331,7 @@ const SAYS_NOTHING = new Set(
     "hiring looking seeking join someone role position job company based " +
     "experience knowledge understanding familiarity proficiency ability skill skills strong solid good excellent " +
     "years year yrs plus required preferred nice must " +
-    "und oder der die das den dem ein eine einen mit fur von zu im du wir sie ihr dein deine unser unsere bei sowie suchen sucht"
+    "und oder der die das den dem ein eine einen einer mit fur von zu im als dich du wir sie ihr dein deine unser unsere bei sowie suchen sucht"
   ).split(" "),
 );
 
@@ -339,13 +339,62 @@ const SAYS_NOTHING = new Set(
 const ANNOUNCES = /\b(?:hiring|looking|seeking|join|role|position|we|sucht|suchen)\b/i;
 
 const HEADING =
-  /^(?:what you(?:['’]?ll| will)? (?:do|bring|need|get|have)|what we(?:['’]re| are)? (?:looking for|offer|expect)|who you are|about (?:you|us|the (?:role|job|team|company))|(?:your|the|our) (?:profile|role|tasks?|mission|offer|responsibilities)|(?:(?:minimum|preferred|basic) )?(?:requirements|qualifications|responsibilities|benefits)|nice to have|must[- ]haves?|(?:deine?|ihre?) (?:aufgaben|profil)|das bringst du mit|wir bieten|über uns|anforderungen|qualifikationen)\W*$/i;
+  /^(?:what you(?:['’]?ll| will)? (?:do|be doing|bring|need|get|have)|what we(?:['’]re| are)? (?:looking for|offer|expect)|who you are|about (?:you|us|the (?:role|job|team|company))|(?:your|the|our) (?:profile|role|tasks?|mission|offer|responsibilities)|(?:(?:minimum|preferred|basic|required|key) )?(?:requirements|qualifications|responsibilities|benefits|skills)|nice[- ]to[- ]haves?|must[- ]haves?|perks (?:&|and) benefits|job description|(?:our )?tech stack|(?:deine?|ihre?) (?:aufgaben|profil|qualifikationen|benefits|mission)(?: bei uns)?|das zeichnet (?:dich|sie) aus|unser angebot|das bringst du mit|das bringen sie mit|was (?:du mitbringst|sie mitbringen|dich erwartet|sie erwartet|wir (?:dir )?bieten)|das (?:erwartet (?:dich|sie)|bieten wir(?: dir| ihnen)?)|wer du bist|wir bieten(?: dir| ihnen)?|über uns|anforderungen|qualifikationen)\W*$/i;
+
+/** Whether a line is a section heading by its wording, in English or German, with or without Markdown's "#". */
+export function isHeading(text: string): boolean {
+  return HEADING.test(text.trim().replace(/^#+\s*/, ""));
+}
+
+/** A posting saying it is hiring; narrower than ANNOUNCES, whose "role" and "position" turn up in requirements. */
+const HIRES = /\b(?:hiring|looking for|seeking|join(?:ing)?|sucht|suchen)\b/i;
+
+/**
+ * The only words an announcement may add to the company, title and place.
+ * Kept apart from SAYS_NOTHING: "skills" or "experience" make a line a requirement.
+ * So does where the work is done ("who is based in Munich", "onsite", "vor Ort"),
+ * so no word for that, and no "who", is listed.
+ */
+const ANNOUNCEMENT_WORDS = new Set(
+  (
+    "the a an and of for in on at to as is are be we re you your our us its " +
+    "hiring looking seeking join joining someone now currently immediately position role job company team " +
+    "all genders gmbh mbh ag se inc ltd llc kg co " +
+    "und der die das den dem ein eine einen einer als dich du wir sie ihr dein deine unser unsere im zur zum fur " +
+    "ab sofort suchen sucht stelle verstarkung"
+  ).split(" "),
+);
+
+/** Words for where the work is done: a title or place naming one doesn't make "…, remote" bare. */
+const WORKPLACE_WORDS = new Set(["remote", "hybrid", "onsite", "site", "homeoffice"]);
+
+/** Told apart by its wording, as "office" can also be the role: "Office Manager". */
+const AT_THE_OFFICE = /\b(?:in|from|at)[- ](?:(?:the|our) )?(?:[\p{L}-]+ )?office\b|\bim büro\b/iu;
+
+/** Asks for something even in the title's own words, as in "User Experience Designer … with experience". */
+const ASKS_FOR = /\d|experience|skill|knowledge|proficien|degree|fluen|speak|sprach|kenntnis|erfahr|abschluss|studium/i;
+
+/**
+ * Whether a line only says who is hiring for what, as in "Acme is hiring a
+ * Product Designer.". When in doubt it isn't: a kept line costs little, a lost
+ * requirement much. So the whole role must be named, not just a skill from the
+ * title ("Looking for React Native" for a React Native Developer).
+ */
+export function onlyAnnounces(text: string, about: { title: string; company: string; place: string }): boolean {
+  if (!HIRES.test(text)) return false;
+  const rest = withoutCompanyNames(text, [about.company], " ");
+  if (ASKS_FOR.test(rest) || AT_THE_OFFICE.test(rest)) return false;
+  const said = new Set(coreTitleTokens(rest));
+  if (!coreTitleTokens(about.title).every((word) => ANNOUNCEMENT_WORDS.has(word) || said.has(word))) return false;
+  const known = new Set([...meaningOf(about.title), ...meaningOf(about.place)].filter((word) => !WORKPLACE_WORDS.has(word)));
+  return meaningOf(rest, ANNOUNCEMENT_WORDS).every((word) => known.has(word));
+}
 
 /** The words that carry a requirement's meaning, in order; "C" and "R" are languages. */
-function meaningOf(text: string): string[] {
+function meaningOf(text: string, stopwords: ReadonlySet<string> = SAYS_NOTHING): string[] {
   return text
     .split(/\s+/)
-    .flatMap((word) => (/^[cr][,.;)]?$/i.test(word) ? [word[0].toLowerCase()] : normalizeTechTokens(word, SAYS_NOTHING).map((token) => token.key)));
+    .flatMap((word) => (/^[cr][,.;)]?$/i.test(word) ? [word[0].toLowerCase()] : normalizeTechTokens(word, stopwords).map((token) => token.key)));
 }
 
 /** The same for two requirements that say the same thing. Numbers count: 3 years isn't 5. */
@@ -374,7 +423,7 @@ function headingsOf(description = ""): Set<string> {
  */
 function asksSomething(text: string, offer: GroupableOffer, headings: ReadonlySet<string>): boolean {
   const line = text.trim();
-  if (HEADING.test(line) || headings.has(line.toLowerCase())) return false;
+  if (isHeading(line) || headings.has(line.toLowerCase())) return false;
   const place = new Set([...meaningOf(offer.place ?? ""), "remote", "hybrid", "onsite"]);
   const words = meaningOf(withoutCompanyNames(line, [offer.company], " ")).filter((word) => !place.has(word));
   if (words.length === 0) return false;
