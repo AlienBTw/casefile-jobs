@@ -292,20 +292,25 @@ export function AtsReadinessPanel({
               <h3 className="text-sm font-medium text-ink">
                 Keyword coverage · {report.keywords.targetLabel}
               </h3>
-              <span className="text-meta font-medium text-ink tabular-nums">
-                {report.keywords.matched.length}/{report.keywords.total} ({report.keywords.percent}%)
-              </span>
+              {/* Nothing to compare has no score, not a full one. */}
+              {report.keywords.total > 0 && (
+                <span className="text-meta font-medium text-ink tabular-nums">
+                  {report.keywords.matched.length}/{report.keywords.total} ({report.keywords.percent}%)
+                </span>
+              )}
             </div>
-            <div
-              role="progressbar"
-              aria-label={`Keyword coverage for ${report.keywords.targetLabel}`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={report.keywords.percent}
-              className="mt-2 h-2 overflow-hidden rounded-full bg-track"
-            >
-              <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${report.keywords.percent}%` }} />
-            </div>
+            {report.keywords.total > 0 && (
+              <div
+                role="progressbar"
+                aria-label={`Keyword coverage for ${report.keywords.targetLabel}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={report.keywords.percent}
+                className="mt-2 h-2 overflow-hidden rounded-full bg-track"
+              >
+                <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${report.keywords.percent}%` }} />
+              </div>
+            )}
 
             {report.keywords.total === 0 ? (
               <p className="mt-2 text-meta text-muted">No target skill keywords extracted yet for comparison.</p>

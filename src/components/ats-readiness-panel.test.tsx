@@ -97,6 +97,14 @@ describe("AtsReadinessPanel", () => {
     expect(screen.getByRole("link", { name: "Go to profile" })).toHaveAttribute("href", "/profile");
   });
 
+  it("shows no score when there is nothing to compare", () => {
+    const keywords = { targetLabel: "Role", matched: [], missingSupported: [], missingUnsupported: [], percent: 0, total: 0 };
+    render(<AtsReadinessPanel report={{ ...sampleReport, keywords }} />);
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByText(/0\/0/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No target skill keywords extracted yet/)).toBeInTheDocument();
+  });
+
   it("displays findings, acronym hints, and keyword coverage, and filters via keyboard", async () => {
     const user = userEvent.setup();
     const onAtsModeChange = vi.fn();

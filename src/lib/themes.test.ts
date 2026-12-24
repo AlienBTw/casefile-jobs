@@ -7,6 +7,7 @@ import {
   DENSITIES,
   effectiveResumeLayout,
   FIT_LEVELS,
+  HEADING_STYLES,
   hasSidebar,
   printCss,
   readableOnWhite,
@@ -17,6 +18,12 @@ import {
 } from "./themes";
 
 const theme = (id: string) => BUILT_IN_THEMES.find((entry) => entry.id === id)!;
+
+describe("HEADING_STYLES", () => {
+  it("spaces no heading's letters so widely that a PDF's text reads one letter at a time", () => {
+    for (const style of Object.values(HEADING_STYLES)) expect(parseFloat(style.tracking), style.label).toBeLessThanOrEqual(0.08);
+  });
+});
 
 describe("resolveTheme", () => {
   it("sizes the name by the heading font", () => {
