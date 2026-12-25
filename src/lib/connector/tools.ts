@@ -4,6 +4,7 @@ import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { ApplicationStatus, DocumentKind } from "@/generated/prisma/enums";
+import { ActionError } from "@/lib/action";
 import { approveCandidate } from "@/lib/agent/draft";
 import { isAiUsable } from "@/lib/ai/config";
 import { profileForPrompt } from "@/lib/ai/tasks/prompt-parts";
@@ -30,6 +31,7 @@ import {
 import { startJob } from "@/lib/jobs/runner";
 import { withoutPrivateParts } from "@/lib/letter-frame";
 import { postingsOfSearch } from "@/lib/library";
+import { logServerError } from "@/lib/log";
 import { FETCH_MESSAGES, fetchPosting } from "@/lib/posting-fetch";
 import { saveScore } from "@/lib/posting-scores";
 import { loadSearch, runSearch, showMoreFor } from "@/lib/posting-searches";
@@ -88,6 +90,43 @@ import {
 
 const text = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] });
 const failure = (message: string): CallToolResult => ({ content: [{ type: "text", text: message }], isError: true });
+
+/**
+ * What a tool answers when it throws. Only the errors written for the user say
+ * their message: any other can hold query data, file paths and source lines,
+ * which the MCP server would otherwise send to the client, so it's only logged.
+ */
+function thrown(name: string, need: "read" | "write", error: unknown): CallToolResult {
+  if (error instanceof ActionError || error instanceof ConnectorProfileError) return failure(error.message);
+  logServerError(`MCP tool ${name}`, error);
+  // A write may have saved part of its work, and saving again can make a second copy.
+  return failure(
+    need === "write"
+      ? "Casefile Jobs ran into a problem. Check whether the change was saved before trying again."
+      : "Casefile Jobs couldn't answer that because of a problem on its side. Try again.",
+  );
+}
+
+const changing = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs the changes to one application one after another: a client that got no
+ * answer sends the same change again, and two at once would both give it its
+ * own copy of a shared resume. In memory, as the app runs as a single instance.
+ */
+function inTurn<T>(applicationId: string, change: () => Promise<T>): Promise<T> {
+  const result = (changing.get(applicationId) ?? Promise.resolve()).then(change);
+  const settled: Promise<void> = result
+    .then(
+      () => {},
+      () => {},
+    )
+    .then(() => {
+      if (changing.get(applicationId) === settled) changing.delete(applicationId);
+    });
+  changing.set(applicationId, settled);
+  return result;
+}
 
 const POSTED = POSTED_WITHIN.map((option) => option.value) as [PostedWithin, ...PostedWithin[]];
 const LEVELS = EXPERIENCE_LEVELS.map((option) => option.value) as [ExperienceLevel, ...ExperienceLevel[]];
@@ -353,7 +392,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
     <Args>(name: string, need: "read" | "write", run: (args: Args) => Promise<CallToolResult>) =>
     async (args: Args): Promise<CallToolResult> => {
       if (grant.profileIds !== "all" && !GRANT_ENFORCED_TOOLS.has(name)) return need === "write" ? writeDenied() : readDenied();
-      const { value, touched } = await runWithGrantGate(() => run(args));
+      // Caught inside the gate, so a failure's message is held to the same rule as an answer.
+      const { value, touched } = await runWithGrantGate(() => run(args).catch((error: unknown) => thrown(name, need, error)));
       if (grant.profileIds !== "all" && !touched) return need === "write" ? writeDenied() : readDenied();
       return value;
     };
@@ -918,10 +958,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       if (resumeBlocked && !cover_letter && !match) return failure(RESUME_BLOCKED);
       // Counted before the change takes it out of the group.
       const sharedWith = (await sharedCounts(grant, [application]))(application) ?? 0;
-      const revised = await reviseWrittenApplication(
-        application_id,
-        { resume: resumeBlocked ? undefined : resume, letter: cover_letter, match, change },
-        { strict: true },
+      const revised = await inTurn(application_id, () =>
+        reviseWrittenApplication(application_id, { resume: resumeBlocked ? undefined : resume, letter: cover_letter, match, change }, { strict: true }),
       );
       if ("error" in revised) return failure(revised.error);
       return text({
