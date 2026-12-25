@@ -9,6 +9,13 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Fixed
+
+- Over MCP, an unexpected error in a tool now answers with a short plain message and is logged on the server. It could send the app the raw error, with database details, file paths and source lines.
+- Over MCP, the same change sent twice at once to an application in a resume group now succeeds both times. One of the two could fail on a duplicate resume.
+
 ## [1.17.0-beta.4] - 2026-12-24
 
 ### Changed
