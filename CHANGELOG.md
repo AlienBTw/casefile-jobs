@@ -13,6 +13,7 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 
 ### Fixed
 
+- Over MCP, a new resume that takes an application out of its resume group now says so and names the group, even when saving the change then fails.
 - Over MCP, an unexpected error in a tool now answers with a short plain message and is logged on the server. It could send the app the raw error, with database details, file paths and source lines.
 - Over MCP, the same change sent twice at once to an application in a resume group now succeeds both times. One of the two could fail on a duplicate resume.
 
