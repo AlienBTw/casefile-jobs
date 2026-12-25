@@ -9,6 +9,12 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Fixed
+
+- Over MCP, a new resume that takes an application out of its resume group now says so and names the group, even when saving the change then fails.
+
 ## [1.17.0-beta.4] - 2026-12-24
 
 ### Changed
