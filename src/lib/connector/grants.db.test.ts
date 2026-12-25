@@ -265,6 +265,9 @@ describe("connector profile grants", () => {
     );
     expect(mixed.isError).toBe(false);
     expect(mixed.json).toMatchObject({ resume_unchanged: "This application's resume can't be changed by this app." });
+    // Nothing left the group, and its name isn't this connection's to see.
+    expect(mixed.json).not.toHaveProperty("left_group");
+    expect(mixed.text).not.toContain("Backend resume");
     expect(JSON.stringify(await prisma().groupResume.findUnique({ where: { id: group.id } }))).toContain("SECRET BACKEND RESUME");
     expect(await prisma().groupResumeVersion.count()).toBe(0);
   });

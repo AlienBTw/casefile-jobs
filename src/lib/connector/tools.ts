@@ -891,7 +891,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       description:
         "Replaces the resume, the cover letter or the match of a Draft application, for changes the user asks for after save_application. " +
         "Read it with get_application first and keep what the user changed by hand. Give only the parts that change, each whole, in save_application's form; the rest stays. " +
-        "A resume shared with other applications isn't changed for them: this one gets its own copy. " +
+        "A new resume takes an application out of its resume group, even a group of one: it gets its own copy, so a resume shared with other applications isn't changed for them. " +
+        "The reply says when that happens; tell the user. " +
         "A shared resume that was already sent stays as it was sent, even back in Draft. " +
         "Only a Draft can be changed. Only use facts from the profile. Nothing is sent.",
       inputSchema: z.object({
@@ -930,6 +931,10 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         ...(resumeBlocked ? { resume_unchanged: RESUME_BLOCKED } : {}),
         ...(revised.resumeFrozen ? { resume_unchanged: RESUME_FROZEN } : {}),
         check_these: revised.unverified.length > 0 ? revised.unverified : undefined,
+        // Said even for a group of one: the user would otherwise find it gone. A group this grant can't see never gets here.
+        ...(revised.leftGroup !== undefined
+          ? { left_group: `This application left the resume group "${revised.leftGroup}" and now has its own resume with your change; tell the user.` }
+          : {}),
         ...(revised.ownCopy && sharedWith > 0
           ? { resume_note: "This resume was shared with similar applications. This one now has its own copy with your change; tell the user the others are unchanged." }
           : {}),

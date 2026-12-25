@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentKind } from "@/generated/prisma/enums";
 import { trimmedSchema, unitsSchema } from "@/lib/application-data";
+import { updateDocuments } from "@/lib/document-units";
 import { askSource } from "@/lib/job-search/find";
 import type { FoundPosting } from "@/lib/job-search/search";
 import { startJob } from "@/lib/jobs/runner";
@@ -25,6 +26,11 @@ vi.mock("@/lib/prisma", async () => {
   const { createTestClient } = await import("@/test/db");
   db.client = createTestClient();
   return { prisma: db.client };
+});
+// Passed through, so one test can make the write fail.
+vi.mock("@/lib/document-units", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/document-units")>();
+  return { ...actual, updateDocuments: vi.fn(actual.updateDocuments) };
 });
 vi.mock("@/lib/env", () => ({ env: { DOSSIER_SECRET: "s".repeat(40), DOSSIER_PASSWORD: "argon2id:m=19456,t=2,p=1:c2FsdA:aGFzaA" } }));
 const fake = vi.hoisted(() => ({ aiUsable: false, fetched: { ok: true, text: "Fetched posting text", url: "https://jobs.example/fetched" } as Record<string, unknown> }));
@@ -807,6 +813,56 @@ describe("the Claude connector's tools (#221)", () => {
     const { id, group } = await grouped();
     await prisma().application.create({ data: { profileId: TEST_PROFILE_ID, groupResumeId: group.id, company: "Contoso", role: "Designer", title: "Designer · Contoso" } });
     expect((await tool("update_application", { application_id: id, ...change })).json).toMatchObject({ resume_note: expect.stringContaining("others are unchanged") });
+  });
+
+  it("says which resume group a new resume took the application out of, shared or not", async () => {
+    const change = { change: "New summary", resume: { ...simple.resume, summary: "Something new." } };
+    const alone = await grouped();
+    const first = await tool("update_application", { application_id: alone.id, ...change });
+    expect(first.json).toMatchObject({ left_group: expect.stringContaining('left the resume group "Designers"') });
+    expect((await tool("get_application", { id: alone.id })).json).not.toHaveProperty("group_resume_name");
+    // Already out of it, so there's nothing to leave the second time.
+    expect((await tool("update_application", { application_id: alone.id, ...change })).json).not.toHaveProperty("left_group");
+
+    const { id, group } = await grouped();
+    await prisma().application.create({ data: { profileId: TEST_PROFILE_ID, groupResumeId: group.id, company: "Contoso", role: "Designer", title: "Designer · Contoso" } });
+    expect((await tool("update_application", { application_id: id, ...change })).json).toMatchObject({ left_group: expect.stringContaining('"Designers"') });
+  });
+
+  it("still says the application left its group when saving the change then fails", async () => {
+    const { id } = await grouped();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The later line stands for the query arguments Prisma prints, which mustn't reach the log.
+    const broken = new Error("connection reset by 10.0.0.5\n  data: Something new.");
+    vi.mocked(updateDocuments).mockRejectedValueOnce(broken);
+    const reply = await tool("update_application", { application_id: id, change: "New summary", resume: { ...simple.resume, summary: "Something new." } });
+    expect(reply).toMatchObject({ isError: true, text: expect.stringContaining('left the resume group "Designers"') });
+    expect(reply.text).not.toContain("10.0.0.5");
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("connection reset by 10.0.0.5"));
+    expect(logged.mock.calls.flat().join("\n")).not.toContain("Something new.");
+    logged.mockRestore();
+    // It did leave, with the resume it had there.
+    const read = (await tool("get_application", { id })).json;
+    expect(read).not.toHaveProperty("group_resume_name");
+    expect(read.resume).toContain("Designer who ships calm products.");
+  });
+
+  it("says nothing about leaving a group when the application stays in it", async () => {
+    const { id, group } = await grouped();
+    const letter = await tool("update_application", { application_id: id, change: "Shorter", cover_letter: { paragraphs: [{ text: "A new line." }] } });
+    const match = await tool("update_application", { application_id: id, change: "Match", match: [] });
+    for (const reply of [letter, match]) {
+      expect(reply.isError).toBeFalsy();
+      expect(reply.json).not.toHaveProperty("left_group");
+    }
+    expect((await tool("get_application", { id })).json).toMatchObject({ group_resume_id: group.id });
+
+    // A sent shared resume is frozen, so the application doesn't leave with it.
+    await tool("set_application_status", { id, status: "SENT" });
+    await tool("set_application_status", { id, status: "DRAFT" });
+    const frozen = await tool("update_application", { application_id: id, change: "Both", resume: simple.resume, cover_letter: { paragraphs: [{ text: "Another." }] } });
+    expect(frozen.json).toHaveProperty("resume_unchanged");
+    expect(frozen.json).not.toHaveProperty("left_group");
   });
 
   it("lists what it left off a resume, and keeps no empty Skills part", async () => {

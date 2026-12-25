@@ -15,6 +15,7 @@ import { DEFAULT_DOCUMENT_LANGUAGE } from "@/lib/document-language";
 import { updateDocuments } from "@/lib/document-units";
 import { leaveGroupResume } from "@/lib/group-resumes";
 import { FRAME_LABELS, isFrameUnit, withFrame, type Frame } from "@/lib/letter-frame";
+import { logServerError } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { loadFactTexts, loadProfile } from "@/lib/profile-data";
 import { sameName, type ProfileData } from "@/lib/profile";
@@ -231,7 +232,7 @@ export async function reviseWrittenApplication(
   applicationId: string,
   revision: WrittenRevision,
   options?: { strict?: boolean },
-): Promise<{ error: string } | { unverified: { part: string; items: string[] }[]; ownCopy?: boolean; resumeFrozen?: boolean; dropped?: Dropped }> {
+): Promise<{ error: string } | { unverified: { part: string; items: string[] }[]; ownCopy?: boolean; leftGroup?: string; resumeFrozen?: boolean; dropped?: Dropped }> {
   const application = await prisma.application.findUnique({
     where: { id: applicationId, awaitingReview: false },
     select: {
@@ -293,49 +294,64 @@ export async function reviseWrittenApplication(
   // A resume written for this one posting mustn't change the other members' or
   // put its company on a shared one: the application takes its own copy first.
   const ownCopy = Boolean(resume && liveGroupId);
+  // The group's name, so the reply can say which one it left.
+  let leftGroup: string | undefined;
   if (ownCopy) {
-    await leaveGroupResume(applicationId);
+    leftGroup = (await leaveGroupResume(applicationId)).groupName;
     liveGroupId = null;
   }
 
   let leftOut: Trimmed | null = null;
-  await updateDocuments(
-    applicationId,
-    async (documents, tx) => {
-      if (resume) {
-        // What's left out stays out (#217). The revision holds every part of the profile, so the parts
-        // left out come off it again, and Put back brings the revised part rather than the old one.
-        const rawTrimmed = (await tx.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, select: { trimmed: true } })).trimmed;
-        const trimmed = trimmedSchema.safeParse(rawTrimmed);
-        const cuts = trimmed.success ? trimmed.data : [];
-        const units = resume;
-        const out = new Set(cuts.flatMap((cut) => (cut.kind === "unit" ? [cut.unit.id] : [])));
-        // Bullets taken off to fit the page that the revision has again are no longer left out, as after restoring a version.
-        leftOut = cuts.flatMap((cut): Trimmed => {
-          if (cut.kind === "bullets") return cut.lines.every((line) => units.find((unit) => unit.id === cut.unitId)?.text.includes(line)) ? [] : [cut];
-          const revised = units.find((unit) => unit.id === cut.unit.id);
-          return [revised ? { ...cut, unit: revised } : cut];
-        });
-        if (cuts.length === 0) leftOut = null;
-        documents.RESUME = units.filter((unit) => !out.has(unit.id));
-      }
-      if (letter && documents.COVER_LETTER) {
-        // The sender, date and signature stay, and the recipient and greeting when none was written.
-        const frame: Partial<Frame> = Object.fromEntries(documents.COVER_LETTER.filter((unit) => isFrameUnit(unit.id)).map((unit) => [unit.id, unit.text]));
-        documents.COVER_LETTER = withFrame(letter, frame);
-      }
-      if (revision.match) await tx.application.update({ where: { id: applicationId }, data: { match: matchOf(revision.match), matchedWith: WRITTEN_IN_CLAUDE } });
-    },
-    { version: { cause: VersionCause.REFINED, detail: revision.change } },
-  );
-  // Written after the document itself: updateDocuments checks it wasn't changed meanwhile.
-  const cuts = leftOut as Trimmed | null;
-  if (cuts) {
-    await prisma.document.update({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
+  const write = async () => {
+    await updateDocuments(
+      applicationId,
+      async (documents, tx) => {
+        if (resume) {
+          // What's left out stays out (#217). The revision holds every part of the profile, so the parts
+          // left out come off it again, and Put back brings the revised part rather than the old one.
+          const rawTrimmed = (await tx.document.findUniqueOrThrow({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, select: { trimmed: true } })).trimmed;
+          const trimmed = trimmedSchema.safeParse(rawTrimmed);
+          const cuts = trimmed.success ? trimmed.data : [];
+          const units = resume;
+          const out = new Set(cuts.flatMap((cut) => (cut.kind === "unit" ? [cut.unit.id] : [])));
+          // Bullets taken off to fit the page that the revision has again are no longer left out, as after restoring a version.
+          leftOut = cuts.flatMap((cut): Trimmed => {
+            if (cut.kind === "bullets") return cut.lines.every((line) => units.find((unit) => unit.id === cut.unitId)?.text.includes(line)) ? [] : [cut];
+            const revised = units.find((unit) => unit.id === cut.unit.id);
+            return [revised ? { ...cut, unit: revised } : cut];
+          });
+          if (cuts.length === 0) leftOut = null;
+          documents.RESUME = units.filter((unit) => !out.has(unit.id));
+        }
+        if (letter && documents.COVER_LETTER) {
+          // The sender, date and signature stay, and the recipient and greeting when none was written.
+          const frame: Partial<Frame> = Object.fromEntries(documents.COVER_LETTER.filter((unit) => isFrameUnit(unit.id)).map((unit) => [unit.id, unit.text]));
+          documents.COVER_LETTER = withFrame(letter, frame);
+        }
+        if (revision.match) await tx.application.update({ where: { id: applicationId }, data: { match: matchOf(revision.match), matchedWith: WRITTEN_IN_CLAUDE } });
+      },
+      { version: { cause: VersionCause.REFINED, detail: revision.change } },
+    );
+    // Written after the document itself: updateDocuments checks it wasn't changed meanwhile.
+    const cuts = leftOut as Trimmed | null;
+    if (cuts) {
+      await prisma.document.update({ where: { applicationId_kind: { applicationId, kind: DocumentKind.RESUME } }, data: { trimmed: cuts.length > 0 ? cuts : Prisma.DbNull } });
+    }
+  };
+  try {
+    await write();
+  } catch (error) {
+    if (leftGroup === undefined) throw error;
+    // Leaving was saved on its own, and a retry finds no group to report, so this reply has to say it.
+    // Not put back: rejoining deletes the application's own resume, and clears an opt-out it may have had before.
+    logServerError("connector change after leaving a resume group", error);
+    return {
+      error: `Saving the change failed. This application had already left the resume group "${leftGroup}" and now has its own resume; tell the user. Read it with get_application before trying again.`,
+    };
   }
   return {
     unverified: unverifiedOf([...(resume ?? []), ...(letter ?? [])]),
-    ...(ownCopy ? { ownCopy } : {}),
+    ...(ownCopy ? { ownCopy, leftGroup } : {}),
     ...(resumeFrozen ? { resumeFrozen } : {}),
     ...(dropped ? { dropped } : {}),
   };
