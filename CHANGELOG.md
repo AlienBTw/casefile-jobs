@@ -9,6 +9,13 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Fixed
+
+- The server log now says what went wrong for a database error, such as which unique constraint or missing column, instead of only its type and code. The data the query was handling is still left out.
+- An error message with several lines can no longer put some of them in the server log as part of the stack trace.
+
 ## [1.17.0-beta.5] - 2026-12-25
 
 ### Fixed
