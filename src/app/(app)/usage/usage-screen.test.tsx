@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { usageFigures } from "@/lib/usage";
 
@@ -22,6 +22,14 @@ const cells = (task: string) =>
     .map((cell) => cell.textContent);
 
 describe("UsageScreen (#290)", () => {
+  // In the counting date's own year, so it shows without one.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-11-17T10:00:00Z"), toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("lists every task with its requests and tokens, most used first, and the sum", () => {
     render(<UsageScreen figures={figures} period="30d" countingSince={new Date("2026-11-01T09:00:00Z")} timeZone="UTC" />);
     expect(screen.getByRole("heading", { level: 1, name: "Usage" })).toBeInTheDocument();

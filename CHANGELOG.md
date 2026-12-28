@@ -9,6 +9,12 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Security
+
+- Updated packages with known security problems, including the one that reads job posting web pages, which a very large page could use to tie up the processor.
+
 ## [1.17.0-beta.6] - 2026-12-27
 
 ### Fixed

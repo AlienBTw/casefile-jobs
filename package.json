@@ -35,7 +35,7 @@
     "lucide-react": "^1.72.0",
     "mammoth": "^1.13.0",
     "next": "16.4.6",
-    "node-html-parser": "^9.0.7",
+    "node-html-parser": "^9.0.23",
     "nodemailer": "^10.5.0",
     "ollama": "^0.6.4",
     "openai": "^7.57.0",
@@ -84,6 +84,6 @@
   "packageManager": "yarn@4.18.1+sha512.b2e1e7524f654f2749d32b4ebcb4622473cb5bcbc485df2007e12a154e50162a4d795526768bc5f5b8f81717bfd79deb2472813d86fb5ae2eb551fa9c872b08f",
   "resolutions": {
     "effect": "3.22.5",
-    "mysql2@npm:3.15.3": "3.24.4"
+    "mysql2@npm:3.24.4": "3.27.0"
   }
 }
