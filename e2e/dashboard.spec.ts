@@ -96,7 +96,8 @@ test("interview dates show in Needs you, and moving to Interview asks for one (E
   await expect(page.getByRole("button", { name: /^Next interview: .*, 10:30\. Change$/ })).toBeVisible();
 
   await page.goto("/");
-  await expect(needs.getByRole("listitem").filter({ hasText: "Tidewater Energy" })).toContainText(/Interview\. · \w{3} \d{1,2} \w{3}, 10:30/);
+  // The year shows when four days out is already next year.
+  await expect(needs.getByRole("listitem").filter({ hasText: "Tidewater Energy" })).toContainText(/Interview\. · \w{3} \d{1,2} \w{3}( \d{4})?, 10:30/);
 });
 
 test("the follow-up threshold is a setting (E9-9)", async ({ page }) => {

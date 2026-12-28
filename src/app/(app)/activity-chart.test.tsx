@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WeekActivity } from "@/lib/dashboard";
 
@@ -10,6 +10,14 @@ const week = (day: number, created: number, sent: number): WeekActivity => ({ st
 const weeks = [week(7, 2, 0), week(14, 1, 2), week(21, 3, 1), week(28, 1, 0)];
 
 describe("the weekly activity chart (E9-8)", () => {
+  // In the weeks' own year, so their labels carry no year.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 8, 28, 9), toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("sums up the period in words, with a legend for both series", () => {
     render(<ActivityChart weeks={weeks} />);
     const chart = screen.getByRole("region", { name: "Week by week" });

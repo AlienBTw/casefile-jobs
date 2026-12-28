@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MockProvider } from "@/lib/ai/providers/mock";
 import { createTestClient, resetDatabase, TEST_PROFILE_ID } from "@/test/db";
@@ -26,6 +26,8 @@ const prisma = () => db.client!;
 const context = { id: "test-job", step: async () => {}, signal: new AbortController().signal };
 
 beforeEach(async () => {
+  // In the year of the sent date, so the prompt gives it without one.
+  vi.useFakeTimers({ now: new Date("2026-11-16T10:00:00Z"), toFake: ["Date"] });
   await resetDatabase(prisma());
   await prisma().application.create({
     data: {
@@ -41,6 +43,9 @@ beforeEach(async () => {
       documents: { create: [{ kind: "EMAIL", units: [{ id: "to", label: "Recipient", text: "careers@ledgerly.example" }, { id: "subject", label: "Subject", text: "Application" }, { id: "body", label: "Message", text: "Hi" }] }] },
     },
   });
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 afterAll(() => prisma().$disconnect());
 
