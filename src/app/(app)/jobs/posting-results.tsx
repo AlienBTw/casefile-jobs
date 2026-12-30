@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
+import { AiToolPromptDialog } from "@/components/ai-tool-prompt-dialog";
+import { useInDesktopApp } from "@/components/desktop-context";
 import { FitDetails } from "@/components/fit-details";
 import { GroupMembers, GroupReasons, removeWithUndo, type GroupRow } from "@/components/group-why";
 import { ScoreMenu } from "@/components/score-menu";
@@ -22,6 +24,7 @@ import { cn } from "@/lib/cn";
 import { isBoardLink } from "@/lib/dedupe";
 import { postingSearchUrl } from "@/lib/posting-search-url";
 import type { BatchView } from "@/lib/ai/batch/runner";
+import type { LocalHandoff } from "@/lib/connector/handoff";
 import type { ListingGroup, ListingGrouping } from "@/lib/group-resumes";
 import type { JobView } from "@/lib/jobs/runner";
 import { postedAgo, postingKey, type FoundPosting, type LibraryFilters, type PostingState, type ProfileFit, type ShownPosting } from "@/lib/job-search/search";
@@ -210,12 +213,16 @@ export function PostingResults(props: PostingResultsProps) {
     });
   };
 
+  // The desktop app's hand-off: the prompt to paste instead of a claude.ai chat.
+  const desktop = useInDesktopApp();
+  const [handoff, setHandoff] = useState<LocalHandoff | null>(null);
+
   const score = async (posting: ShownPosting, profiles?: string) => {
     const key = postingKey(posting);
     if (scoring[key]) return;
     setScoring((current) => ({ ...current, [key]: { jobId: "", step: null } }));
     // Opened now, while the click still counts: a tab opened after waiting is blocked as a pop-up (#221).
-    const chat = props.scoreInClaude ? openPendingTab() : null;
+    const chat = props.scoreInClaude && !desktop ? openPendingTab() : null;
     const result = toastResult(await startScoringPosting({ posting: withoutState(posting), profiles }));
     if (result.ok && "setLevels" in result.data) {
       // The profile's levels aren't chosen yet (E24-3): where to choose them.
@@ -226,8 +233,13 @@ export function PostingResults(props: PostingResultsProps) {
       return;
     }
     if (result.ok && "handoff" in result.data) {
-      sendPendingTab(chat, result.data.handoff);
       setScoring((current) => without(current, key));
+      if (typeof result.data.handoff !== "string") {
+        chat?.close();
+        setHandoff(result.data.handoff);
+        return;
+      }
+      sendPendingTab(chat, result.data.handoff);
       toast("Scoring it in Claude. Reload this page once Claude has saved the score.");
       return;
     }
@@ -402,6 +414,7 @@ export function PostingResults(props: PostingResultsProps) {
 
   return (
     <div className={listingSplit}>
+      <AiToolPromptDialog handoff={handoff} onClose={() => setHandoff(null)} />
       {Object.entries(scoring).map(([key, { jobId }]) =>
         jobId ? <ScoreWatcher key={jobId} jobId={jobId} onChange={(job) => scoringChanged(key, job)} /> : null,
       )}

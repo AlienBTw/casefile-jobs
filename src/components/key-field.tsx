@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -28,6 +29,7 @@ export function KeyField({
   onSave: (change: { action: "set"; value: string } | { action: "clear" }) => Promise<boolean>;
 }) {
   const [value, setValue] = useState("");
+  const desktop = useInDesktopApp();
   const save = async () => {
     if (!value.trim()) return;
     if (await onSave({ action: "set", value })) setValue("");
@@ -40,7 +42,7 @@ export function KeyField({
         autoComplete="off"
         value={value}
         placeholder={
-          keyState === "set" ? "Saved · type a new key to replace it" : keyState === "env" ? `Using ${envName} · type one to save it here` : "Stored encrypted on your server"
+          keyState === "set" ? "Saved · type a new key to replace it" : keyState === "env" ? `Using ${envName} · type one to save it here` : `Stored encrypted on ${desktop ? "this computer" : "your server"}`
         }
         error={keyState === "unreadable" ? KEY_UNREADABLE : undefined}
         hint={

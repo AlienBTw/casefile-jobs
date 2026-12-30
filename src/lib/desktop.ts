@@ -12,9 +12,16 @@ import { env } from "@/lib/env";
 
 export const DESKTOP_TOKEN_HEADER = "x-dossier-desktop-token";
 
-/** Whether this server was started by the desktop app. */
+/**
+ * Whether this server was started by the desktop app. Error messages ask too,
+ * so an environment that can't be read answers no instead of failing again.
+ */
 export function isDesktopApp(): boolean {
-  return env.DOSSIER_DESKTOP_TOKEN !== undefined;
+  try {
+    return env.DOSSIER_DESKTOP_TOKEN !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 const digest = (value: string) => createHash("sha256").update(value).digest();

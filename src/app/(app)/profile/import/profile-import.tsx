@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -56,6 +57,7 @@ export function ProfileImport({
   inGuide?: boolean;
 }) {
   const router = useRouter();
+  const desktop = useInDesktopApp();
   const [jobId, setJobId] = useState(initialJobId);
   const [revision, setRevision] = useState(0);
   const [file, setFile] = useState<File | null>(null);
@@ -102,7 +104,7 @@ export function ProfileImport({
         headers: { "content-type": file.type || "application/octet-stream" },
       });
       const body = (await response.json().catch(() => null)) as { jobId?: string; error?: string } | null;
-      if (!response.ok || !body?.jobId) return toast(body?.error ?? messages.unexpected);
+      if (!response.ok || !body?.jobId) return toast(body?.error ?? (desktop ? messages.unexpectedHere : messages.unexpected));
       follow(body.jobId);
     } catch {
       toast(messages.offline);

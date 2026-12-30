@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
 
+import { isDesktopApp } from "@/lib/desktop";
 import { env, type Env } from "@/lib/env";
 import { deriveKey } from "@/lib/keys";
 import { decryptSecret, GOOGLE_CLIENT_SECRET, SecretUnreadable } from "@/lib/secrets";
@@ -176,7 +177,7 @@ async function postToken(body: Record<string, string>, signal?: AbortSignal): Pr
       cache: "no-store",
     });
   } catch {
-    throw new GoogleError("unavailable", "Couldn't reach Google. Check the server's connection and try again.");
+    throw new GoogleError("unavailable", `Couldn't reach Google. Check ${isDesktopApp() ? "this computer's" : "the server's"} connection and try again.`);
   }
   const json = (await response.json().catch(() => null)) as { error?: string } | null;
   if (!response.ok) {

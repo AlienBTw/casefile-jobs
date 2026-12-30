@@ -10,6 +10,7 @@ import { listAgentSearches } from "@/lib/agent/searches";
 import { listBackups } from "@/lib/backups";
 import { isSqliteUrl } from "@/lib/database";
 import { formatDateTime } from "@/lib/dates";
+import { isDesktopApp } from "@/lib/desktop";
 import { documentLanguageSettingLabel } from "@/lib/document-language";
 import { env } from "@/lib/env";
 import { credentialsFor, loadJobSearchConfig } from "@/lib/job-search/config";
@@ -163,9 +164,10 @@ export async function loadSettingsStatus(now = new Date()): Promise<SettingsStat
   const update = availableUpdate(settings);
   return settingsStatus({
     now,
+    desktop: isDesktopApp(),
     ai,
     documents: { paper: settings.paper === "LETTER" ? "Letter" : "A4", language: documentLanguageSettingLabel(settings.docLanguage), tone: TONES[settings.defaultTone].label },
-    scoring: { name: SCORER_INFO[scoringConfig.scorer].name, problem: await scoringProblem(scoringConfig), scoredThisMonth },
+    scoring: { name: SCORER_INFO[scoringConfig.scorer].name, problem: await scoringProblem(scoringConfig), scoredThisMonth, usesAi: scoringConfig.scorer === "AI" },
     jobs,
     agent,
     recruiter: { hunter: recruiterKeys.hunter === "set", apollo: recruiterKeys.apollo === "set", savedCount: savedContacts },

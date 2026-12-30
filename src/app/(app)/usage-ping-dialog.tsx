@@ -3,6 +3,7 @@
 import { Dialog } from "radix-ui";
 import { useRef, useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { toast } from "@/components/toast";
 import { buttonClassName } from "@/components/ui/button";
 
@@ -23,6 +24,7 @@ export function UsagePingDialog({ host }: { host: string }) {
   const [open, setOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const content = useRef<HTMLDivElement>(null);
+  const desktop = useInDesktopApp();
 
   const answer = async (send: boolean) => {
     if (saving) return;
@@ -51,7 +53,7 @@ export function UsagePingDialog({ host }: { host: string }) {
           <Dialog.Description asChild>
             <div className="flex flex-col gap-2.5 text-sm text-muted">
               <p>
-                Once on each day you use Casefile Jobs, your server would send <span className="text-ink">{host}</span> a random install ID and
+                Once on each day you use Casefile Jobs, {desktop ? "this computer" : "your server"} would send <span className="text-ink">{host}</span> a random install ID and
                 the version number, so the project knows how many installs are in use and how often.
               </p>
               <ul className="flex list-disc flex-col gap-1 pl-5">
@@ -60,8 +62,8 @@ export function UsagePingDialog({ host }: { host: string }) {
                 <li>What it keeps is deleted after a year.</li>
               </ul>
               <p>
-                Nothing is sent unless you choose Send usage ping. You can change your mind in Settings → About, or with DOSSIER_TELEMETRY on the
-                server. 
+                Nothing is sent unless you choose Send usage ping. You can change your mind in Settings → About
+                {desktop ? ". " : ", or with DOSSIER_TELEMETRY on the server. "}
                 <a href={USAGE_PING_PRIVACY_URL} target="_blank" rel="noopener noreferrer" className={LINK}>
                   More in Privacy <span className="sr-only">(opens in a new tab)</span>
                 </a>

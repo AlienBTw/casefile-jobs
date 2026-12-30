@@ -14,6 +14,14 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 ### Changed
 
 - In the desktop app on this computer, you now allow an app connecting over MCP in the Casefile Jobs window: it comes to the front with Allow and Deny, and your browser carries on by itself. The browser no longer needs signing in. Help → Sign in my browser stays for using Casefile Jobs in a browser.
+- In the desktop app, the setup guide's AI step offers **An AI tool you already have** (Claude Code, Antigravity, opencode, Codex or another MCP app), with no API key: the command or config to copy, and a status that says once it's connected. The app's own AI buttons, and the job agent's automatic scoring and drafting, still need an AI provider.
+- Settings → MCP connector has a tab for opencode. In the desktop app its Claude tab leads with Claude Code, and the steps for web apps, which can't reach this computer, are left out.
+- The desktop app speaks of this computer rather than of your server.
+
+### Fixed
+
+- In the desktop app, **Write it with Claude** and Score in Find jobs no longer open a claude.ai chat, which couldn't reach your computer. They show the prompt to copy into the AI tool you connected, and the button reads **Write it with your AI tool**.
+- Settings no longer warns that scoring can't run before you've ever chosen an AI provider; it says scoring isn't set up yet.
 
 ## [1.17.0-beta.7] - 2026-12-28
 

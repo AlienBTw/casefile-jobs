@@ -16,6 +16,7 @@ import { fillMatchKeys, movePastSearches, rescanMerges } from "@/lib/library";
 import { isOwnBasic } from "@/lib/profile";
 import { PROFILE_SETTING_KEYS } from "@/lib/profile-settings";
 import { DEFAULT_PROFILE_NAME } from "@/lib/profiles";
+import { isDesktopApp } from "@/lib/desktop";
 import { encryptSecret, JOB_SOURCE_KEY, NOTIFICATION_SECRET } from "@/lib/secrets";
 import { newWebhookSecret } from "@/lib/notifications/store";
 import { MAX_PROFILE_LINKS, validateProfileLinkLabel, validateProfileLinkUrl } from "@/lib/web-link";
@@ -47,7 +48,7 @@ export function parseExport(text: string): { ok: true; data: DossierExport } | {
   }
   if (typeof header.schemaVersion !== "number") return { ok: false, error: "That export has no schema version, so it can't be read." };
   if (header.schemaVersion > EXPORT_SCHEMA_VERSION) {
-    return { ok: false, error: `That export comes from a newer version of Casefile Jobs (schema ${header.schemaVersion}). Update this server first.` };
+    return { ok: false, error: `That export comes from a newer version of Casefile Jobs (schema ${header.schemaVersion}). ${isDesktopApp() ? "Update Casefile Jobs first." : "Update this server first."}` };
   }
   if (!EXPORT_SCHEMA_VERSIONS.includes(header.schemaVersion)) {
     return { ok: false, error: `That export's schema version (${header.schemaVersion}) isn't one this version of Casefile Jobs can read.` };

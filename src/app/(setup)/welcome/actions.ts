@@ -6,6 +6,7 @@ import { action, ActionError } from "@/lib/action";
 import { AiError, createProvider } from "@/lib/ai";
 import { applyApiKeyChange } from "@/lib/ai/api-key";
 import { loadAiConfig, sameServer } from "@/lib/ai/config";
+import { connectedAppNames } from "@/lib/connector/oauth";
 import { loadSettings, saveSettings } from "@/lib/settings-data";
 import { AI_CHOICES, aiChoice, LOCAL_ADDRESSES, pickModel, type AiChoiceId } from "@/lib/setup/ai-choices";
 import { SETUP_STEPS } from "@/lib/setup-guide";
@@ -15,6 +16,9 @@ export const saveSetupGuide = action(z.object({ step: z.enum(SETUP_STEPS), finis
   await saveSettings({ setupGuide });
   return null;
 });
+
+/** The AI step's status for "An AI tool you already have": the apps connected now, by name. */
+export const connectedAiApps = action(z.object({}), async () => connectedAppNames());
 
 const CHECK_TIMEOUT_MS = 60_000;
 const choiceIds = AI_CHOICES.map((choice) => choice.id) as [AiChoiceId, ...AiChoiceId[]];

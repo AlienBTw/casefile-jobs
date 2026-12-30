@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import { AiError } from "@/lib/ai/errors";
+import { isDesktopApp } from "@/lib/desktop";
 import { env } from "@/lib/env";
 
 // TypeSafe's System One API (#274): typed questions about a `state`, answered
@@ -41,7 +42,9 @@ const MESSAGES = {
   "rate-limited": "TypeSafe is limiting requests right now. Wait a minute and try again.",
   busy: "TypeSafe is overloaded right now. Try again in a moment.",
   "too-long": "The posting and your profile are more than Jev can read at once. Try a shorter posting.",
-  unreachable: "Couldn't reach TypeSafe. Check that the server can reach the internet.",
+  get unreachable() {
+    return `Couldn't reach TypeSafe. Check that ${isDesktopApp() ? "this computer" : "the server"} can reach the internet.`;
+  },
   timeout: "TypeSafe took too long to answer. Try again.",
   "invalid-output": "TypeSafe's answer didn't come back in the expected shape. Try again.",
   provider: "TypeSafe couldn't score this posting. Try again in a moment.",

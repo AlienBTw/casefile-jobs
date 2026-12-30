@@ -12,7 +12,7 @@ export default function GlobalError(props: ErrorPageProps) {
       <body className="min-h-full">
         <title>Casefile Jobs didn&apos;t load</title>
         <main className="flex min-h-screen justify-center">
-          <ScreenError {...props} standalone title="Casefile Jobs didn't load" />
+          <ScreenError {...props} standalone neutral title="Casefile Jobs didn't load" />
         </main>
       </body>
     </html>

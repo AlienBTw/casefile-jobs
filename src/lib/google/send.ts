@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApplicationStatus, DocumentKind, EmailDirection, SentVia } from "@/generated/prisma/enums";
 import { unitsSchema } from "@/lib/application-data";
 import { emailAddresses, emailParts } from "@/lib/application-email";
+import { isDesktopApp } from "@/lib/desktop";
 import { messageDraftSchema } from "@/lib/message-draft";
 import { resolveFileName } from "@/lib/file-name";
 import { renderPdf } from "@/lib/pdf/render";
@@ -85,7 +86,7 @@ export async function sendApplicationEmail(applicationId: string): Promise<SentA
     if (!data) {
       throw new GoogleError(
         "unavailable",
-        `The attached document "${doc.title}" is missing from the server's data directory. Re-upload it on your profile or uncheck it on the Email tab.`,
+        `The attached document "${doc.title}" is missing from ${isDesktopApp() ? "the data folder on this computer" : "the server's data directory"}. Re-upload it on your profile or uncheck it on the Email tab.`,
       );
     }
     attachments.push({

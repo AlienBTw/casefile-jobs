@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { useTrackSave } from "@/components/save-tracker";
 import { toast } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -55,6 +56,8 @@ export function AboutSection({ facts, usagePing, updates }: { facts: AboutFacts;
   const [pinging, setPinging] = useState(usagePing.choice === "on");
   const [answered, setAnswered] = useState(usagePing.choice !== null);
   const track = useTrackSave();
+  const desktop = useInDesktopApp();
+  const sender = desktop ? "it" : "the server";
 
   // Withdrawing is as easy as agreeing (GDPR Art. 7(3)); a no forgets the install ID.
   const switchPing = (on: boolean) => {
@@ -75,9 +78,11 @@ export function AboutSection({ facts, usagePing, updates }: { facts: AboutFacts;
     : !usagePing.production
       ? "Development servers never send it."
     : fromEnv
-      ? `Set with DOSSIER_TELEMETRY=${usagePing.choice} on the server, which decides while it's set. Change it there.`
+      ? desktop
+        ? `Set ${usagePing.choice} by this computer's environment, which decides while it's set.`
+        : `Set with DOSSIER_TELEMETRY=${usagePing.choice} on the server, which decides while it's set. Change it there.`
       : pinging
-        ? `On. Once on each day Casefile Jobs is used, the server sends ${usagePing.host} ${usagePing.id ? `this install's ID (${usagePing.id})` : "this install's ID, made with the first ping,"} and the version number. Nothing else.`
+        ? `On. Once on each day Casefile Jobs is used, ${sender} sends ${usagePing.host} ${usagePing.id ? `this install's ID (${usagePing.id})` : "this install's ID, made with the first ping,"} and the version number. Nothing else.`
         : answered
           ? "Off. Nothing is sent, and this install's ID is forgotten."
           : "Not answered yet, so nothing is sent.";
@@ -155,7 +160,7 @@ export function AboutSection({ facts, usagePing, updates }: { facts: AboutFacts;
           label="Check for updates daily"
           description={
             daily
-              ? "Once on each day Casefile Jobs is used, the server asks GitHub for the latest release, and the sidebar says when a newer one is out."
+              ? `Once on each day Casefile Jobs is used, ${sender} asks GitHub for the latest release, and the sidebar says when a newer one is out.`
               : "Off. Casefile Jobs only checks when you press Check for updates."
           }
           checked={daily}

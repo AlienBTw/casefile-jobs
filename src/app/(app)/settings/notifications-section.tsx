@@ -3,6 +3,7 @@
 import { Switch } from "radix-ui";
 import { useId, useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { useTrackSave } from "@/components/save-tracker";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -114,6 +115,7 @@ function draftOf(channel: ChannelView | null): Draft {
 function ChannelForm({ channel, onSaved, onCancel }: { channel: ChannelView | null; onSaved: (channel: ChannelView) => void; onCancel: () => void }) {
   const track = useTrackSave();
   const typeId = useId();
+  const desktop = useInDesktopApp();
   const [draft, setDraft] = useState(() => draftOf(channel));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -187,7 +189,7 @@ function ChannelForm({ channel, onSaved, onCancel }: { channel: ChannelView | nu
             type="password"
             autoComplete="off"
             placeholder={channel?.hasSecret ? "Saved · type a new one to replace it" : undefined}
-            hint="Stored encrypted on your server, and never shown again."
+            hint={`Stored encrypted on ${desktop ? "this computer" : "your server"}, and never shown again.`}
             value={draft.secret}
             onChange={(event) => patch({ secret: event.target.value })}
           />

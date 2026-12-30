@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState, type ReactNode } from "react";
 
 import { AtsInlineBanner } from "@/components/ats-inline-hint";
+import { useInDesktopApp } from "@/components/desktop-context";
 import { PageHeader } from "@/components/page-header";
 import { SavedIndicator } from "@/components/saved-indicator";
 import { buttonClassName } from "@/components/ui/button";
@@ -93,6 +94,7 @@ export function ProfileEditor({
   documents?: ProfileDocumentView[];
   documentQuota?: ProfileDocumentQuota;
 }) {
+  const desktop = useInDesktopApp();
   const [profile, setProfile] = useState(initial);
   const [levels, setLevels] = useState(initialLevels);
   const [workplaceSeen, setWorkplaceSeen] = useState(workplace.seen);
@@ -282,7 +284,7 @@ export function ProfileEditor({
               <div className="flex flex-col gap-1.5">
                 <h2 className="font-serif text-section">Supporting documents</h2>
                 <p className="text-sm text-pretty text-muted">
-                  Referral letters, certificates, diplomas, and transcripts you can attach to applications. Stored locally on your server and never sent to AI providers.
+                  Referral letters, certificates, diplomas, and transcripts you can attach to applications. Stored locally on {desktop ? "this computer" : "your server"} and never sent to AI providers.
                 </p>
               </div>
               <DocumentsSection

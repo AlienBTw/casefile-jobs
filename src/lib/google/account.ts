@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isDesktopApp } from "@/lib/desktop";
 import { prisma } from "@/lib/prisma";
 import { decryptSecret, encryptSecret, GOOGLE_TOKEN, SecretUnreadable } from "@/lib/secrets";
 
@@ -31,7 +32,7 @@ export type GoogleConnection =
 /** Stored in place of the refresh token once Google refuses it, so nothing asks Google again until a new sign-in. */
 const REFUSED = "";
 const SIGN_IN_AGAIN = "Google no longer accepts Casefile Jobs' access. Connect your Google account again.";
-const UNREADABLE = "The saved Google access can't be read, probably since DOSSIER_SECRET changed. Connect your Google account again.";
+const unreadable = () => `The saved Google access can't be read${isDesktopApp() ? "" : ", probably since DOSSIER_SECRET changed"}. Connect your Google account again.`;
 
 /**
  * Why the saved refresh token can't be used: Google refused it, or it can't
@@ -44,7 +45,7 @@ function signInProblem(refreshTokenEnc: string): string | null {
     decryptSecret(GOOGLE_TOKEN, refreshTokenEnc);
     return null;
   } catch {
-    return UNREADABLE;
+    return unreadable();
   }
 }
 
@@ -125,7 +126,7 @@ async function accessToken(group: ScopeGroup, signal?: AbortSignal): Promise<str
   try {
     refreshToken = decryptSecret(GOOGLE_TOKEN, account.refreshTokenEnc);
   } catch {
-    throw new GoogleError("revoked", UNREADABLE);
+    throw new GoogleError("revoked", unreadable());
   }
   try {
     const answer = await refreshAccessToken(refreshToken, signal);

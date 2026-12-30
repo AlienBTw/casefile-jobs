@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { useTrackSave } from "@/components/save-tracker";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -67,6 +68,10 @@ export const CALLBACK_MESSAGES: Record<string, string> = {
   failed: "Connecting to Google didn't work. Try again.",
   "not-configured": "Google isn't set up on this server yet. See the steps below.",
 };
+
+/** The same in the desktop app, where there's no "server" to speak of. */
+export const callbackMessage = (outcome: string, desktop: boolean): string | undefined =>
+  desktop && outcome === "not-configured" ? "Google isn't set up yet. See the steps below." : CALLBACK_MESSAGES[outcome];
 
 /**
  * Settings → Google (E15-1): connect Gmail and Calendar, choose what Casefile Jobs
@@ -159,7 +164,7 @@ export function GoogleSection({
         ) : (
           <div className="flex flex-col items-start gap-3">
             <p className="text-sm text-muted">
-              You&apos;ll sign in on Google&apos;s own page and choose what Casefile Jobs may do. Tokens are stored encrypted on your server and
+              You&apos;ll sign in on Google&apos;s own page and choose what Casefile Jobs may do. Tokens are stored encrypted on {inDesktopApp ? "this computer" : "your server"} and
               never leave it, except to talk to Google.
             </p>
             <a href="/api/google/connect" className={buttonClassName("primary", "md", "hover:text-on-primary")}>
@@ -346,6 +351,7 @@ function Permission({ granted, group, label }: { granted: boolean; group: string
 
 /** Before the server has a Google client: how to make one. */
 function SetupSteps({ redirectUri, client }: { redirectUri: string; client: GoogleClientView }) {
+  const desktop = useInDesktopApp();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(redirectUri);
@@ -357,7 +363,7 @@ function SetupSteps({ redirectUri, client }: { redirectUri: string; client: Goog
   return (
     <>
       <SettingsSectionIntro title="Google">
-        Connect Gmail and Google Calendar to send applications, read replies and offer interview times. First, give this server a
+        Connect Gmail and Google Calendar to send applications, read replies and offer interview times. First, give {desktop ? "Casefile Jobs" : "this server"} a
         Google OAuth client.
       </SettingsSectionIntro>
       <Card className="flex flex-col gap-4 text-sm">
@@ -389,11 +395,14 @@ function SetupSteps({ redirectUri, client }: { redirectUri: string; client: Goog
   );
 }
 
-const SECRET_PLACEHOLDER: Record<GoogleClientView["secretState"], string> = {
-  set: "Saved · type a new secret to replace it",
-  env: "Using DOSSIER_GOOGLE_CLIENT_SECRET · type one to save it here",
-  none: "Stored encrypted on your server",
-  unreadable: "Stored encrypted on your server",
+const secretPlaceholder = (desktop: boolean): Record<GoogleClientView["secretState"], string> => {
+  const stored = `Stored encrypted on ${desktop ? "this computer" : "your server"}`;
+  return {
+    set: "Saved · type a new secret to replace it",
+    env: "Using DOSSIER_GOOGLE_CLIENT_SECRET · type one to save it here",
+    none: stored,
+    unreadable: stored,
+  };
 };
 
 /**
@@ -407,6 +416,7 @@ export function ClientCard({ initial, connected }: { initial: GoogleClientView; 
   const [view, setView] = useState(initial);
   const [id, setId] = useState(initial.id);
   const [secret, setSecret] = useState("");
+  const desktop = useInDesktopApp();
 
   const save = async (change: Parameters<typeof saveGoogleClient>[0]) => {
     const result = toastResult(await track(saveGoogleClient(change)));
@@ -431,7 +441,7 @@ export function ClientCard({ initial, connected }: { initial: GoogleClientView; 
       <div className="flex flex-col gap-1">
         <h3 className="text-control font-medium">OAuth client</h3>
         <p className="text-meta text-muted">
-          {connected ? "Changing the client ID disconnects your Google account; connect again afterwards." : "Saved on this server, so no restart is needed."}
+          {connected ? "Changing the client ID disconnects your Google account; connect again afterwards." : `Saved${desktop ? "" : " on this server"}, so no restart is needed.`}
         </p>
       </div>
       <div className="grid grid-cols-1 gap-x-[18px] gap-y-5 sm:grid-cols-2">
@@ -458,8 +468,8 @@ export function ClientCard({ initial, connected }: { initial: GoogleClientView; 
             type="password"
             autoComplete="off"
             value={secret}
-            placeholder={SECRET_PLACEHOLDER[view.secretState]}
-            error={view.secretState === "unreadable" ? "The saved secret can't be read, probably since DOSSIER_SECRET changed. Enter it again." : undefined}
+            placeholder={secretPlaceholder(desktop)[view.secretState]}
+            error={view.secretState === "unreadable" ? `The saved secret can't be read${desktop ? "" : ", probably since DOSSIER_SECRET changed"}. Enter it again.` : undefined}
             onChange={(event) => setSecret(event.target.value)}
             onBlur={() => void saveSecret()}
             onKeyDown={(event) => {

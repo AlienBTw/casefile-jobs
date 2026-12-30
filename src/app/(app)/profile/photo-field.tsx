@@ -4,6 +4,7 @@ import { UserRound } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { useTrackSave } from "@/components/save-tracker";
 import { toast } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -37,6 +38,7 @@ const CLICK_SLOP = 4;
  */
 export function PhotoField({ photo, onChange }: { photo: ProfilePhoto | null; onChange: (photo: ProfilePhoto | null) => void }) {
   const track = useTrackSave();
+  const desktop = useInDesktopApp();
   const fileInput = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<HTMLImageElement | null>(null);
 
@@ -112,7 +114,7 @@ export function PhotoField({ photo, onChange }: { photo: ProfilePhoto | null; on
           Photo <span className="font-normal text-muted">(optional)</span>
         </p>
         <p className="text-label text-muted">
-          For resumes: each theme shows it in its own shape and place. It stays on this server and is never sent to the AI.
+          For resumes: each theme shows it in its own shape and place. It stays on {desktop ? "this computer" : "this server"} and is never sent to the AI.
         </p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>

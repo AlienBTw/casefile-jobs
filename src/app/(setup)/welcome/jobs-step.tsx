@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { ArbeitsagenturNote } from "@/components/arbeitsagentur-note";
+import { useInDesktopApp } from "@/components/desktop-context";
 import { toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -138,6 +139,7 @@ export function JobsStep({
 function PortalRow({ portal, freehireHost, onChange }: { portal: PortalView; freehireHost: string; onChange: () => void }) {
   const guide = guideFor(portal);
   const id = useId();
+  const desktop = useInDesktopApp();
   // Ticked but not on yet: its key or note is still to come.
   const [opening, setOpening] = useState(false);
   const [status, setStatus] = useState<Status>({ state: "idle" });
@@ -191,7 +193,7 @@ function PortalRow({ portal, freehireHost, onChange }: { portal: PortalView; fre
           </label>
           <p id={`${id}-about`} className="text-meta text-pretty text-muted">
             {guide.about} {guide.cost}
-            {portal.id === "FREEHIRE" && freehireHost !== "freehire.me" ? ` This server searches ${freehireHost}.` : ""}
+            {portal.id === "FREEHIRE" && freehireHost !== "freehire.me" ? ` ${desktop ? "Casefile Jobs" : "This server"} searches ${freehireHost}.` : ""}
           </p>
         </div>
       </div>
@@ -218,6 +220,7 @@ function KeyForm({ portal, onConnected }: { portal: PortalView; onConnected: () 
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const keyField = fieldOf(portal, "key");
   const savedKey = keyField?.type === "secret" ? keyField.keyState : "none";
+  const desktop = useInDesktopApp();
 
   const connect = async () => {
     setStatus({ state: "checking" });
@@ -254,7 +257,7 @@ function KeyForm({ portal, onConnected }: { portal: PortalView; onConnected: () 
           type="password"
           autoComplete="off"
           placeholder={savedKey === "set" ? "Saved · paste a new one to replace it" : "Paste it here"}
-          hint="Stored encrypted on your server, and never shown again."
+          hint={`Stored encrypted on ${desktop ? "this computer" : "your server"}, and never shown again.`}
           value={key}
           onChange={(event) => setKey(event.target.value)}
         />

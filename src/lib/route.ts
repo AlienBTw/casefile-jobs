@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { getSession, type Session } from "@/lib/auth/session";
+import { isDesktopApp } from "@/lib/desktop";
 import { logServerError } from "@/lib/log";
 import { messages } from "@/lib/messages";
 
@@ -68,7 +69,7 @@ export function route<Context = unknown>(
     } catch (error) {
       unstable_rethrow(error);
       logServerError(`${request.method} ${request.nextUrl.pathname}`, error);
-      response = NextResponse.json({ error: messages.unexpected }, { status: 500 });
+      response = NextResponse.json({ error: isDesktopApp() ? messages.unexpectedHere : messages.unexpected }, { status: 500 });
     }
     if (!response.headers.has("cache-control")) {
       try {

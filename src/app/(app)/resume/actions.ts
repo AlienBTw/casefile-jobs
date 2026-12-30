@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { action, ActionError } from "@/lib/action";
+import { isDesktopApp } from "@/lib/desktop";
 import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
 import { prisma } from "@/lib/prisma";
 import { loadProfileSettings, saveProfileSettings } from "@/lib/profiles";
@@ -136,7 +137,7 @@ export const deleteTheme = action(z.object({ profileId, id: z.string().min(1) })
 
 /** A theme from an exported theme file, checked again here; it becomes the base theme. */
 export const importTheme = action(z.object({ profileId, file: z.unknown() }), async ({ profileId, file }, { toast }): Promise<ThemeData> => {
-  const read = parseThemeFile(file);
+  const read = parseThemeFile(file, isDesktopApp());
   if (!read.ok) throw new ActionError(read.error);
   await ownProfile(profileId);
   const theme = await prisma.$transaction(async (tx) => {

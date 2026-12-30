@@ -50,7 +50,7 @@ export const startReadingPosting = action(
  * "Write it with Claude →" (#221, the connector on and no AI model of
  * Casefile Jobs' own): keeps the posting for the connector to read and gives the
  * claude.ai chat to open, where Claude writes the application on the user's
- * own Claude plan.
+ * own Claude plan. In the desktop app it gives the prompt to paste instead.
  */
 export const handOffToClaude = action(
   z.object({
@@ -62,7 +62,8 @@ export const handOffToClaude = action(
   async ({ posting, postingUrl, profileId }) => {
     const profiles = await listProfiles();
     const profile = profiles.length > 1 ? (profiles.find((entry) => entry.id === profileId) ?? profiles[0]).name : "";
-    return { url: await handOffPastedPosting({ text: posting, url: /^https?:\/\//i.test(postingUrl) ? postingUrl : "", profile }) };
+    const handoff = await handOffPastedPosting({ text: posting, url: /^https?:\/\//i.test(postingUrl) ? postingUrl : "", profile });
+    return typeof handoff === "string" ? { url: handoff } : handoff;
   },
 );
 

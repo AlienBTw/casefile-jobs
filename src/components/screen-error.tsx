@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { ScreenMessage } from "@/components/screen-message";
 import { Button, buttonClassName } from "@/components/ui/button";
 
@@ -24,14 +25,18 @@ export function ScreenError({
   children,
   elsewhere = { href: "/", label: "Go to the dashboard" },
   standalone,
+  neutral,
 }: ErrorPageProps & {
   /** Outside the app's shell: see ScreenMessage. */
   standalone?: boolean;
+  /** Where the mode isn't known (global-error.tsx): words that are true in both. */
+  neutral?: boolean;
   title: string;
   /** Extra reassurance for this screen, e.g. that a draft is kept. */
   children?: ReactNode;
   elsewhere?: { href: string; label: string };
 }) {
+  const desktop = useInDesktopApp();
   return (
     <ScreenMessage
       title={title}
@@ -45,11 +50,11 @@ export function ScreenError({
         </>
       }
     >
-      <p>Something went wrong on the server. Nothing you saved is lost, and trying again usually sorts it out.</p>
+      <p>Something went wrong{desktop || neutral ? "" : " on the server"}. Nothing you saved is lost, and trying again usually sorts it out.</p>
       {children}
       {error.digest && (
         <p className="text-meta">
-          If it keeps happening, the server log has the details under <code className="font-mono">{error.digest}</code>.
+          If it keeps happening, the {neutral ? "" : desktop ? "app's " : "server "}log has the details under <code className="font-mono">{error.digest}</code>.
         </p>
       )}
     </ScreenMessage>

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { toast } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import { Select } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
 import { useTrackSave } from "@/components/save-tracker";
 import { useJob } from "@/hooks/use-job";
-import { IMPORT_MAX_BYTES, IMPORT_TOO_BIG } from "@/lib/import-limits";
+import { IMPORT_MAX_BYTES, IMPORT_TOO_BIG, IMPORT_TOO_BIG_HERE } from "@/lib/import-limits";
 import type { JobView } from "@/lib/jobs/runner";
 import { downloadFrom } from "@/lib/save-file";
 import { JOB_RETENTION_OPTIONS } from "@/lib/settings";
@@ -49,7 +50,7 @@ function describe({ applications, roles, skills, themes, profileDocuments = 0 }:
 }
 
 /** An import request's answer: the JSON, or a plain error. */
-async function send(file: File, preview: boolean): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+async function send(file: File, preview: boolean, desktop: boolean): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
   try {
     const response = await fetch(`/api/import${preview ? "?preview=1" : ""}`, {
       method: "POST",
@@ -57,7 +58,7 @@ async function send(file: File, preview: boolean): Promise<{ ok: true; data: Rec
       body: file,
     });
     const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (response.status === 413) return { ok: false, error: typeof body?.error === "string" ? body.error : "That file is too big for this server to accept." };
+    if (response.status === 413) return { ok: false, error: typeof body?.error === "string" ? body.error : desktop ? IMPORT_TOO_BIG_HERE : "That file is too big for this server to accept." };
     if (!response.ok || !body) return { ok: false, error: typeof body?.error === "string" ? body.error : "The import didn't work. Try again." };
     return { ok: true, data: body };
   } catch {
@@ -82,6 +83,9 @@ export function DataSection({
   jobRetentionHours: number;
 }) {
   const [includeKey, setIncludeKey] = useState(false);
+  const desktop = useInDesktopApp();
+  // Where uploaded files are kept, as the warnings about missing ones name it.
+  const dataDirectory = desktop ? "the data folder on this computer" : "the server's data directory";
   const router = useRouter();
   const track = useTrackSave();
   const [nightly, setNightly] = useState(backups.on);
@@ -123,9 +127,9 @@ export function DataSection({
   const chooseFile = async (file: File | undefined) => {
     if (fileInput.current) fileInput.current.value = "";
     if (!file) return;
-    if (file.size > IMPORT_MAX_BYTES) return toast(IMPORT_TOO_BIG);
+    if (file.size > IMPORT_MAX_BYTES) return toast(desktop ? IMPORT_TOO_BIG_HERE : IMPORT_TOO_BIG);
     setImporting(true);
-    const result = await send(file, true);
+    const result = await send(file, true, desktop);
     setImporting(false);
     if (!result.ok) return toast(result.error);
     setPreview({ file, ...(result.data as Omit<Preview, "file">) });
@@ -134,7 +138,7 @@ export function DataSection({
   const runImport = async (file: File) => {
     setImporting(true);
     toast("Backing up your data, then importing…");
-    const result = await send(file, false);
+    const result = await send(file, false, desktop);
     setImporting(false);
     if (!result.ok) return toast(result.error);
     const missingDocs = typeof result.data.missingProfileDocuments === "number" ? result.data.missingProfileDocuments : 0;
@@ -147,7 +151,7 @@ export function DataSection({
         importedDocs > 0
           ? `Imported ${count(importedDocs, "uploaded document", "uploaded documents")}, but `
           : "Imported, but ";
-      const warning = `${importedBit}${count(missingDocs, "uploaded document file is", "uploaded document files are")} missing from the server's data directory. Re-upload ${missingDocs === 1 ? "it" : "them"} on Profile → Documents or copy the profile-documents folder there. Your previous data is backed up as ${String(result.data.backup)}.`;
+      const warning = `${importedBit}${count(missingDocs, "uploaded document file is", "uploaded document files are")} missing from ${dataDirectory}. Re-upload ${missingDocs === 1 ? "it" : "them"} on Profile → Documents or copy the profile-documents folder there. Your previous data is backed up as ${String(result.data.backup)}.`;
       setImportWarning(warning);
       toast(warning, { persist: true });
     } else {
@@ -194,7 +198,7 @@ export function DataSection({
   return (
     <>
       <SettingsSectionIntro title="Data and backups">
-        Everything you enter lives in one database on your server, and nothing is sold: there&apos;s no one to sell it to. What leaves it goes to
+        Everything you enter lives in one database on {desktop ? "this computer" : "your server"}, and nothing is sold: there&apos;s no one to sell it to. What leaves it goes to
         the AI provider and job source you choose, Google if you connect Gmail, and the daily usage ping and update check (see About).
       </SettingsSectionIntro>
       <Card padding="none" className="flex flex-col px-7 pt-1.5 pb-2.5">
@@ -222,7 +226,7 @@ export function DataSection({
               hint={
                 includeKey
                   ? "Your API keys (AI provider and job search) go into the file in plain text, so anyone with the file can use them. Keep it somewhere safe."
-                  : "Left out by default: another server couldn't read the encrypted copy anyway."
+                  : `Left out by default: another ${desktop ? "computer" : "server"} couldn't read the encrypted copy anyway.`
               }
             />
           )}
@@ -250,7 +254,7 @@ export function DataSection({
               </p>
               {(zip.result.missingAttachments ?? 0) > 0 && (
                 <p role="alert" className="rounded-control bg-danger-surface px-3 py-2 text-meta text-error">
-                  {count(zip.result.missingAttachments ?? 0, "attached supporting document was", "attached supporting documents were")} missing from the server&apos;s data directory and omitted from the ZIP. Re-upload {(zip.result.missingAttachments ?? 0) === 1 ? "it" : "them"} on Profile → Documents.
+                  {count(zip.result.missingAttachments ?? 0, "attached supporting document was", "attached supporting documents were")} missing from {dataDirectory} and omitted from the ZIP. Re-upload {(zip.result.missingAttachments ?? 0) === 1 ? "it" : "them"} on Profile → Documents.
                 </p>
               )}
             </>
@@ -275,7 +279,7 @@ export function DataSection({
                 const raw = response.headers.get("x-missing-documents");
                 const missing = raw ? Number.parseInt(raw, 10) : 0;
                 if (Number.isFinite(missing) && missing > 0) {
-                  const message = `${count(missing, "uploaded document file was", "uploaded document files were")} missing from the server's data directory and omitted from the ZIP. Re-upload ${missing === 1 ? "it" : "them"} on Profile → Documents.`;
+                  const message = `${count(missing, "uploaded document file was", "uploaded document files were")} missing from ${dataDirectory} and omitted from the ZIP. Re-upload ${missing === 1 ? "it" : "them"} on Profile → Documents.`;
                   setMissingDocsZipWarning(message);
                   toast(message, { persist: true });
                 } else {
@@ -424,6 +428,7 @@ function DangerZone() {
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
   const ready = typed === CONFIRMATION;
+  const desktop = useInDesktopApp();
 
   const deleteAll = async () => {
     if (!ready) return toast("Type DELETE in capitals to confirm.");
@@ -444,7 +449,7 @@ function DangerZone() {
           Delete everything
         </h3>
         <p className="text-control text-muted">
-          Removes your profile, all applications and documents, your settings and the backups from this server. This can&apos;t be
+          Removes your profile, all applications and documents, your settings and the backups from this {desktop ? "computer" : "server"}. This can&apos;t be
           undone, so export first if you might want it back.
         </p>
       </div>

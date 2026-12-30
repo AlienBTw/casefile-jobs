@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 import { action, ActionError } from "@/lib/action";
+import { isDesktopApp } from "@/lib/desktop";
 import { CHANNEL_TYPES, configSchemas } from "@/lib/notifications/channels";
 import { EVENT_NAMES } from "@/lib/notifications/events";
 import { sendTest } from "@/lib/notifications/notify";
@@ -56,7 +57,7 @@ export const testNotificationChannel = action(z.object({ id }), async ({ id: cha
 /** The webhook's signing secret, to copy. */
 export const copyWebhookSecret = action(z.object({ id }), async ({ id: channelId }) => {
   const secret = await webhookSecret(channelId);
-  if (!secret) throw new ActionError("The secret can't be read: DOSSIER_SECRET changed. Regenerate it.");
+  if (!secret) throw new ActionError(isDesktopApp() ? "The secret can't be read. Regenerate it." : "The secret can't be read: DOSSIER_SECRET changed. Regenerate it.");
   return secret;
 });
 

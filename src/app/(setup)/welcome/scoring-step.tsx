@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -29,6 +30,7 @@ const OPTIONS: readonly { value: Scorer; name: string; description: string; tag:
  */
 export function ScoringStep({ initial }: { initial: ScoringView }) {
   const router = useRouter();
+  const desktop = useInDesktopApp();
   const [scorer, setScorer] = useState<Scorer>(initial.scorer);
   const [key, setKey] = useState("");
   const [model, setModel] = useState(initial.openrouterModel === OPENROUTER_SCORING_MODEL ? "" : initial.openrouterModel);
@@ -78,7 +80,7 @@ export function ScoringStep({ initial }: { initial: ScoringView }) {
               type="password"
               autoComplete="off"
               placeholder={initial.keys[scorer] === "set" ? "Saved · paste a new one to replace it" : "Paste it here"}
-              hint="Stored encrypted on your server, and never shown again."
+              hint={`Stored encrypted on ${desktop ? "this computer" : "your server"}, and never shown again.`}
               value={key}
               onChange={(event) => setKey(event.target.value)}
             />

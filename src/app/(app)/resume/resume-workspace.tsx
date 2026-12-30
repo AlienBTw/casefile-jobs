@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { setAtsMode } from "@/app/(app)/actions";
 import { AtsInlineBanner } from "@/components/ats-inline-hint";
 import { AtsReadinessPanel } from "@/components/ats-readiness-panel";
+import { useInDesktopApp } from "@/components/desktop-context";
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { ResumeDocument } from "@/components/documents/resume-document";
@@ -78,6 +79,7 @@ export function ResumeWorkspace({
   atsMode: initialAtsMode = false,
   initialPanel = "themes",
 }: ResumeWorkspaceProps) {
+  const desktop = useInDesktopApp();
   const [themes, setThemes] = useState(initialThemes);
   const [fitToPage, setFitToPage] = useState(initialFit);
   const [atsMode, setAtsModeState] = useState(initialAtsMode);
@@ -218,7 +220,7 @@ export function ResumeWorkspace({
       return toast("That file isn't a Casefile Jobs theme.");
     }
     // Checked here for a quick answer, and again on the server.
-    const read = parseThemeFile(json);
+    const read = parseThemeFile(json, desktop);
     if (!read.ok) return toast(read.error);
     const result = toastResult(await importTheme({ profileId, file: json }));
     if (result.ok) addTheme(result.data);

@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { AiToolPromptDialog } from "@/components/ai-tool-prompt-dialog";
+import { useInDesktopApp } from "@/components/desktop-context";
 import { removeWithUndo } from "@/components/group-why";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import type { Tone } from "@/generated/prisma/enums";
+import type { LocalHandoff } from "@/lib/connector/handoff";
 import { useJob } from "@/hooks/use-job";
 import type { DocumentsToWrite } from "@/lib/settings";
 import { withSkillAdded, type Extracted } from "@/lib/application-data";
@@ -376,15 +379,22 @@ export function NewApplication({
   };
 
   // #221: Claude chat writes it on the user's own Claude plan, through the
-  // connector, and saves it here as a Draft application.
+  // connector, and saves it here as a Draft application. In the desktop app
+  // the prompt is shown instead, for the AI tool connected on this computer.
+  const desktop = useInDesktopApp();
+  const [handoff, setHandoff] = useState<LocalHandoff | null>(null);
   const writeWithClaude = async () => {
     if (!draft.posting.trim()) return toast("Paste a job posting first.");
     // Opened now, while the click still counts: a tab opened after waiting is blocked as a pop-up.
-    const chat = openPendingTab();
+    const chat = desktop ? null : openPendingTab();
     setStarting(true);
     const result = toastResult(await handOffToClaude({ posting: draft.posting, postingUrl: draft.postingUrl, profileId }));
     setStarting(false);
     if (!result.ok) return void chat?.close();
+    if ("prompt" in result.data) {
+      chat?.close();
+      return setHandoff(result.data);
+    }
     sendPendingTab(chat, result.data.url);
     toast("Writing it in Claude. It shows up under Applications as a Draft once Claude has saved it.");
   };
@@ -497,7 +507,7 @@ export function NewApplication({
   if (step === "paste") {
     const read = writeInClaude ? (
       <Button aria-disabled={!draft.posting.trim() || starting || undefined} onClick={() => void (starting ? undefined : writeWithClaude())}>
-        Write it with Claude
+        {desktop ? "Write it with your AI tool" : "Write it with Claude"}
       </Button>
     ) : (
       <Button
@@ -573,6 +583,7 @@ export function NewApplication({
           }
           startFrom={startFrom}
         />
+        <AiToolPromptDialog handoff={handoff} onClose={() => setHandoff(null)} />
       </div>
     );
   }
