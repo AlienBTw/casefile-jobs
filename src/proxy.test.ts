@@ -10,9 +10,8 @@ import { PRINT_TOKEN_HEADER, signPrintToken } from "@/lib/pdf/print-token";
 
 import { config, proxy } from "./proxy";
 
-vi.mock("@/lib/env", () => ({
-  env: { DOSSIER_SECRET: "a".repeat(32), DOSSIER_PASSWORD: "correct horse" },
-}));
+const env = vi.hoisted(() => ({ DOSSIER_SECRET: "a".repeat(32), DOSSIER_PASSWORD: "correct horse", DOSSIER_DESKTOP_TOKEN: undefined as string | undefined }));
+vi.mock("@/lib/env", () => ({ env }));
 
 const key = deriveKey("session", "a".repeat(32));
 const fingerprint = passwordFingerprint("correct horse", deriveKey("password-fingerprint", "a".repeat(32)));
@@ -107,6 +106,22 @@ describe("proxy", () => {
     // The consent page is an ordinary page: sign in first.
     expect(getRedirectUrl(await proxy(request("/oauth/authorize?client_id=x")))).toBe("http://localhost:3000/login?next=%2Foauth%2Fauthorize%3Fclient_id%3Dx");
     expect((await proxy(request("/api/mcpx"))).status).toBe(401);
+  });
+
+  it("in the desktop app, sends a signed-out browser's app request to the window instead of signing in", async () => {
+    env.DOSSIER_DESKTOP_TOKEN = "launch-token";
+    try {
+      expect(getRedirectUrl(await proxy(request("/oauth/authorize?client_id=x")))).toBe("http://localhost:3000/api/desktop/approval/start?client_id=x");
+      expect((await proxy(request("/oauth/waiting?request=abc"))).headers.get("x-middleware-next")).toBe("1");
+      // The consent screen for the window still needs its session.
+      expect(getRedirectUrl(await proxy(request("/oauth/approve?request=abc")))).toContain("/login");
+      // A browser that is signed in gets the consent page as before.
+      const token = await encodeSession({ persistent: false }, { key, fingerprint });
+      expect((await proxy(request("/oauth/authorize?client_id=x", { cookie: token }))).headers.get("x-middleware-next")).toBe("1");
+    } finally {
+      env.DOSSIER_DESKTOP_TOKEN = undefined;
+    }
+    expect(getRedirectUrl(await proxy(request("/oauth/waiting")))).toContain("/login");
   });
 
   it("answers API requests with 401 JSON instead of a redirect", async () => {

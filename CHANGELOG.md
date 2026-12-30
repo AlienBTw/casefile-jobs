@@ -9,6 +9,12 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Changed
+
+- In the desktop app on this computer, you now allow an app connecting over MCP in the Casefile Jobs window: it comes to the front with Allow and Deny, and your browser carries on by itself. The browser no longer needs signing in. Help → Sign in my browser stays for using Casefile Jobs in a browser.
+
 ## [1.17.0-beta.7] - 2026-12-28
 
 ### Security

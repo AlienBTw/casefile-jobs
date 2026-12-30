@@ -90,7 +90,7 @@ export function ConnectorSection({
 }: {
   initial: { on: boolean; redirects: string[] };
   address: string;
-  /** On this computer, in the desktop app: an app's approval page opens in the browser, which the app signs in (#365). */
+  /** On this computer, in the desktop app: apps are allowed in the app's window (src/lib/desktop-approval.ts). */
   inDesktopApp?: boolean;
   apps?: ConnectedApp[];
   profiles?: GrantProfile[];
@@ -235,8 +235,8 @@ export function ConnectorSection({
 
       {inDesktopApp && (
         <p className="text-meta text-muted">
-          On this computer, an app asks you to allow it in your browser. When it does, choose Help → Sign in my browser in this window, and the
-          browser carries on.
+          On this computer, you allow an app here: when it asks to connect, this window comes to the front with Allow and Deny, and your browser
+          carries on once you choose.
         </p>
       )}
 
