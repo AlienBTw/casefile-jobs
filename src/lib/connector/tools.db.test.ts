@@ -726,6 +726,27 @@ describe("the Claude connector's tools (#221)", () => {
     expect(stored.portals).toMatchObject([{ id: "JSEARCH", status: "done", found: 1, filtered: 2 }]);
   });
 
+  it("fails search_jobs, saying why, when no portal answered and nothing was found", async () => {
+    await saveSettings({ portals: { JSEARCH: { on: true, fields: {}, acceptedAt: null } } });
+    vi.mocked(askSource).mockResolvedValueOnce({ ok: false, problem: "unavailable", message: "JSearch isn't answering right now." });
+    expect(await tool("search_jobs", { keywords: "designer", country: "de" })).toMatchObject({ isError: true, text: "JSearch: JSearch isn't answering right now." });
+  });
+
+  it("says which portals search_jobs couldn't search when others answered", async () => {
+    await saveSettings({
+      portals: { JSEARCH: { on: true, fields: {}, acceptedAt: null }, ARBEITSAGENTUR: { on: true, fields: {}, acceptedAt: "2026-10-23T09:00:00.000Z" } },
+    });
+    vi.mocked(askSource).mockImplementation(async (_query, options) =>
+      options?.source === "JSEARCH"
+        ? { ok: true, source: "JSEARCH", postings: [], next: null }
+        : { ok: false, problem: "unavailable", message: "It isn't answering right now." },
+    );
+    const res = await tool("search_jobs", { keywords: "designer", country: "de" });
+    expect(res.isError).toBe(false);
+    expect(res.json).toMatchObject({ found: 0, not_searched: [{ portal: "Bundesagentur für Arbeit", why: "It isn't answering right now." }] });
+    vi.mocked(askSource).mockImplementation(async () => ({ ok: true, source: "JSEARCH", postings: [found("p3", "Page two posting")], next: null }));
+  });
+
   it("exposes read-only group resume fields on list_applications and get_application when grouped", async () => {
     const group = await prisma().groupResume.create({
       data: {

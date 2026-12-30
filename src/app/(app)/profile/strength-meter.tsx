@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 
-import { nextMissing, paidRoles, profileStrength, type ProfileData } from "@/lib/profile";
+import { hasEducation, hasRole, nextMissing,paidRoles, profileStrength, type ProfileData } from "@/lib/profile";
 
 /** "Profile strength" with a progress bar and a hint that names the next missing thing (PRO-9, E33-1). */
 export function StrengthMeter({ profile }: { profile: ProfileData }) {
@@ -10,8 +10,8 @@ export function StrengthMeter({ profile }: { profile: ProfileData }) {
   const hintId = useId();
   const strength = profileStrength({
     basics: profile.basics,
-    experience: paidRoles(profile.experience).length,
-    education: profile.education.length,
+    experience: paidRoles(profile.experience).filter(hasRole).length,
+    education: profile.education.filter(hasEducation).length,
     skills: profile.skills.length,
   });
   const { percent } = strength;

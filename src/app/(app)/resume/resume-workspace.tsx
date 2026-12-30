@@ -20,7 +20,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { evaluateAtsReadiness } from "@/lib/ats-readiness";
 import { DOCUMENT_LANGUAGES } from "@/lib/document-language";
 import { ThemeLayout, type PaperSize } from "@/generated/prisma/enums";
-import type { ProfileData } from "@/lib/profile";
+import { hasEducation, hasProject, hasRole, type ProfileData } from "@/lib/profile";
 import { saveFile } from "@/lib/save-file";
 import type { SectionLayout } from "@/lib/resume-sections";
 import { parseThemeFile, themeFile, themeFileName } from "@/lib/theme-file";
@@ -139,9 +139,9 @@ export function ResumeWorkspace({
   };
   const empty =
     !profile.basics.name.trim() &&
-    profile.experience.length === 0 &&
-    profile.projects.length === 0 &&
-    profile.education.length === 0 &&
+    !profile.experience.some(hasRole) &&
+    !profile.projects.some(hasProject) &&
+    !profile.education.some(hasEducation) &&
     profile.skills.length === 0;
   const atsReport = empty
     ? null

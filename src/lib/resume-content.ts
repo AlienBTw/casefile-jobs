@@ -310,5 +310,12 @@ export function resumeContent(
     });
   }
 
+  // An entry added and left empty would print nothing but its section's heading.
+  const filledRole = (role: ResumeRole) => Boolean(role.role || role.company || role.descriptor || role.dates || role.bullets.length || role.skills.length);
+  content.experience = content.experience.filter(filledRole);
+  content.volunteering = content.volunteering.filter(filledRole);
+  content.projects = content.projects.filter((entry) => entry.name || entry.link || entry.dates || entry.bullets.length || entry.skills.length);
+  content.education = content.education.filter((entry) => entry.degree || entry.school || entry.dates || entry.notes);
+
   return content;
 }

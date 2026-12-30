@@ -12,7 +12,8 @@ import { SOURCE_INFO } from "@/lib/job-search/sources";
 import { BUILT_IN_PORTALS } from "@/lib/portals/built-in";
 import { catalogView, readCatalog } from "@/lib/portals/catalog";
 import { loadInstalledPortals } from "@/lib/portals/installed";
-import { loadProfileCountry, loadProfileName } from "@/lib/profile-data";
+import { hasRole } from "@/lib/profile";
+import { loadProfile, loadProfileCountry, loadProfileName } from "@/lib/profile-data";
 import { SCORER_INFO } from "@/lib/scoring/scorers";
 import { jobRetentionLabel } from "@/lib/settings";
 import { loadScoringConfig, scoringView } from "@/lib/scoring/config";
@@ -85,6 +86,9 @@ export default async function WelcomePage({ searchParams }: PageProps<"/welcome"
       loadProfileName(),
     ]);
     const choice = choiceOf(view.provider, view.baseUrl);
+    // A profile without a name isn't empty when it has roles or skills.
+    const profile = name.trim() ? null : await loadProfile(await firstProfileId());
+    const started = profile && (profile.experience.some(hasRole) || profile.skills.length > 0);
     // In the desktop app, a connected AI tool counts as an AI too.
     const apps = await aiToolApps();
     const rows = [
@@ -94,7 +98,7 @@ export default async function WelcomePage({ searchParams }: PageProps<"/welcome"
       { label: "Job search", value: enabledPortals(jobs).map((id) => SOURCE_INFO[id].name).join(", ") || null, href: "/settings?section=jobs" },
       { label: "Scoring", value: SCORER_INFO[scoring.scorer].name, href: "/settings?section=scoring" },
       { label: "Gmail and Calendar", value: connection.status === "connected" ? connection.email : null, href: "/settings?section=google" },
-      { label: "Profile", value: name.trim() || null, href: "/profile" },
+      { label: "Profile", value: name.trim() || (started ? "Started, no name yet" : null), href: "/profile" },
     ];
     return (
       <SetupFrame step="done" title="You're all set" complete lead="Anything you skipped waits in Settings, and so does this guide, under About.">

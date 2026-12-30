@@ -5,6 +5,9 @@ import { BASICS_FIELDS, type ProfileData } from "@/lib/profile";
 
 import { StrengthMeter } from "./strength-meter";
 
+/** A role with a title: one left empty doesn't count. */
+const role = (bullets = "") => ({ role: "Designer", company: "", descriptor: "", skillIds: [], bullets, volunteering: false }) as never;
+
 const basics: ProfileData["basics"] = {
   ...(Object.fromEntries(BASICS_FIELDS.map((field) => [field, ""])) as Record<(typeof BASICS_FIELDS)[number], string>),
   showAge: false,
@@ -14,7 +17,7 @@ describe("StrengthMeter", () => {
   it("is a labelled progress bar with the score and the hint", () => {
     render(
       <StrengthMeter
-        profile={{ basics: { ...basics, name: "Jane" }, links: [], skills: [], languages: [], experience: [{} as never], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
+        profile={{ basics: { ...basics, name: "Jane" }, links: [], skills: [], languages: [], experience: [role()], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
       />,
     );
     const bar = screen.getByRole("progressbar", { name: "Profile strength" });
@@ -40,7 +43,7 @@ describe("StrengthMeter's hint (E33-1)", () => {
     const full = { ...basics, name: "Jane", email: "jane@example.com", city: "Rotterdam", country: "Netherlands", headline: "Designer", summary: "Designs." };
     render(
       <StrengthMeter
-        profile={{ basics: full, links: [], skills: [], languages: [], experience: [{ bullets: "Led it" } as never, { bullets: "" } as never], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
+        profile={{ basics: full, links: [], skills: [], languages: [], experience: [role("Led it"), role()], projects: [], education: [], certifications: [], publications: [], references: [], customSections: [], facts: [], photo: null }}
       />,
     );
     expect(screen.getByRole("progressbar", { name: "Profile strength" })).toHaveAccessibleDescription("Good progress. One role has no lines yet.");

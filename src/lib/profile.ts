@@ -211,6 +211,29 @@ export function factTexts(facts: { text: string }[]): string[] {
   return facts.map((fact) => fact.text.trim()).filter(Boolean);
 }
 
+// Entries are added empty and filled in afterwards. One still empty isn't
+// content: it isn't counted, and it prints nothing. It stays in the editor.
+const written = (...values: string[]) => values.some((value) => value.trim() !== "");
+const dated = (span: DateSpan) => Boolean(span.current || span.startYear || span.endYear);
+
+export const hasRole = (entry: Pick<ProfileData["experience"][number], "role" | "company" | "descriptor" | "bullets" | "skillIds"> & DateSpan) =>
+  written(entry.role, entry.company, entry.descriptor, entry.bullets) || dated(entry) || entry.skillIds.length > 0;
+
+export const hasProject = (entry: Pick<ProfileData["projects"][number], "name" | "link" | "bullets" | "skillIds"> & DateSpan) =>
+  written(entry.name, entry.link, entry.bullets) || dated(entry) || entry.skillIds.length > 0;
+
+export const hasEducation = (entry: Pick<ProfileData["education"][number], "degree" | "school" | "notes"> & DateSpan) =>
+  written(entry.degree, entry.school, entry.notes) || dated(entry);
+
+export const hasCertification = (entry: CertificationItem) =>
+  written(entry.name, entry.issuer, entry.credentialId, entry.link) || Boolean(entry.year || entry.expiryYear);
+
+export const hasPublication = (entry: PublicationItem) => written(entry.citation, entry.link);
+
+export const hasReference = (entry: ProfileData["references"][number]) => written(entry.name, entry.relation, entry.company, entry.email, entry.phone);
+
+export const hasCustomItem = (item: CustomItem) => written(item.title, item.subtitle, item.details, item.link) || dated(item);
+
 /** The certifications a resume shows: those with "Show on resumes" on and a name. */
 export function resumeCertifications(certifications: readonly CertificationItem[]): CertificationItem[] {
   return certifications.filter((entry) => entry.onResumes && entry.name.trim() !== "");
@@ -286,11 +309,11 @@ export function nextMissing(profile: Pick<ProfileData, "basics" | "experience" |
   if (!basics.city.trim() || !basics.country.trim()) return "Add where you live in Basics.";
   if (!basics.headline.trim()) return "Add a headline.";
   if (!basics.summary.trim()) return "Write a summary.";
-  const roles = paidRoles(profile.experience);
+  const roles = paidRoles(profile.experience).filter(hasRole);
   if (roles.length === 0) return "Add a role: experience matters most.";
   const bare = roles.filter((role) => !role.bullets.trim()).length;
   if (bare > 0) return bare === 1 ? "One role has no lines yet." : `${bare} roles have no lines yet.`;
-  if (profile.education.length === 0) return "Add your education.";
+  if (!profile.education.some(hasEducation)) return "Add your education.";
   if (profile.skills.length === 0) return "Add your skills.";
   return null;
 }

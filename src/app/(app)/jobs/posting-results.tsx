@@ -72,6 +72,8 @@ export type PostingResultsProps = {
   profiles?: { id: string; name: string }[];
   /** Called when a batch job starts so the parent screen can track and render it across filter changes. */
   onBatchStarted?: (batch: BatchView) => void;
+  /** Called once a Save, unsave, Dismiss or restore is kept, so the parent's counts can follow. */
+  onStateChanged?: () => void;
   /** Which listings get one resume between them, and which the user took out. */
   grouping?: ListingGrouping;
 };
@@ -180,12 +182,14 @@ export function PostingResults(props: PostingResultsProps) {
     if (!result.ok) return;
     change(posting, { saved: true, dismissed: false, new: false, archived: false, postingId: result.data.postingId });
     setSelectedKey(postingKey(posting));
+    props.onStateChanged?.();
   };
 
   const unsave = async (posting: ShownPosting) => {
     const result = await unsavePosting({ source: posting.source, externalId: posting.externalId });
     if (!result.ok) return void toast(result.error);
     change(posting, { saved: false });
+    props.onStateChanged?.();
     // In Saved, the posting leaves the list: Undo puts it back.
     if (show === "saved") toast("Removed from Saved.", { action: { label: "Undo", onClick: () => void save(posting) } });
     else toastResult(result);
@@ -195,6 +199,7 @@ export function PostingResults(props: PostingResultsProps) {
     const result = toastResult(await restorePosting({ source: posting.source, externalId: posting.externalId, saved }));
     if (!result.ok) return;
     change(posting, { dismissed: false, saved });
+    props.onStateChanged?.();
     if (show === "dismissed") toast("Brought back. It's in Positions again.");
   };
 
@@ -202,6 +207,7 @@ export function PostingResults(props: PostingResultsProps) {
     const result = await dismissFoundPosting({ posting: withoutState(posting) });
     if (!result.ok) return void toast(result.error);
     change(posting, { dismissed: true, saved: false, new: false, archived: false });
+    props.onStateChanged?.();
     toast("Dismissed. It won't come back, from any search.", {
       action: {
         label: "Undo",

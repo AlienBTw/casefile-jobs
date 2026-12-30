@@ -14,6 +14,7 @@ import { loadSharedGroups, readFrozenGroupResume } from "@/lib/group-resumes";
 import { countryCodeFor, countryName } from "@/lib/job-search/countries";
 import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { fullText } from "@/lib/job-search/find";
+import { sourceInfo } from "@/lib/job-search/sources";
 import {
   DEFAULT_RADIUS_KM,
   EXPERIENCE_LEVELS,
@@ -522,12 +523,20 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
       const search = await loadSearch(ran.id);
       if (!search) return failure("The search ran, but couldn't be read back. Try again.");
       const totalFiltered = search.portals?.reduce((sum, portal) => sum + portal.filtered, 0) ?? 0;
+      // A portal that failed or was skipped says nothing about which jobs there are.
+      const notSearched = (search.portals ?? [])
+        .filter((portal) => portal.status === "failed" || portal.status === "skipped")
+        .map((portal) => ({ portal: sourceInfo(portal.id).name, why: portal.message ?? "The portal didn't answer." }));
+      if (notSearched.length > 0 && notSearched.length === search.portals.length && search.postings.length === 0) {
+        return failure(notSearched.map(({ portal, why }) => `${portal}: ${why}`).join("\n"));
+      }
       return text({
         search_id: search.id,
         searched: searchedLine(query, countryName(country)),
         found: search.postings.length,
         filtered_out: totalFiltered > 0 ? totalFiltered : undefined,
         more_available: search.next !== null,
+        not_searched: notSearched.length > 0 ? notSearched : undefined,
         postings: await marked(search.postings, 1),
         link: linkTo(`/jobs?search=${search.id}`),
       });

@@ -272,6 +272,9 @@ describe("the sidebar's profiles (E27-5)", () => {
     const other = await prisma().profile.create({ data: { name: "Service design", sort: 1 } });
     // Volunteering alone isn't a paid role (#294).
     await prisma().experience.create({ data: { profileId: other.id, role: "Helper", volunteering: true } });
+    // Nor do entries added and left empty.
+    await prisma().experience.create({ data: { profileId: other.id } });
+    await prisma().education.create({ data: { profileId: other.id } });
 
     expect(await loadSidebarProfiles()).toEqual([
       { id: TEST_PROFILE_ID, name: "Product design", strength: 100 },
