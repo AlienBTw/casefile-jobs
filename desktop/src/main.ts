@@ -54,6 +54,9 @@ let preferences: Preferences = { mode: null, serverOrigin: null };
 let local: RunningServer | null = null;
 let stopUpdater: () => void = () => {};
 let printService: PrintService | null = null;
+/** The consent screen for an MCP app, laid over the page. `view` is null once dismissed. */
+let approval: { id: string; view: WebContentsView | null } | null = null;
+let stopApprovals: () => void = () => {};
 
 const preferencesFile = () => path.join(app.getPath("userData"), "desktop.json");
 
@@ -80,9 +83,120 @@ async function matchBarToPage() {
 }
 
 function layoutContent() {
-  if (!window || !content) return;
+  if (!window) return;
   const { width, height } = window.getContentBounds();
-  content.setBounds({ x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) });
+  const bounds = { x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) };
+  content?.setBounds(bounds);
+  approval?.view?.setBounds(bounds);
+}
+
+/** Takes the consent screen off the window, leaving the page below as it was. */
+function hideApproval() {
+  const view = approval?.view;
+  if (!approval || !view) return;
+  approval.view = null;
+  if (!window) return;
+  window.contentView.removeChildView(view);
+  view.webContents.close();
+  content?.webContents.focus();
+}
+
+/**
+ * Closes a consent screen that can't or won't be used and ends its request on
+ * the server, as Deny would. The id stays until the server stops naming it.
+ */
+function dismissApproval(server: RunningServer) {
+  if (!approval) return;
+  const { id } = approval;
+  hideApproval();
+  void fetch(`${server.origin}/api/desktop/approval/pending?request=${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { [DESKTOP_TOKEN_HEADER]: server.token },
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => {
+    // The next check asks again.
+  });
+}
+
+function bringForward() {
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  // Windows won't give focus to a program in the background just for asking.
+  window.setAlwaysOnTop(true);
+  window.setAlwaysOnTop(false);
+  app.focus({ steal: true });
+  window.focus();
+  // Should it stay behind all the same, the taskbar says so until it's focused.
+  if (!window.isFocused()) window.flashFrame(true);
+}
+
+/**
+ * Shows the consent screen for the request the server names, or takes it away
+ * once there's none. It's a view over the page, so nothing typed below is lost.
+ */
+function showApproval(server: RunningServer, id: string | null) {
+  if (id === (approval?.id ?? null)) {
+    // Dismissed, yet still named: the server didn't hear.
+    if (approval && !approval.view) dismissApproval(server);
+    return;
+  }
+  hideApproval();
+  approval = null;
+  if (!id || !window) return;
+  const view = new WebContentsView({
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, partition: LOCAL_SESSION },
+  });
+  const contents = view.webContents;
+  // The consent screen never goes anywhere: the waiting browser does.
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", (event) => event.preventDefault());
+  // Only while this screen is the one up: a closed one has nothing to end.
+  const giveUp = () => {
+    if (approval?.view === view) dismissApproval(server);
+  };
+  contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
+    if (isMainFrame && code !== ABORTED) giveUp();
+  });
+  // An error status loads a page of its own, which did-fail-load doesn't report.
+  contents.on("did-navigate", (_event, _url, status) => {
+    if (status >= 400) giveUp();
+  });
+  // A way out if the screen itself can't be used.
+  contents.on("before-input-event", (_event, input) => {
+    if (input.type === "keyDown" && input.key === "Escape") giveUp();
+  });
+  approval = { id, view };
+  window.contentView.addChildView(view);
+  layoutContent();
+  void contents.loadURL(`${server.origin}/api/desktop/sign-in?approval=${encodeURIComponent(id)}`, { extraHeaders: `${DESKTOP_TOKEN_HEADER}: ${server.token}\n` });
+  bringForward();
+  contents.focus();
+}
+
+/** Asks the server on this computer, about once a second, whether an MCP app is waiting to be allowed. */
+function watchApprovals(server: RunningServer): () => void {
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  const check = async () => {
+    try {
+      const response = await fetch(`${server.origin}/api/desktop/approval/pending`, { headers: { [DESKTOP_TOKEN_HEADER]: server.token }, signal: AbortSignal.timeout(5_000) });
+      if (response.ok) {
+        const { request } = (await response.json()) as { request: string | null };
+        if (!stopped) showApproval(server, request);
+      }
+    } catch {
+      // The server may be busy or stopping; ask again.
+    }
+    if (!stopped) timer = setTimeout(() => void check(), 1_000);
+  };
+  void check();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    hideApproval();
+    approval = null;
+  };
 }
 
 /** Shows this view below the bar, in place of the one before. */
@@ -91,6 +205,8 @@ function showContent(view: WebContentsView) {
   const previous = content;
   content = view;
   window.contentView.addChildView(view);
+  // A consent screen stays on top of the new page.
+  if (approval?.view) window.contentView.addChildView(approval.view);
   layoutContent();
   if (previous) {
     window.contentView.removeChildView(previous);
@@ -100,7 +216,7 @@ function showContent(view: WebContentsView) {
   view.webContents.on("did-navigate-in-page", () => void matchBarToPage());
   // What the page calls itself is the window's name, as the taskbar shows it.
   view.webContents.on("page-title-updated", (_event, title) => window?.setTitle(title));
-  view.webContents.focus();
+  (approval?.view ?? view).webContents.focus();
 }
 
 function showStart(screen: StartScreen) {
@@ -188,8 +304,8 @@ function logUpdate(message: unknown) {
 /**
  * Opens `next` on the server on this computer in the system browser, signed
  * in (#365, #327): the server gives the app a one-time link for its token,
- * which signs the browser in for its session. For Connect Google, and for an
- * MCP app's approval page, which wait in the browser.
+ * which signs the browser in for its session. For Connect Google, and for using
+ * Casefile Jobs in a browser.
  */
 async function openSignedIn(origin: string, token: string, next: string) {
   try {
@@ -222,6 +338,7 @@ async function openLocal() {
         isHealthy: async (origin) => (await checkServer(origin, fetchHealth)) === "ok",
       });
       printService.useOrigin(local.origin, local.token);
+      stopApprovals = watchApprovals(local);
     }
     showServer(local.origin, local.token);
   } catch (error) {
@@ -231,6 +348,7 @@ async function openLocal() {
 }
 
 function stopLocal() {
+  stopApprovals();
   local?.stop();
   local = null;
 }
@@ -354,7 +472,7 @@ function buildMenu() {
     {
       label: "Help",
       submenu: [
-        // For an MCP app's approval page, which opens in the browser (#365).
+        // For using Casefile Jobs in a browser (#365). MCP apps are allowed in this window.
         ...(preferences.mode === "local"
           ? [{ label: "Sign in my browser", click: () => void (local ? openSignedIn(local.origin, local.token, "/") : undefined) }, { type: "separator" as const }]
           : []),
@@ -393,10 +511,15 @@ function createWindow() {
   });
   window = next;
   next.on("resize", layoutContent);
-  next.on("focus", () => content?.webContents.focus());
+  next.on("focus", () => {
+    next.flashFrame(false);
+    (approval?.view ?? content)?.webContents.focus();
+  });
   next.once("ready-to-show", () => next.show());
   next.on("closed", () => {
     if (content && !content.webContents.isDestroyed()) content.webContents.close();
+    if (approval?.view && !approval.view.webContents.isDestroyed()) approval.view.webContents.close();
+    approval = null;
     content = null;
     window = null;
   });

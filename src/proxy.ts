@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { decodeSession, SESSION_COOKIE, sessionTokenOptions } from "@/lib/auth/session";
 import { contentSecurityPolicy, createNonce } from "@/lib/csp";
+import { isDesktopApp } from "@/lib/desktop";
 import { messages } from "@/lib/messages";
 import { PRINT_TOKEN_HEADER, verifyPrintToken } from "@/lib/pdf/print-token";
 
@@ -26,6 +27,13 @@ export async function proxy(request: NextRequest) {
   if (pathname === "/api/desktop/sign-in" || pathname === "/api/desktop/browser-link" || pathname === "/api/desktop/update" || pathname === "/api/desktop/browser-sign-in") {
     return NextResponse.next();
   }
+  // An MCP app's approval in the desktop window (desktop-approval.ts): the
+  // routes check the token or the browser's secret, and the waiting page holds
+  // nothing private.
+  if (pathname === "/api/desktop/approval/start" || pathname === "/api/desktop/approval/result" || pathname === "/api/desktop/approval/pending") {
+    return NextResponse.next();
+  }
+  if (pathname === "/oauth/waiting" && isDesktopApp()) return pass(request);
 
   const session = await decodeSession(
     request.cookies.get(SESSION_COOKIE)?.value,
@@ -48,6 +56,12 @@ export async function proxy(request: NextRequest) {
   }
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ error: messages.signedOut }, { status: 401 });
+  }
+
+  // In the desktop app there's no password to sign a browser in with: an MCP
+  // app's request waits for the app's window instead.
+  if (pathname === "/oauth/authorize" && request.method === "GET" && isDesktopApp()) {
+    return NextResponse.redirect(new URL(`/api/desktop/approval/start${search}`, request.url));
   }
 
   const login = new URL("/login", request.url);

@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { ConnectorGrantFieldset, type GrantMode, type GrantProfile } from "@/components/connector-grant-fieldset";
 import { Button } from "@/components/ui/button";
 
+import { answerPendingApproval } from "../approve/actions";
 import { answerConnector } from "./actions";
 
 export type ConsentRequest = {
@@ -19,8 +20,13 @@ export type ConsentRequest = {
 
 export type ConsentProfile = GrantProfile;
 
-/** Allow and Deny: lets the user choose which profiles an app may use, then sends the browser back. */
-export function Consent({ request, profiles }: { request: ConsentRequest; profiles: ConsentProfile[] }) {
+/**
+ * Allow and Deny: lets the user choose which profiles an app may use. In a
+ * browser (`request`) it then goes back to the app. In the desktop window
+ * (`pendingId`) the browser that's waiting does that.
+ */
+export function Consent({ profiles, ...target }: { profiles: ConsentProfile[] } & ({ request: ConsentRequest } | { pendingId: string })) {
+  const [answered, setAnswered] = useState(false);
   const [grantMode, setGrantMode] = useState<GrantMode>("chosen");
   const [selectedIds, setSelectedIds] = useState<string[]>(() => profiles.map((profile) => profile.id));
   const [error, setError] = useState<string | null>(null);
@@ -40,15 +46,24 @@ export function Consent({ request, profiles }: { request: ConsentRequest; profil
   const answer = (allow: boolean) =>
     startTransition(async () => {
       setError(null);
-      const result = await answerConnector({
-        ...request,
-        allow,
-        grantMode,
-        profileIds: grantMode === "all" ? [] : selectedIds,
-      });
+      const choice = { allow, grantMode, profileIds: grantMode === "all" ? [] : selectedIds };
+      if ("pendingId" in target) {
+        const result = await answerPendingApproval({ request: target.pendingId, ...choice });
+        if (!result.ok) return setError(result.error);
+        return setAnswered(true);
+      }
+      const result = await answerConnector({ ...target.request, ...choice });
       if (!result.ok) return setError(result.error);
       window.location.assign(result.data.url);
     });
+
+  if (answered) {
+    return (
+      <p role="status" className="text-sm text-muted">
+        Done. Your browser carries on by itself.
+      </p>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

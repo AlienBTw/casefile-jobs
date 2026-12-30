@@ -3,10 +3,8 @@
 import { z } from "zod";
 
 import { action, ActionError } from "@/lib/action";
-import { parseGrantChoice } from "@/lib/connector/grant";
-import { issueCode } from "@/lib/connector/oauth";
-import { listProfiles } from "@/lib/profiles";
 
+import { redirectBack } from "./answer";
 import { checkAuthorizeRequest } from "./request";
 
 const request = z.object({
@@ -31,17 +29,5 @@ export const answerConnector = action(request, async (input) => {
   const { allow, grantMode, profileIds, ...params } = input;
   const checked = await checkAuthorizeRequest({ ...params, response_type: "code" });
   if ("error" in checked) throw new ActionError(checked.error);
-  const back = new URL(checked.redirectUri);
-  if (!allow) {
-    back.searchParams.set("error", "access_denied");
-    if (checked.state) back.searchParams.set("state", checked.state);
-    return { url: back.toString() };
-  }
-  const existingIds = (await listProfiles()).map((profile) => profile.id);
-  const mode = grantMode === "chosen" ? "fixed" : grantMode === "all" ? "all" : undefined;
-  const choice = parseGrantChoice({ mode, profileIds }, existingIds);
-  if ("error" in choice) throw new ActionError(choice.error);
-  back.searchParams.set("code", await issueCode({ ...checked, profileIds: choice.profileIds }));
-  if (checked.state) back.searchParams.set("state", checked.state);
-  return { url: back.toString() };
+  return { url: await redirectBack(checked, { allow, grantMode, profileIds }) };
 });
