@@ -69,6 +69,17 @@ const baseProps = {
   demand: { postings: 0, items: [], hidden: [], notHere: [] },
 };
 
+describe("ProfileEditor section counts", () => {
+  it("doesn't count entries added and left empty", () => {
+    const profile = demoProfile();
+    const empty = { id: "e-empty", degree: "", school: "", startYear: null, startMonth: null, endYear: null, endMonth: null, current: false, notes: "", sort: 0 };
+
+    render(<ProfileEditor {...baseProps} initial={{ ...profile, education: [empty] }} section="basics" />);
+
+    expect(screen.getByRole("link", { name: /Education/ })).toHaveTextContent("None yet");
+  });
+});
+
 describe("ProfileEditor inline ATS suggestions", () => {
   it("shows inline ATS error near Basics when email is missing and clears it live when fixed", () => {
     const profile = demoProfile();

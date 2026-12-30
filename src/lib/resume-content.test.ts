@@ -74,6 +74,30 @@ describe("resumeContent", () => {
     expect(content.languages).toBe("Dutch: Native · English: Fluent (C2) · German: Intermediate (B1)");
   });
 
+  it("leaves off entries added and left empty, with or without units", () => {
+    const blankDates = { startYear: null, startMonth: null, endYear: null, endMonth: null, current: false };
+    const blank = {
+      ...profile,
+      experience: [
+        { ...profile.experience[0], ...blankDates, id: "x", role: " ", company: "", location: "", descriptor: "", bullets: "\n", skillIds: [] },
+        { ...profile.experience[0], ...blankDates, id: "v", role: "", company: "", location: "", descriptor: "", bullets: "", skillIds: [], volunteering: true },
+      ],
+      projects: [{ ...profile.projects[0], ...blankDates, id: "p", name: "", link: "", bullets: "", skillIds: [] }],
+      education: [{ ...profile.education[0], ...blankDates, id: "e", degree: "", school: " ", notes: "" }],
+    };
+    const units = [
+      { id: "experience:x", label: "Role", text: "" },
+      { id: "experience:v", label: "Role", text: "" },
+      { id: "project:p", label: "Project", text: "" },
+      { id: "education:e", label: "Education", text: "" },
+    ];
+    for (const options of [{}, { units }]) {
+      const content = resumeContent(blank, options);
+      expect([content.experience, content.volunteering, content.projects, content.education]).toEqual([[], [], [], []]);
+      expect(sectionsWithContent(content)).not.toContain("education");
+    }
+  });
+
   it("includes references only when asked, and filters out blank entries", () => {
     expect(resumeContent(profile).references).toEqual([]);
     expect(resumeContent(profile, { includeReferences: true }).references[0]).toEqual({

@@ -9,6 +9,17 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Fixed
+
+- A connected AI tool that searches for jobs is now told when the portals failed or were skipped, instead of reporting that there are no jobs. When only some did, the result says which and why.
+- Positions says a portal didn't answer and to try again, instead of suggesting a bigger radius or fewer words.
+- Screen readers hear "1 posting found", not "1 postings found".
+- Experience, project, education and other entries added and left empty no longer print an empty heading on resumes or count toward profile sections and strength. They stay in your profile.
+- The Saved, Dismissed and other counts in Positions update as you save, dismiss or bring back a posting, without a reload.
+- The setup guide's last screen no longer calls a profile with roles or skills but no name "Not set up".
+
 ## [1.17.0-beta.9] - 2026-12-30
 
 ### Added

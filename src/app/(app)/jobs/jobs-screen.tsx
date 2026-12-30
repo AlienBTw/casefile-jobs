@@ -38,7 +38,7 @@ import {
   type ShownPosting,
   type StoredSearch,
 } from "@/lib/job-search/search";
-import { knownPortals, sourceInfo } from "@/lib/job-search/sources";
+import { knownPortals, portalNames, sourceInfo } from "@/lib/job-search/sources";
 import { useJob } from "@/hooks/use-job";
 import { COVERS, COVERS_LABELS } from "@/lib/posting-coverage";
 
@@ -46,6 +46,7 @@ import {
   acceptArbeitsagenturNote,
   cancelAiBatchAction,
   getAiBatchStatus,
+  loadLibraryCounts,
   markAllPostingsSeen,
   removeJobSearch,
   rescanDuplicatePostings,
@@ -156,6 +157,17 @@ export function JobsScreen({
     }
   });
   const [batchStep, setBatchStep] = useState<string | null>(null);
+  // The tabs' counts, asked for again after Save or Dismiss: refreshing the page would cut the list back to its first page.
+  const [liveCounts, setLiveCounts] = useState(counts);
+  const [givenCounts, setGivenCounts] = useState(counts);
+  if (counts !== givenCounts) {
+    setGivenCounts(counts);
+    setLiveCounts(counts);
+  }
+  const recount = async () => {
+    const result = await loadLibraryCounts({ showDuplicates: filters.showDuplicates });
+    if (result.ok) setLiveCounts(result.data);
+  };
 
   const visibleBatch =
     activeBatch && (ACTIVE_BATCH_STATUSES.has(activeBatch.status) || activeBatch.id !== dismissedBatchId) ? activeBatch : null;
@@ -226,9 +238,13 @@ export function JobsScreen({
   const searched = foundSearch?.query;
   const totalFiltered = foundSearch?.portals.reduce((sum, portal) => sum + portal.filtered, 0) ?? 0;
   const radius = foundSearch ? sourceInfo(foundSearch.source).radius && foundSearch.query.radiusKm !== null : false;
+  // With nothing found, a portal that failed is the reason to give, not the words or the radius.
+  const unanswered = foundSearch?.postings.length === 0 ? foundSearch.portals.filter((portal) => portal.status === "failed") : [];
   const empty = missingSearch
     ? "That search is no longer kept. Search again, or choose another under Found by."
-    : filters.tab === "archive" && counts.archived === 0
+    : searched && filters.tab !== "archive" && unanswered.length > 0
+      ? `${portalNames(unanswered.map((portal) => portal.id))} didn't answer, so no postings for “${searched.keywords}” came from ${unanswered.length === 1 ? "it" : "them"}. Try again.`
+      : filters.tab === "archive" && counts.archived === 0
       ? `Nothing in the Archive. A posting you don't save, apply for or dismiss moves here ${archiveDays} days after a search last found it.`
       : filters.exclude.length > 0
         ? searched
@@ -305,12 +321,12 @@ export function JobsScreen({
         )}
         {/* Announces each search's outcome; the list itself is replaced. */}
         <p role="status" className="sr-only">
-          {pending ? "Searching…" : failed ? failed.problem.message : foundSearch ? `${foundSearch.postings.length} postings found.` : ""}
+          {pending ? "Searching…" : failed ? failed.problem.message : foundSearch ? `${foundSearch.postings.length} ${foundSearch.postings.length === 1 ? "posting" : "postings"} found.` : ""}
         </p>
         {failed && <SearchProblem problem={failed.problem.problem} message={failed.problem.message} onRetry={() => run(failed.query)} />}
         {foundSearch && <FoundSearch search={foundSearch} />}
       </div>
-      <LibraryBar filters={filters} searches={searches} counts={counts} countries={countries} archiveDays={archiveDays} profiles={profiles} />
+      <LibraryBar filters={filters} searches={searches} counts={liveCounts} countries={countries} archiveDays={archiveDays} profiles={profiles} />
       {visibleBatch?.jobId && ACTIVE_BATCH_STATUSES.has(visibleBatch.status) && (
         <BatchJobWatcher key={`batch-${visibleBatch.jobId}`} jobId={visibleBatch.jobId} onChange={batchJobChanged} />
       )}
@@ -338,6 +354,7 @@ export function JobsScreen({
           scoreInClaude={scoreInClaude}
           profiles={profiles}
           grouping={grouping}
+          onStateChanged={() => void recount()}
           onBatchStarted={(batch) => {
             try {
               window.sessionStorage.removeItem(DISMISSED_BATCH_KEY);

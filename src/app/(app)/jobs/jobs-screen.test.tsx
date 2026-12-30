@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { DEFAULT_FILTERS, EMPTY_QUERY, type LibraryFilters, type PostingState, t
 
 import {
   acceptArbeitsagenturNote,
+  loadLibraryCounts,
   loadLibraryPage,
   markAllPostingsSeen,
   markPostingsSeen,
@@ -43,6 +44,7 @@ vi.mock("@/hooks/use-job", () => ({ useJob: vi.fn() }));
 vi.mock("./actions", () => ({
   acceptArbeitsagenturNote: vi.fn(),
   retryPortalSearch: vi.fn(),
+  loadLibraryCounts: vi.fn(),
   loadLibraryPage: vi.fn(),
   lookupPostingLink: vi.fn(),
   markPostingsSeen: vi.fn(),
@@ -149,6 +151,7 @@ beforeEach(() => {
   vi.mocked(unsavePosting).mockResolvedValue({ ok: true, data: null });
   vi.mocked(dismissFoundPosting).mockResolvedValue({ ok: true, data: { wasSaved: false } });
   vi.mocked(restorePosting).mockResolvedValue({ ok: true, data: null });
+  vi.mocked(loadLibraryCounts).mockResolvedValue({ ok: true, data: screenProps.counts });
 });
 
 describe("the search form", () => {
@@ -319,6 +322,41 @@ describe("the results", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Designer c" })).toBeInTheDocument();
     await userEvent.keyboard("{ArrowDown}{ArrowUp}{ArrowUp}");
     expect(screen.getByRole("heading", { level: 2, name: "Designer a" })).toBeInTheDocument();
+  });
+
+  it("says a portal didn't answer, rather than to try fewer words, when nothing was found", () => {
+    const failed = { ...stored([]), portals: [{ id: "JSEARCH" as const, status: "failed" as const, found: 0, filtered: 0, next: null, message: "No answer." }] };
+    renderScreen({ ...found([]), foundSearch: failed });
+    expect(screen.getByText("JSearch didn't answer, so no postings for “product designer” came from it. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/bigger radius|fewer words/)).not.toBeInTheDocument();
+  });
+
+  it("announces one posting in the singular", () => {
+    renderScreen({ ...found([posting("a")]) });
+    expect(screen.getByText("1 posting found.")).toBeInTheDocument();
+  });
+
+  it("updates the tab counts after Save, unsave, Dismiss and Undo, without a reload", async () => {
+    const counts = { open: 1, new: 0, saved: 0, applied: 0, dismissed: 0, archived: 0 };
+    renderScreen({ ...found([posting("a")]) });
+    const tab = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}`) });
+
+    vi.mocked(loadLibraryCounts).mockResolvedValue({ ok: true, data: { ...counts, saved: 1 } });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(tab("Saved")).toHaveTextContent("1"));
+
+    vi.mocked(loadLibraryCounts).mockResolvedValue({ ok: true, data: counts });
+    await userEvent.click(screen.getByRole("button", { name: "Saved" }));
+    await waitFor(() => expect(tab("Saved")).toHaveTextContent("0"));
+
+    vi.mocked(loadLibraryCounts).mockResolvedValue({ ok: true, data: { ...counts, open: 0, dismissed: 1 } });
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(tab("Dismissed")).toHaveTextContent("1"));
+
+    vi.mocked(loadLibraryCounts).mockResolvedValue({ ok: true, data: counts });
+    const undo = vi.mocked(toast).mock.calls.at(-1)![1] as { action: { onClick: () => void } };
+    act(() => undo.action.onClick());
+    await waitFor(() => expect(tab("Dismissed")).toHaveTextContent("0"));
   });
 
   it("saves a posting and takes it out of Saved again", async () => {

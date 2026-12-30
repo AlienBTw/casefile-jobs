@@ -7,7 +7,7 @@ import { lockForTransaction } from "@/lib/db-lock";
 import { prisma } from "@/lib/prisma";
 import { countryCodeFor } from "@/lib/job-search/countries";
 import type { SearchQuery } from "@/lib/job-search/search";
-import { basicsFromFields, profileStrength } from "@/lib/profile";
+import { basicsFromFields, hasEducation, hasRole, profileStrength } from "@/lib/profile";
 import { levelRange, type LevelRange } from "@/lib/profile-levels";
 import { workplaceFrom, type Workplace } from "@/lib/profile-workplace";
 import { profileSettingsFrom, profileSettingValues, type ProfileSettings } from "@/lib/profile-settings";
@@ -52,7 +52,7 @@ export type SidebarProfile = ProfileSummary & { strength: number };
 
 /**
  * Every profile with its strength (PRO-9), for the sidebar: the shared
- * basics once, and each profile's paid roles, education and skills counted
+ * basics once, and each profile's paid roles, education and skills read
  * in one query each, not a whole profile per row.
  */
 export async function loadSidebarProfiles(db: Db = prisma): Promise<SidebarProfile[]> {
@@ -60,13 +60,20 @@ export async function loadSidebarProfiles(db: Db = prisma): Promise<SidebarProfi
   const [profiles, fields, roles, education, skills] = await Promise.all([
     db.profile.findMany({ orderBy: ORDER, select: { id: true, name: true, headline: true, summary: true } }),
     db.profileField.findMany({ select: { key: true, value: true } }),
-    db.experience.groupBy({ by: ["profileId"], where: { volunteering: false }, _count: { _all: true } }),
-    db.education.groupBy({ by: ["profileId"], _count: { _all: true } }),
+    db.experience.findMany({ where: { volunteering: false }, include: { skills: { select: { skillId: true } } } }),
+    db.education.findMany(),
     db.skill.groupBy({ by: ["profileId"], _count: { _all: true } }),
   ]);
   const shared = basicsFromFields(fields);
-  const counted = (groups: { profileId: string; _count: { _all: number } }[]) => new Map(groups.map((group) => [group.profileId, group._count._all]));
-  const [roleCounts, educationCounts, skillCounts] = [counted(roles), counted(education), counted(skills)];
+  // Entries added and left empty don't count.
+  const counted = (rows: { profileId: string }[]) => {
+    const counts = new Map<string, number>();
+    for (const { profileId } of rows) counts.set(profileId, (counts.get(profileId) ?? 0) + 1);
+    return counts;
+  };
+  const roleCounts = counted(roles.filter((role) => hasRole({ ...role, skillIds: role.skills.map((skill) => skill.skillId) })));
+  const educationCounts = counted(education.filter(hasEducation));
+  const skillCounts = new Map(skills.map((group) => [group.profileId, group._count._all]));
   return profiles.map(({ id, name, headline, summary }) => ({
     id,
     name,

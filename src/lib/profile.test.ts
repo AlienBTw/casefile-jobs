@@ -164,8 +164,9 @@ describe("profile strength", () => {
 describe("nextMissing (E33-1)", () => {
   const basics = { ...(Object.fromEntries(BASICS_FIELDS.map((field) => [field, ""])) as Record<(typeof BASICS_FIELDS)[number], string>), showAge: false };
   const full = { ...basics, name: "L", headline: "h", email: "e", city: "c", country: "n", summary: "s" };
-  const role = (bullets: string, volunteering = false) => ({ bullets, volunteering }) as never;
-  const profile = (over: object) => ({ basics: full, experience: [role("Led it")], education: [{} as never], skills: [{} as never], ...over });
+  const role = (bullets: string, volunteering = false) => ({ role: "Designer", company: "", descriptor: "", skillIds: [], bullets, volunteering }) as never;
+  const degree = { degree: "BA", school: "", notes: "" } as never;
+  const profile = (over: object) => ({ basics: full, experience: [role("Led it")], education: [degree], skills: [{} as never], ...over });
 
   it("names the next thing to add, in the order the meter weighs them", () => {
     expect(nextMissing(profile({ basics }))).toBe("Add your name in Basics.");

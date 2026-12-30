@@ -11,7 +11,7 @@ import { SavedIndicator } from "@/components/saved-indicator";
 import { buttonClassName } from "@/components/ui/button";
 import { toastResult } from "@/components/toast";
 import { evaluateAtsReadiness, findingsForSection } from "@/lib/ats-readiness";
-import { factTexts, paidRoles, REQUIRED_BASICS, type CustomSection, type EntryOrder, type ProfileData } from "@/lib/profile";
+import { factTexts, hasCertification, hasCustomItem, hasEducation, hasProject, hasPublication, hasReference, hasRole, paidRoles, REQUIRED_BASICS, type CustomSection, type EntryOrder, type ProfileData } from "@/lib/profile";
 import { withProfileRows, type SectionLayout } from "@/lib/resume-sections";
 import { levelRangeLabel, type LevelRange } from "@/lib/profile-levels";
 import type { Workplace } from "@/lib/profile-workplace";
@@ -125,7 +125,7 @@ export function ProfileEditor({
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
   const basicsAsked = REQUIRED_BASICS.filter((field) => field !== "summary" && field !== "headline");
   const basicsFilled = basicsAsked.filter((field) => profile.basics[field].trim()).length;
-  const roles = paidRoles(profile.experience);
+  const roles = paidRoles(profile.experience).filter(hasRole);
   const bareRoles = roles.filter((role) => !role.bullets.trim()).length;
   const words = profile.basics.summary.trim() ? profile.basics.summary.trim().split(/\s+/).length : 0;
   const listed = (count: number, one: string, many: string, optional: boolean) =>
@@ -140,12 +140,12 @@ export function ProfileEditor({
       roles.length === 0
         ? { status: "warn", note: "No roles yet" }
         : { status: bareRoles > 0 ? "warn" : "done", note: `${plural(roles.length, "role", "roles")}${bareRoles > 0 ? ` · ${bareRoles} without lines` : ""}` },
-    volunteering: listed(profile.experience.length - roles.length, "role", "roles", true),
-    projects: listed(profile.projects.length, "project", "projects", true),
-    education: listed(profile.education.length, "entry", "entries", false),
-    certifications: listed(profile.certifications.length, "certification", "certifications", true),
-    publications: listed(profile.publications.length, "publication", "publications", true),
-    references: listed(profile.references.length, "reference", "references", true),
+    volunteering: listed(profile.experience.filter((role) => role.volunteering && hasRole(role)).length, "role", "roles", true),
+    projects: listed(profile.projects.filter(hasProject).length, "project", "projects", true),
+    education: listed(profile.education.filter(hasEducation).length, "entry", "entries", false),
+    certifications: listed(profile.certifications.filter(hasCertification).length, "certification", "certifications", true),
+    publications: listed(profile.publications.filter(hasPublication).length, "publication", "publications", true),
+    references: listed(profile.references.filter(hasReference).length, "reference", "references", true),
     skills: listed(profile.skills.length, "skill", "skills", false),
     languages: listed(profile.languages.length, "language", "languages", true),
     facts: { ...listed(factTexts(profile.facts).length, "fact for the AI", "facts for the AI", true) },
@@ -266,7 +266,7 @@ export function ProfileEditor({
           <SectionNav
             rows={nav.map((entry) => {
               const own = customOf(entry.id);
-              const stands = own ? listed(own.items.length, "item", "items", true) : standing[entry.id as SectionId];
+              const stands = own ? listed(own.items.filter(hasCustomItem).length, "item", "items", true) : standing[entry.id as SectionId];
               return { ...entry, ...stands, tag: SHARED_SECTIONS.has(entry.id) ? "All profiles" : undefined };
             })}
             current={section}

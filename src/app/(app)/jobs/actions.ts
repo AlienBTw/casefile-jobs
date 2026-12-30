@@ -24,7 +24,7 @@ import { levelsProblem, listProfiles, scoreLevelsProblem, type LevelsProblem } f
 import { prisma } from "@/lib/prisma";
 import { DOCUMENTS_TO_WRITE } from "@/lib/settings";
 import { loadSettings } from "@/lib/settings-data";
-import { libraryIds, listLibrary, markAllSeen, markSeen, rescanLibraryMerges, splitPosting } from "@/lib/library";
+import { countLibrary, libraryIds, listLibrary, markAllSeen, markSeen, rescanLibraryMerges, splitPosting } from "@/lib/library";
 import { COVERS } from "@/lib/posting-coverage";
 import { lookupPostingUrl } from "@/lib/posting-lookup";
 import { removeSearch, retryPortal, runSearch, showMoreFor } from "@/lib/posting-searches";
@@ -67,6 +67,9 @@ const libraryFilters = z.object({
   exclude: excludeKeywordsSchema.default([]),
   showDuplicates: z.boolean().default(false),
 });
+
+/** The tabs' counts, after one posting's state changed. */
+export const loadLibraryCounts = action(z.object({ showDuplicates: z.boolean() }), (options) => countLibrary(prisma, options));
 
 /** "Show more" in the library: its next page through the same filters. */
 export const loadLibraryPage = action(z.object({ filters: libraryFilters, offset: z.number().int().min(0).max(100_000) }), async ({ filters, offset }) => {
