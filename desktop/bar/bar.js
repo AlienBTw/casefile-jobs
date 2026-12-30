@@ -6,6 +6,17 @@ for (const button of document.querySelectorAll("button[data-menu]")) {
   });
 }
 
+const person = document.getElementById("person");
+person.addEventListener("click", () => {
+  const { left, bottom } = person.getBoundingClientRect();
+  window.bar.openPeople(Math.round(left), Math.round(bottom));
+});
+window.bar.onPerson((name) => {
+  person.textContent = name ?? "";
+  person.title = name ? `${name} is using Casefile Jobs` : "";
+  person.hidden = !name;
+});
+
 window.bar.onColors(({ background, ink }) => {
   document.body.style.setProperty("--bar", background);
   document.body.style.setProperty("--bar-ink", ink);

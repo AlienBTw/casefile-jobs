@@ -35,3 +35,13 @@ button {
 }
 button:hover, button:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
 button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+
+#person {
+  max-width: 180px;
+  margin-left: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#person[hidden] { display: none; }

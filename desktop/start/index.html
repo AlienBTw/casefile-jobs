@@ -27,6 +27,29 @@
         </div>
       </section>
 
+      <section id="who" hidden>
+        <h1>Who's using Casefile Jobs?</h1>
+        <p class="lead">Everyone has their own applications, profiles and settings on this computer.</p>
+        <div class="options" id="people"></div>
+        <div class="actions below">
+          <button type="button" class="text" id="add-person">Add a person</button>
+        </div>
+      </section>
+
+      <section id="name" hidden>
+        <h1 id="name-title">Add a person</h1>
+        <p class="lead" id="name-lead"></p>
+        <form id="name-form" novalidate>
+          <label for="person-name">Name</label>
+          <input id="person-name" type="text" autocomplete="off" spellcheck="false" aria-describedby="name-message" />
+          <p id="name-message" class="message" role="alert"></p>
+          <div class="actions">
+            <button type="submit" class="primary" id="name-save">Add</button>
+            <button type="button" class="text" id="name-cancel">Cancel</button>
+          </div>
+        </form>
+      </section>
+
       <section id="server" hidden>
         <h1>Connect to your server</h1>
         <p class="lead">The address you open Casefile Jobs at in a browser.</p>

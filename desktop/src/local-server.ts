@@ -32,7 +32,11 @@ export function localBundle(resources: string): LocalBundle | null {
   return existsSync(path.join(server, "server.js")) && existsSync(node) ? { server, node } : null;
 }
 
-export type RunningServer = { origin: string; token: string; stop: () => void };
+/** `stop` answers once the process has gone and its log is closed. */
+export type RunningServer = { origin: string; token: string; stop: () => Promise<void> };
+
+/** How long a server has to stop when asked, before it's made to. */
+const STOP_TIMEOUT_MS = 5_000;
 
 const portIsFree = (port: number) =>
   new Promise<boolean>((resolve) => {
@@ -49,6 +53,8 @@ export async function startLocalServer({
   printUrl,
   token = randomBytes(32).toString("base64url"),
   isHealthy,
+  port,
+  signal,
 }: {
   bundle: LocalBundle;
   dataDir: string;
@@ -56,6 +62,10 @@ export async function startLocalServer({
   printUrl: string;
   token?: string;
   isHealthy: (origin: string) => Promise<boolean>;
+  /** In place of the one in this folder's secrets, so everyone's server is at one address. */
+  port?: number;
+  /** Gives up on starting. A setup step already running finishes first. */
+  signal?: AbortSignal;
 }): Promise<RunningServer> {
   const logs = path.join(dataDir, "logs");
   mkdirSync(logs, { recursive: true });
@@ -63,12 +73,16 @@ export async function startLocalServer({
   const fail = (kind: LocalProblem["kind"], detail: string) => new LocalServerError({ kind, detail, log });
 
   const secrets = loadLocalSecrets(path.join(dataDir, "secrets.json"));
+  const listenPort = port ?? secrets.port;
+  const goOn = () => {
+    if (signal?.aborted) throw fail("failed", "Starting was called off.");
+  };
   const file = path.join(dataDir, "dossier.db");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NODE_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",
-    PORT: String(secrets.port),
+    PORT: String(listenPort),
     HOSTNAME: "127.0.0.1",
     DATABASE_URL: `file:${file}`,
     DOSSIER_DATABASE_FILE: file,
@@ -91,34 +105,54 @@ export async function startLocalServer({
       child.once("close", (status) => resolve({ status, stderr }));
     });
 
+  goOn();
   const migrated = await step("migrate.mjs");
   if (migrated.status === NEWER_DATABASE) throw fail("newer-database", migrated.stderr.trim());
   if (migrated.status !== 0) throw fail("failed", migrated.stderr.trim() || "The database couldn't be brought up to date.");
+  goOn();
   const seeded = await step("seed.mjs");
   if (seeded.status !== 0) throw fail("failed", seeded.stderr.trim() || "The built-in themes couldn't be loaded.");
 
-  if (!(await portIsFree(secrets.port))) throw fail("port-busy", `Port ${secrets.port} on this computer is taken by another program.`);
+  if (!(await portIsFree(listenPort))) throw fail("port-busy", `Port ${listenPort} on this computer is taken by another program.`);
+  goOn();
 
-  const origin = `http://127.0.0.1:${secrets.port}`;
+  const origin = `http://127.0.0.1:${listenPort}`;
   const output = createWriteStream(log);
   const child: ChildProcess = spawn(bundle.node, [path.join(bundle.server, "start.mjs")], { cwd: bundle.server, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-  child.stdout?.pipe(output);
-  child.stderr?.pipe(output);
+  // Both write to the one log, which closes only once both are done.
+  child.stdout?.pipe(output, { end: false });
+  child.stderr?.pipe(output, { end: false });
 
   let exited = false;
   child.once("exit", () => {
     exited = true;
   });
+  child.once("error", () => {
+    exited = true;
+  });
+  const gone = new Promise<void>((resolve) => {
+    output.once("close", () => resolve());
+    child.once("close", () => output.end());
+  });
   const stop = () => {
-    if (!exited) child.kill();
+    if (!exited) {
+      child.kill();
+      const force = setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
+      child.once("exit", () => clearTimeout(force));
+    }
+    return gone;
   };
 
   const deadline = Date.now() + START_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (exited) throw fail("failed", "The server stopped while starting.");
+  while (Date.now() < deadline && !signal?.aborted) {
+    if (exited) {
+      await stop();
+      throw fail("failed", "The server stopped while starting.");
+    }
     if (await isHealthy(origin)) return { origin, token, stop };
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  stop();
+  await stop();
+  goOn();
   throw fail("failed", "The server took too long to start.");
 }

@@ -8,4 +8,8 @@ contextBridge.exposeInMainWorld("dossier", {
   retry: () => ipcRenderer.invoke("start:retry"),
   useThisComputer: () => ipcRenderer.invoke("start:local"),
   openReleases: () => ipcRenderer.invoke("start:releases"),
+  openPerson: (id: string) => ipcRenderer.invoke("start:open-person", id),
+  addPerson: () => ipcRenderer.invoke("start:add-person"),
+  saveName: (name: string) => ipcRenderer.invoke("start:save-name", name),
+  cancelName: () => ipcRenderer.invoke("start:cancel-name"),
 });

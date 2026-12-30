@@ -83,6 +83,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .message.warning { color: var(--warning); }
 
 .actions { display: flex; align-items: center; gap: 16px; }
+.actions.below { margin-top: 20px; }
 button.primary {
   min-height: 40px;
   padding: 8px 18px;

@@ -81,6 +81,9 @@ export async function startPrintService(): Promise<PrintService> {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     useOrigin: (nextOrigin, nextToken) => {
+      // Another person's server is at the same origin: nothing of the last one's may be reused.
+      const hidden = session.fromPartition(PARTITION);
+      void Promise.all([hidden.clearStorageData(), hidden.clearCache()]).catch(() => {});
       origin = nextOrigin;
       token = nextToken;
     },
