@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { DesktopProvider } from "@/components/desktop-context";
 import { toast } from "@/components/toast";
 
 import { deleteEverything, startZippingPdfs, updateSettings } from "./actions";
@@ -165,6 +166,16 @@ describe("Nightly backups (E10-7)", () => {
     // jsdom lays nothing out: the class is what lets a word break anywhere.
     expect(screen.getByText(dir)).toHaveClass("wrap-anywhere");
     expect(screen.getByRole("alert")).toHaveClass("wrap-anywhere");
+  });
+
+  it("speaks of this computer, never of a server, in the desktop app", () => {
+    render(
+      <DesktopProvider desktop>
+        <DataSection jobRetentionHours={24} hasApiKey exportName="x.json" backups={backups} />
+      </DesktopProvider>,
+    );
+    expect(document.body).toHaveTextContent("lives in one database on this computer");
+    expect(document.body).not.toHaveTextContent(/your server|this server|the server|another server/);
   });
 
   it("says when the first one will run", () => {

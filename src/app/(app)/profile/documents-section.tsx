@@ -3,6 +3,7 @@
 import { Download, FileText, Pencil, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -32,6 +33,8 @@ export function DocumentsSection({
   quota: ProfileDocumentQuota;
   onDocumentsChange: (documents: ProfileDocumentView[], quota: ProfileDocumentQuota) => void;
 }) {
+  const desktop = useInDesktopApp();
+  const from = desktop ? "this computer" : "your server";
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
@@ -170,7 +173,7 @@ export function DocumentsSection({
     if (downloadingId === doc.id) return;
     setError(null);
     setDownloadingId(doc.id);
-    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc));
+    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc), desktop);
     setDownloadingId(null);
     if (!result.ok) {
       setError(result.error);
@@ -409,8 +412,8 @@ export function DocumentsSection({
             deleteTarget.applicationCount > 0
               ? `It's currently attached to ${deleteTarget.applicationCount} ${
                   deleteTarget.applicationCount === 1 ? "application" : "applications"
-                }, and will be detached from them. This removes the file from your server and can't be undone.`
-              : "This removes the file from your server and can't be undone."
+                }, and will be detached from them. This removes the file from ${from} and can't be undone.`
+              : `This removes the file from ${from} and can't be undone.`
           }
           confirmLabel="Delete document"
           onConfirm={() => void confirmDelete()}

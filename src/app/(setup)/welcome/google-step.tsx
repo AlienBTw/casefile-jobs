@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { toast } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { setupHref } from "@/lib/setup-guide";
 import { GOOGLE_HELP, GOOGLE_STEPS } from "@/lib/setup/google";
 
-import { CALLBACK_MESSAGES, ClientCard, type GoogleClientView, type GoogleConnectionView } from "../../(app)/settings/google-section";
+import { callbackMessage, ClientCard, type GoogleClientView, type GoogleConnectionView } from "../../(app)/settings/google-section";
 import { InstructionList } from "./instruction-list";
 
 const CONNECT = `/api/google/connect?return=${encodeURIComponent(setupHref("google"))}`;
@@ -33,6 +34,7 @@ export function GoogleStep({
   /** What came back from Google's consent page, if anything. */
   outcome: string | null;
 }) {
+  const desktop = useInDesktopApp();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -42,7 +44,7 @@ export function GoogleStep({
       toast("That didn't copy. Select the address and copy it yourself.");
     }
   };
-  const message = outcome ? CALLBACK_MESSAGES[outcome] : null;
+  const message = outcome ? callbackMessage(outcome, desktop) : null;
 
   if (connection.status === "connected") {
     return (
@@ -64,7 +66,7 @@ export function GoogleStep({
       )}
       {addressProblem ? (
         <Card className="flex flex-col gap-2 text-sm">
-          <p className="font-medium">Google won&apos;t accept this server&apos;s address yet.</p>
+          <p className="font-medium">Google won&apos;t accept {desktop ? "Casefile Jobs'" : "this server's"} address yet.</p>
           <p className="text-pretty text-muted">
             {addressProblem === "ip"
               ? "Google needs a name, such as jobs.example.com, rather than numbers such as 192.168.1.20."

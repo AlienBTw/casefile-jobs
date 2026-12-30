@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { isDesktopApp } from "@/lib/desktop";
 import { contentDisposition } from "@/lib/file-name";
 import { buildProfileDocumentsZip } from "@/lib/profile-documents/data";
 import { route } from "@/lib/route";
@@ -12,7 +13,7 @@ export const GET = route(async () => {
       {
         error:
           missing > 0
-            ? "Your uploaded document files are missing from the server's data directory. Re-upload them on your profile."
+            ? `Your uploaded document files are missing from ${isDesktopApp() ? "the data folder on this computer" : "the server's data directory"}. Re-upload them on your profile.`
             : "No uploaded profile documents to download yet.",
       },
       { status: 404 },

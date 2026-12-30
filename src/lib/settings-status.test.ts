@@ -104,6 +104,18 @@ describe("settingsStatus (E34-1)", () => {
     });
   });
 
+  it("counts scoring without an AI provider ever chosen as not set up, but still flags a broken scorer", () => {
+    const unset = settingsStatus({ ...healthy, ai: { ...healthy.ai, configured: false }, scoring: { name: "Your AI model", problem: "Choose an AI provider first.", scoredThisMonth: 0, usesAi: true } });
+    expect(unset.scoring).toMatchObject({ tone: "off", note: "Not set up", problem: null });
+    expect(problemsBanner(unset)).toBeNull();
+    const broken = settingsStatus({ ...healthy, scoring: { name: "Jev", problem: "Jev needs its key.", scoredThisMonth: 0, usesAi: false }, ai: { ...healthy.ai, configured: false } });
+    expect(broken.scoring.tone).toBe("look");
+  });
+
+  it("says this computer, not the server, in the desktop app", () => {
+    expect(settingsStatus({ ...healthy, desktop: true }).ai.meta).toBe("Your profile leaves this computer when it writes");
+  });
+
   it("asks for a missing key, a failed test, a portal's key, a quota, an agent that can't run and a failed backup", () => {
     expect(settingsStatus({ ...healthy, ai: { ...healthy.ai, keyProblem: "missing" } }).ai.problem).toEqual({ summary: "your Anthropic key is missing", fix: "Add the key" });
     const failedTest = settingsStatus({ ...healthy, ai: { ...healthy.ai, test: { at: daysAgo(1), ok: false, seconds: null, error: "Anthropic rejected the key." } } }).ai;

@@ -9,7 +9,8 @@ import { isAiUsable, loadAiConfig } from "@/lib/ai/config";
 import { createAiBatch, getBatchView, markBatchCancelled, prepareRetryFailedItems, type BatchView } from "@/lib/ai/batch/runner";
 import { resolveBatchPlan } from "@/lib/ai/batch/types";
 import { AI_BATCH_MAX_ITEMS } from "@/lib/ai/provider-options";
-import { handOffFoundPosting, handsOffToClaude } from "@/lib/connector/handoff";
+import { isDesktopApp } from "@/lib/desktop";
+import { handOffFoundPosting, handsOffToClaude, type LocalHandoff } from "@/lib/connector/handoff";
 import { loadJobSearchConfig, portalSetup, savePortals } from "@/lib/job-search/config";
 import { excludeKeywordsSchema } from "@/lib/job-search/excludes";
 import { listingKey, setListingOptOut } from "@/lib/group-resumes";
@@ -40,7 +41,7 @@ const searchId = z.string().min(1).max(100);
 
 /** "I understand" under the Bundesagentur für Arbeit's note (#223), for a BA choice made before it, or by DOSSIER_JOBS_SOURCE. */
 export const acceptArbeitsagenturNote = action(z.object({}), async () => {
-  if (!portalSetup(await loadJobSearchConfig(), "ARBEITSAGENTUR")?.offered) throw new ActionError("The Bundesagentur für Arbeit isn't offered on this server.");
+  if (!portalSetup(await loadJobSearchConfig(), "ARBEITSAGENTUR")?.offered) throw new ActionError(`The Bundesagentur für Arbeit isn't offered on ${isDesktopApp() ? "this computer" : "this server"}.`);
   const acceptedAt = new Date().toISOString();
   await savePortals(({ portals, keys }) => {
     const current = portals.ARBEITSAGENTUR ?? { on: false, fields: {}, acceptedAt: null };
@@ -201,7 +202,7 @@ export const restorePosting = action(postingRef.extend({ saved: z.boolean() }), 
  */
 export const startScoringPosting = action(
   z.object({ posting: foundPostingSchema, profiles: scoreProfilesSchema }),
-  async ({ posting, profiles }): Promise<{ jobId: string } | { handoff: string } | { setLevels: LevelsProblem }> => {
+  async ({ posting, profiles }): Promise<{ jobId: string } | { handoff: string | LocalHandoff } | { setLevels: LevelsProblem }> => {
     // Scoring waits until the profile's levels are chosen (E24-3): the browser says so, with a link there. With all of them, it waits for none.
     const waiting = await scoreLevelsProblem(profiles);
     if (waiting) return { setLevels: waiting };

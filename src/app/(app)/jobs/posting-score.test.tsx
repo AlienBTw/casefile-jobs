@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DesktopProvider } from "@/components/desktop-context";
 import { toast } from "@/components/toast";
 import type { ProfileFit } from "@/lib/job-search/search";
 import type { JobView } from "@/lib/jobs/runner";
@@ -157,6 +158,24 @@ describe("Score in Claude (#221)", () => {
     expect(toast).toHaveBeenCalledWith("Scoring it in Claude. Reload this page once Claude has saved the score.");
     // Nothing is scoring here.
     expect(screen.getByRole("button", { name: "Score" })).not.toHaveAttribute("aria-disabled");
+    windowOpen.mockRestore();
+  });
+
+  it("shows the desktop app's prompt instead of opening a chat", async () => {
+    const user = userEvent.setup();
+    const windowOpen = vi.spyOn(window, "open");
+    vi.mocked(startScoringPosting).mockResolvedValueOnce({ ok: true, data: { handoff: { prompt: "Score this posting.", kind: "score", connected: true } } });
+    render(
+      <DesktopProvider desktop>
+        <PostingResults postings={[posting("a")]} filters={filters} total={1} more={false} empty="" today="2026-10-20T10:00:00.000Z" scoreInClaude />
+      </DesktopProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Score" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Ask your AI tool" }));
+    expect(dialog.getByText("Score this posting.")).toBeInTheDocument();
+    expect(dialog.getByText("When it's done, reload Positions to see the score.")).toBeInTheDocument();
+    expect(dialog.queryByRole("link", { name: "Settings → MCP connector" })).not.toBeInTheDocument();
+    expect(windowOpen).not.toHaveBeenCalled();
     windowOpen.mockRestore();
   });
 

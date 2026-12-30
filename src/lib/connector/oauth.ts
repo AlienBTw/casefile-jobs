@@ -607,6 +607,11 @@ export type ConnectedApp = {
   profileIds: string[];
 };
 
+/** The names of the connected apps, each once: an app connected twice is listed once. */
+export async function connectedAppNames(): Promise<string[]> {
+  return [...new Set((await listConnectedApps()).map((app) => app.clientName))];
+}
+
 /**
  * Live connected apps for Settings → MCP connector: one entry per refresh
  * family with a single unrotated, non-revoked, unexpired row. Profile ids are

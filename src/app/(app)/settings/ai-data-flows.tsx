@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import type { AiProvider } from "@/generated/prisma/enums";
 import { providerOption } from "@/lib/ai/provider-options";
 import { cn } from "@/lib/cn";
@@ -41,7 +42,7 @@ export function whereItRuns(provider: AiProvider, baseUrl: string): "computer" |
 
 type Flow = { title: string; text: string; leaves: boolean };
 
-function flowsFor(provider: AiProvider, baseUrl: string): { lead: string; flows: Flow[] } {
+function flowsFor(provider: AiProvider, baseUrl: string, from: string): { lead: string; flows: Flow[] } {
   const option = providerOption(provider);
   const where = whereItRuns(provider, baseUrl);
   const stays = [
@@ -58,7 +59,7 @@ function flowsFor(provider: AiProvider, baseUrl: string): { lead: string; flows:
   const to = option.vendor ?? "this server";
   return {
     lead: option.vendor
-      ? `With ${option.vendor} chosen, here's what leaves this server, and when. How long it's kept depends on your account with ${option.vendor}.`
+      ? `With ${option.vendor} chosen, here's what leaves ${from}, and when. How long it's kept depends on your account with ${option.vendor}.`
       : "With this server chosen, here's what leaves Casefile Jobs', and when. How long it's kept is up to whoever runs it.",
     flows: [
       { title: "Your profile and the posting", text: `Sent to ${to} when it tailors a resume or letter, or answers a reply. Your contact details stay here; the notes on an application are never sent.`, leaves: true },
@@ -82,7 +83,8 @@ function flowsFor(provider: AiProvider, baseUrl: string): { lead: string; flows:
  */
 export function AiDataFlows({ initial }: { initial: AiChoice }) {
   const current = useSyncExternalStore(subscribe, () => choice ?? initial, () => initial);
-  const { lead, flows } = flowsFor(current.provider, current.baseUrl);
+  const from = useInDesktopApp() ? "this computer" : "this server";
+  const { lead, flows } = flowsFor(current.provider, current.baseUrl, from);
   return (
     <section aria-labelledby="data-flows-title" className="flex flex-col gap-4 rounded-card bg-input px-6 py-5">
       <div className="flex flex-col gap-1">
@@ -98,7 +100,7 @@ export function AiDataFlows({ initial }: { initial: AiChoice }) {
             <span className="flex flex-col gap-0.5">
               <span className="text-sm font-medium">
                 {flow.title}
-                <span className="sr-only">{flow.leaves ? ", leaves this server" : ", stays here"}</span>
+                <span className="sr-only">{flow.leaves ? `, leaves ${from}` : ", stays here"}</span>
               </span>
               <span className="text-label text-pretty text-muted">{flow.text}</span>
             </span>

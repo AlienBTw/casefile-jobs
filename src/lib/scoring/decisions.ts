@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { MAX_POSTING_CHARACTERS } from "@/lib/ai/tasks/prompt-parts";
 import { AiError } from "@/lib/ai/errors";
+import { isDesktopApp } from "@/lib/desktop";
 import type { UsageSink } from "@/lib/usage";
 
 import type { FactorAnswers } from "./factors";
@@ -26,7 +27,9 @@ const MESSAGES = {
   "rate-limited": "OpenAI is limiting Decisions requests right now. Wait a minute and try again.",
   busy: "OpenAI Decisions is overloaded right now. Try again in a moment.",
   "too-long": "The posting and the profile are more than OpenAI Decisions can read at once. Try a shorter posting.",
-  unreachable: "Couldn't reach OpenAI Decisions. Check that the server can reach the internet.",
+  get unreachable() {
+    return `Couldn't reach OpenAI Decisions. Check that ${isDesktopApp() ? "this computer" : "the server"} can reach the internet.`;
+  },
   timeout: "OpenAI Decisions took too long to answer. Try again.",
   "invalid-output": "OpenAI Decisions didn't answer every scoring question. Try again.",
   provider: "OpenAI Decisions couldn't score this posting. Try again in a moment.",

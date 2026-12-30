@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 
+import { isDesktopApp } from "@/lib/desktop";
 import { contentDisposition } from "@/lib/file-name";
 import { prisma } from "@/lib/prisma";
 import { documentDownloadFileName } from "@/lib/profile-documents/data";
@@ -21,7 +22,7 @@ export const GET = route<RouteContext<"/api/profile/documents/[id]">>(async (_re
   const bytes = await readDocumentBytes(doc.storageKey);
   if (!bytes) {
     return NextResponse.json(
-      { error: "That file is missing from the server's data directory. Re-upload it on your profile." },
+      { error: `That file is missing from ${isDesktopApp() ? "the data folder on this computer" : "the server's data directory"}. Re-upload it on your profile.` },
       { status: 410 },
     );
   }

@@ -3,6 +3,7 @@
 import { RadioGroup } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { useTrackSave } from "@/components/save-tracker";
 import { toast, toastResult } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -69,6 +70,7 @@ const savedConnection = (initial: AiSettingsView): Connection =>
  */
 export function AiProviderSection({ initial }: { initial: AiSettingsView }) {
   const track = useTrackSave();
+  const desktop = useInDesktopApp();
   const [provider, setProvider] = useState(initial.provider);
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
   const [model, setModel] = useState(initial.model);
@@ -320,7 +322,7 @@ export function AiProviderSection({ initial }: { initial: AiSettingsView }) {
                 autoComplete="off"
                 autoFocus={replacingKey}
                 value={keyInput}
-                placeholder={replacingKey ? "Type the new key" : "Stored encrypted on your server"}
+                placeholder={replacingKey ? "Type the new key" : `Stored encrypted on ${desktop ? "this computer" : "your server"}`}
                 error={keyState === "unreadable" ? API_KEY_UNREADABLE : undefined}
                 onChange={(event) => setKeyInput(event.target.value)}
                 onBlur={() => {

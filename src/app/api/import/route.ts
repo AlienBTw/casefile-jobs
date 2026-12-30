@@ -4,8 +4,9 @@ import { NextResponse } from "next/server";
 import { JobStatus } from "@/generated/prisma/enums";
 import { writeBackup } from "@/lib/backups";
 import { currentSummary, importExport, parseExport, summarizeExport } from "@/lib/data-import";
+import { isDesktopApp } from "@/lib/desktop";
 import { freezeSentApplications } from "@/lib/frozen-copy";
-import { IMPORT_MAX_BYTES, IMPORT_TOO_BIG } from "@/lib/import-limits";
+import { IMPORT_MAX_BYTES, IMPORT_TOO_BIG, IMPORT_TOO_BIG_HERE } from "@/lib/import-limits";
 import { cancelJob } from "@/lib/jobs/runner";
 import { prisma } from "@/lib/prisma";
 import { countMissingDocumentFiles } from "@/lib/profile-documents/storage";
@@ -21,7 +22,7 @@ import { route } from "@/lib/route";
 export const POST = route(async (request) => {
   // Past the proxy's limit a body arrives cut off, so refuse it up front.
   if (Number(request.headers.get("content-length") ?? 0) > IMPORT_MAX_BYTES) {
-    return NextResponse.json({ error: IMPORT_TOO_BIG }, { status: 413 });
+    return NextResponse.json({ error: isDesktopApp() ? IMPORT_TOO_BIG_HERE : IMPORT_TOO_BIG }, { status: 413 });
   }
   const parsed = parseExport(await request.text());
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });

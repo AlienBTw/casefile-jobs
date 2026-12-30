@@ -189,7 +189,7 @@ const portalId = sourceIdSchema;
 /** The portal's config, or an error for one this server doesn't offer. */
 async function offeredPortal(id: JobSource) {
   const setup = portalSetup(await loadJobSearchConfig(), id);
-  if (!setup?.offered) throw new ActionError(`${sourceInfo(id).name} isn't offered on this server.`);
+  if (!setup?.offered) throw new ActionError(`${sourceInfo(id).name} isn't offered on ${isDesktopApp() ? "this computer" : "this server"}.`);
   return setup;
 }
 

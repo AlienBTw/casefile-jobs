@@ -4,6 +4,7 @@ import { FileText, Paperclip } from "lucide-react";
 import Link from "next/link";
 import { useState, type CSSProperties, type ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import type { UnitRenderer } from "@/components/documents/document-page";
 import { DownloadPdfButton } from "@/components/documents/download-pdf-button";
 import { toast, toastResult } from "@/components/toast";
@@ -78,6 +79,7 @@ export function EmailTab({
   /** Above it, e.g. a follow-up drafted on a click (E30-8). */
   before?: ReactNode;
 }) {
+  const desktop = useInDesktopApp();
   const [docs, setDocs] = useState(profileDocuments);
   const [prevProfileDocuments, setPrevProfileDocuments] = useState(profileDocuments);
   if (prevProfileDocuments !== profileDocuments) {
@@ -117,7 +119,7 @@ export function EmailTab({
   const handleDownloadDoc = async (doc: ApplicationDocumentAttachment) => {
     if (downloadingId === doc.id) return;
     setDownloadingId(doc.id);
-    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc));
+    const result = await fetchAndSaveProfileDocument(doc.id, documentDownloadFileName(doc), desktop);
     setDownloadingId(null);
     if (!result.ok) {
       toast(result.error);

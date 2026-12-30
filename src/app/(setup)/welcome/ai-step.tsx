@@ -4,16 +4,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { toastResult } from "@/components/toast";
 import type { AiErrorKind } from "@/lib/ai/errors";
-import { AI_CHOICES, AI_PRIORITIES, aiChoice, type AiChoice, type AiChoiceId, type AiPriority } from "@/lib/setup/ai-choices";
+import { AI_CHOICES, AI_PRIORITIES, AI_TOOL_OPTION, aiChoice, type AiChoice, type AiChoiceId, type AiPriority } from "@/lib/setup/ai-choices";
 
 import { saveAiProvider } from "../../(app)/settings/actions";
 import { connectAi, findLocalAi } from "./actions";
+import { AiToolPanel, type AiToolView } from "./ai-tool-panel";
 import { ChoiceCards } from "./choice-cards";
 import { InstructionList } from "./instruction-list";
 
@@ -29,14 +31,14 @@ type Status =
   | { state: "missing" };
 
 /** What to try next after a failed check, in plain words. */
-function hint(kind: AiErrorKind, choice: AiChoice): ReactNode {
+function hint(kind: AiErrorKind, choice: AiChoice, desktop: boolean): ReactNode {
   switch (kind) {
     case "auth":
       return `Check that you copied the whole key, with nothing before or after it. If it still fails, make a new key and paste that.${choice.id === "anthropic" ? " Claude's key needs a workspace: the default one is fine." : ""}`;
     case "rate-limited":
       return "This usually means there's no credit on the account yet. Add some, wait a minute, and check again.";
     case "unreachable":
-      return `Casefile Jobs couldn't reach ${choice.name}. Check that this server is online, then try again.`;
+      return `Casefile Jobs couldn't reach ${choice.name}. Check that ${desktop ? "this computer" : "this server"} is online, then try again.`;
     case "model":
       // The key is saved before the models are checked, so Settings lists what the account has (public PR 108).
       return (
@@ -58,10 +60,14 @@ function hint(kind: AiErrorKind, choice: AiChoice): ReactNode {
  * for it, then that choice's steps, its key and a check that says in plain
  * words what went wrong. Local ones are found on this computer instead.
  */
-export function AiStep({ current }: { current: AiStepView }) {
+export function AiStep({ current, tool = null }: { current: AiStepView; tool?: AiToolView | null }) {
   const router = useRouter();
+  const desktop = useInDesktopApp();
   const [changing, setChanging] = useState(!current.usable);
-  const [priority, setPriority] = useState<AiPriority | null>(current.choice ? aiChoice(current.choice).priority : null);
+  // In the desktop app, an app already connected starts chosen.
+  const [priority, setPriority] = useState<AiPriority | typeof AI_TOOL_OPTION.value | null>(
+    tool?.apps.length ? AI_TOOL_OPTION.value : current.choice ? aiChoice(current.choice).priority : null,
+  );
   const [choiceId, setChoiceId] = useState<AiChoiceId | null>(current.choice);
   const choices = AI_CHOICES.filter((choice) => choice.priority === priority);
 
@@ -75,7 +81,7 @@ export function AiStep({ current }: { current: AiStepView }) {
               , using <span className="font-mono text-[13px]">{current.model}</span>
             </>
           )}
-          .{current.fromEnv && " It's set on the server, in DOSSIER_AI_PROVIDER."}
+          .{current.fromEnv && !desktop && " It's set on the server, in DOSSIER_AI_PROVIDER."}
         </p>
         <Button variant="secondary" size="sm" onClick={() => setChanging(true)}>
           Choose another
@@ -90,7 +96,7 @@ export function AiStep({ current }: { current: AiStepView }) {
         <h2 className="text-lead font-medium">What matters most to you?</h2>
         <ChoiceCards
           label="What matters most to you?"
-          options={AI_PRIORITIES}
+          options={tool ? [AI_TOOL_OPTION, ...AI_PRIORITIES] : AI_PRIORITIES}
           value={priority}
           onChange={(next) => {
             setPriority(next);
@@ -99,7 +105,9 @@ export function AiStep({ current }: { current: AiStepView }) {
         />
       </section>
 
-      {priority && (
+      {priority === "tool" && tool && <AiToolPanel view={tool} />}
+
+      {priority && priority !== "tool" && (
         <section className="flex flex-col gap-3">
           <h2 className="text-lead font-medium">Pick one</h2>
           <ChoiceCards
@@ -120,12 +128,13 @@ export function AiStep({ current }: { current: AiStepView }) {
         </section>
       )}
 
-      {choiceId && <ChoicePanel key={choiceId} choice={aiChoice(choiceId)} onConnected={() => router.refresh()} />}
+      {priority !== "tool" && choiceId && <ChoicePanel key={choiceId} choice={aiChoice(choiceId)} onConnected={() => router.refresh()} />}
     </div>
   );
 }
 
 function ChoicePanel({ choice, onConnected }: { choice: AiChoice; onConnected: () => void }) {
+  const desktop = useInDesktopApp();
   const [key, setKey] = useState("");
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const local = choice.key === null;
@@ -189,7 +198,7 @@ function ChoicePanel({ choice, onConnected }: { choice: AiChoice; onConnected: (
             type="password"
             autoComplete="off"
             placeholder={choice.key.startsWith ? `Starts with ${choice.key.startsWith}` : "Paste it here"}
-            hint="Stored encrypted on your server, and never shown again."
+            hint={`Stored encrypted on ${desktop ? "this computer" : "your server"}, and never shown again.`}
             value={key}
             onChange={(event) => setKey(event.target.value)}
           />
@@ -208,15 +217,21 @@ function ChoicePanel({ choice, onConnected }: { choice: AiChoice; onConnected: (
         {status.state === "failed" && (
           <div className="flex flex-col gap-1.5 rounded-card bg-warning-surface px-4 py-3 text-warning">
             <p className="font-medium">{status.message}</p>
-            {hint(status.kind, choice) && <p>{hint(status.kind, choice)}</p>}
+            {hint(status.kind, choice, desktop) && <p>{hint(status.kind, choice, desktop)}</p>}
           </div>
         )}
         {status.state === "missing" && (
           <div className="flex flex-col gap-1.5 rounded-card bg-warning-surface px-4 py-3 text-warning">
             <p className="font-medium">Casefile Jobs couldn&apos;t find {choice.name}.</p>
             <p>
-              Check that it&apos;s running{choice.id === "lmstudio" ? ", with its server switched on in the Developer tab" : ""}, then try again. If Casefile Jobs runs on a
-              server rather than this computer, it can&apos;t reach {choice.name} here: pick another option, or see the wiki to run a model on the server.
+              Check that it&apos;s running{choice.id === "lmstudio" ? ", with its server switched on in the Developer tab" : ""}, then try again.
+              {!desktop && (
+                <>
+                  {" "}
+                  If Casefile Jobs runs on a server rather than this computer, it can&apos;t reach {choice.name} here: pick another option, or see the wiki to
+                  run a model on the server.
+                </>
+              )}
             </p>
           </div>
         )}

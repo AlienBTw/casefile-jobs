@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 
 import nodemailer from "nodemailer";
 
+import { isDesktopApp } from "@/lib/desktop";
 import { appVersion } from "@/lib/version";
 
 import type { ChannelType, EmailConfig, NtfyConfig, WebhookConfig } from "./channels";
@@ -54,7 +55,7 @@ async function post(url: string, init: RequestInit, what: string, fetchImpl: typ
     response = await fetchImpl(url, { ...init, method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
-    throw new SendError(name === "TimeoutError" ? `${capital(what)} didn't answer within 15 seconds.` : `Couldn't reach ${what}: check the address, and that the server can reach it.`);
+    throw new SendError(name === "TimeoutError" ? `${capital(what)} didn't answer within 15 seconds.` : `Couldn't reach ${what}: check the address, and that ${isDesktopApp() ? "this computer" : "the server"} can reach it.`);
   }
   if (!response.ok) throw await httpFailure(response, what);
   await response.body?.cancel().catch(() => {});

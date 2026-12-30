@@ -31,6 +31,8 @@ export type SearchRunInput = { at: Date; portals: readonly SearchPortal[] };
 
 export type StatusInputs = {
   now: Date;
+  /** In the desktop app, on the user's own computer: there's no "server" to speak of. */
+  desktop?: boolean;
   ai: {
     /** Chosen in Settings or with DOSSIER_AI_*. */
     configured: boolean;
@@ -44,7 +46,8 @@ export type StatusInputs = {
     test: { at: Date; ok: boolean; seconds: number | null; error: string | null } | null;
   };
   documents: { paper: string; language: string; tone: string };
-  scoring: { name: string; problem: string | null; scoredThisMonth: number };
+  /** `usesAi`: the AI model does the scoring, rather than a scoring model of its own. */
+  scoring: { name: string; problem: string | null; scoredThisMonth: number; usesAi?: boolean };
   jobs: { portals: readonly PortalStatusInput[]; runs: readonly SearchRunInput[] };
   agent: {
     enabled: boolean;
@@ -84,9 +87,9 @@ const look = (state: string, meta: string, note: string, problem: SectionProblem
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const hourOf = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 
-function aiStatus({ ai }: StatusInputs, now: Date): SectionStatus {
+function aiStatus({ ai, desktop }: StatusInputs, now: Date): SectionStatus {
   if (!ai.configured) return off("No AI provider chosen yet", "Casefile Jobs writes nothing until you choose one", "Not chosen yet");
-  const meta = ai.local ? "Nothing leaves this computer" : "Your profile leaves the server when it writes";
+  const meta = ai.local ? "Nothing leaves this computer" : `Your profile leaves ${desktop ? "this computer" : "the server"} when it writes`;
   const name = [ai.name, ai.model].filter(Boolean).join(" · ");
   if (ai.keyProblem === "missing") return look(name, "It needs its API key to write", "Key missing", { summary: `your ${ai.name} key is missing`, fix: "Add the key" });
   if (ai.keyProblem === "unreadable") return look(name, "Enter it again: the saved one can't be read", "Key can't be read", { summary: `your ${ai.name} key can't be read`, fix: "Enter the key" });
@@ -135,7 +138,9 @@ function jobsStatus({ jobs }: StatusInputs, now: Date): SectionStatus {
   return look(state, meta, first.note, { summary: problems.map((problem) => problem.summary).join(", "), fix: `Fix ${first.portal.name}` });
 }
 
-function scoringStatus({ scoring }: StatusInputs): SectionStatus {
+function scoringStatus({ ai, scoring }: StatusInputs): SectionStatus {
+  // Never having chosen an AI provider is "not set up", not a fault: no banner.
+  if (scoring.usesAi && !ai.configured) return off("Not set up: no AI provider chosen yet", "Scores postings once you choose one", "Not set up");
   const meta = scoring.scoredThisMonth === 0 ? "Nothing scored this month yet" : `${plural(scoring.scoredThisMonth, "posting")} scored this month`;
   if (scoring.problem) return look(scoring.name, scoring.problem, "Needs a look", { summary: "scoring can't run", fix: "Fix scoring" });
   return on(`${scoring.name}, with reasons`, meta, scoring.name);

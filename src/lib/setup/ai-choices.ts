@@ -22,6 +22,25 @@ export const AI_PRIORITIES: readonly { value: AiPriority; name: string; descript
   { value: "other", name: "Something else", description: "OpenRouter, which reaches many companies' models with one key, or an AI server you already have." },
 ];
 
+// The desktop app's first option, before the ones above: an MCP app the person
+// already pays for does the work through the connector. It isn't an
+// AiProvider, and choosing it changes no provider setting.
+export const AI_TOOL_OPTION = {
+  value: "tool",
+  name: "An AI tool you already have",
+  description: "Claude Code, Antigravity, opencode, Codex or another MCP app, on the plan you already pay for. No API key.",
+} as const;
+
+export type AiToolId = "claude-code" | "antigravity" | "opencode" | "codex" | "other";
+
+export const AI_TOOLS: readonly { value: AiToolId; name: string; description: string }[] = [
+  { value: "claude-code", name: "Claude Code", description: "Anthropic's coding tool, on your Claude plan." },
+  { value: "antigravity", name: "Antigravity", description: "Google's coding tool, on your Google plan." },
+  { value: "opencode", name: "opencode", description: "An open source tool that works with many AI companies." },
+  { value: "codex", name: "Codex", description: "OpenAI's coding tool, on your ChatGPT plan." },
+  { value: "other", name: "Another MCP app", description: "Any app on this computer that can connect to an MCP server." },
+];
+
 export type AiChoiceId = "lmstudio" | "ollama" | "openai" | "anthropic" | "gemini" | "mistral" | "openrouter";
 
 export type AiChoice = {

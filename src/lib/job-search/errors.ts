@@ -43,7 +43,7 @@ export function jobSearchError(problem: JobSearchProblem, source: string, { coun
   const { name, quotaPeriod } = info ?? sourceInfo(source);
   const keyWords = info?.keyWords ?? (source === "ADZUNA" ? "app ID and key" : "key");
   const message = {
-    off: `${name} isn't offered on this server. Choose another source in Settings → Job search.`,
+    off: `${name} isn't offered here. Choose another source in Settings → Job search.`,
     "not-accepted": `Read the note about ${name} and tick “I understand” before Casefile Jobs searches it.`,
     "no-key": `Add your ${name} ${keyWords} in Settings → Job search first.`,
     key: `${name} didn't accept your key. Check it in Settings → Job search.`,

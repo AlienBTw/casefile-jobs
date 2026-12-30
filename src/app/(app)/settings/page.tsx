@@ -245,7 +245,7 @@ async function aboutFacts(): Promise<AboutFacts> {
   ]);
   return [
     { label: "Version", value: appVersion },
-    { label: "Server", value: host },
+    { label: isDesktopApp() ? "Address" : "Server", value: host },
     { label: "Database", value: `${sqlite ? "SQLite" : "PostgreSQL"} · ${formatBytes(Number(database.size))}` },
     { label: "Sign-in", value: isDesktopApp() ? "none, on this computer" : "set via DOSSIER_PASSWORD" },
     { label: "AI", value: [providerOption(ai.provider).name, ai.model].filter(Boolean).join(" · ") },

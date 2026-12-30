@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 
 import { action, ActionError } from "@/lib/action";
 import { hideNote, writeNote } from "@/lib/daily-note";
+import { isDesktopApp } from "@/lib/desktop";
 import { env } from "@/lib/env";
 import { saveSettings } from "@/lib/settings-data";
 import { userTimeZone } from "@/lib/time-zone";
@@ -30,7 +31,7 @@ export const rememberQuietDays = action(z.object({ days: z.number().int().min(1)
  */
 export const chooseUsagePing = action(z.object({ send: z.boolean() }), async ({ send }) => {
   if (env.DOSSIER_TELEMETRY) {
-    throw new ActionError(`DOSSIER_TELEMETRY=${env.DOSSIER_TELEMETRY} is set on the server, so it decides. Change it there.`);
+    throw new ActionError(`DOSSIER_TELEMETRY=${env.DOSSIER_TELEMETRY} is set on ${isDesktopApp() ? "this computer" : "the server"}, so it decides. Change it there.`);
   }
   await saveUsagePingChoice(send ? "on" : "off");
   revalidatePath("/", "layout");

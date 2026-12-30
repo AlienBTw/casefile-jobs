@@ -54,7 +54,7 @@ describe("Settings → MCP connector (#221, #281)", () => {
     await user.click(toggle);
     expect(setConnector).toHaveBeenCalledWith({ on: true });
     expect(screen.getByText(ADDRESS)).toBeInTheDocument();
-    expect(screen.getByText(/claude mcp add --transport http casefile-jobs https:\/\/dossier\.example\/api\/mcp/)).toBeInTheDocument();
+    expect(screen.getByText(/claude mcp add --transport http --scope user casefile-jobs https:\/\/dossier\.example\/api\/mcp/)).toBeInTheDocument();
     // A public HTTPS address needs no warning.
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
 
@@ -81,7 +81,25 @@ describe("Settings → MCP connector (#221, #281)", () => {
     );
   });
 
-  it("renders all 10 client tabs in order with keyboard navigation, snippets, copy buttons, and encoded deeplinks", async () => {
+  it("leaves out the web apps' steps in the desktop app, which they can't reach", async () => {
+    const user = userEvent.setup();
+    render(<ConnectorSection initial={{ on: true, redirects: [] }} address="http://127.0.0.1:4000/api/mcp" inDesktopApp />);
+    expect(screen.queryByRole("tab", { name: "ChatGPT" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.getByText("Web apps such as claude.ai and ChatGPT can't reach this computer.")).toBeInTheDocument();
+
+    const claude = screen.getByRole("tabpanel");
+    expect(claude).toHaveTextContent("claude mcp add --transport http --scope user casefile-jobs http://127.0.0.1:4000/api/mcp");
+    expect(claude).toHaveTextContent("claude mcp login casefile-jobs");
+    expect(claude).not.toHaveTextContent("claude.ai");
+
+    await user.click(screen.getByRole("tab", { name: "opencode" }));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("opencode mcp add casefile-jobs --url http://127.0.0.1:4000/api/mcp");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("opencode mcp auth casefile-jobs");
+    expect(document.body).not.toHaveTextContent(/DOSSIER_|your server|this server/);
+  });
+
+  it("renders all 11 client tabs in order with keyboard navigation, snippets, copy buttons, and encoded deeplinks", async () => {
     const user = userEvent.setup();
     render(<ConnectorSection initial={{ on: true, redirects: [] }} address={ADDRESS} />);
 
@@ -93,6 +111,7 @@ describe("Settings → MCP connector (#221, #281)", () => {
       "VS Code",
       "T3 Code",
       "Codex",
+      "opencode",
       "Gemini CLI",
       "Antigravity",
       "Windsurf",
@@ -131,7 +150,7 @@ describe("Settings → MCP connector (#221, #281)", () => {
 
     // End -> Other, Home -> Claude
     await user.keyboard("{End}");
-    expect(tabs[9]).toHaveFocus();
+    expect(tabs[10]).toHaveFocus();
     expect(screen.getByRole("tabpanel")).toHaveTextContent(/Streamable HTTP/);
     await user.keyboard("{Home}");
     expect(tabs[0]).toHaveFocus();

@@ -86,13 +86,13 @@ export function themeFileName(theme: Pick<ThemeData, "name">): string {
 }
 
 /** A theme file's contents, checked, or why it can't be used, in plain words. */
-export function parseThemeFile(json: unknown): { ok: true; theme: ThemeFields } | { ok: false; error: string } {
+export function parseThemeFile(json: unknown, desktop = false): { ok: true; theme: ThemeFields } | { ok: false; error: string } {
   const header = json as { format?: unknown; version?: unknown } | null;
   if (typeof json !== "object" || json === null || header?.format !== THEME_FILE_FORMAT) {
     return { ok: false, error: "That file isn't a Casefile Jobs theme." };
   }
   if (typeof header.version !== "number" || header.version > THEME_FILE_VERSION) {
-    return { ok: false, error: "That theme comes from a newer version of Casefile Jobs. Update this server first." };
+    return { ok: false, error: `That theme comes from a newer version of Casefile Jobs. Update ${desktop ? "Casefile Jobs" : "this server"} first.` };
   }
   const parsed = themeFileSchema.safeParse(json);
   if (!parsed.success) {

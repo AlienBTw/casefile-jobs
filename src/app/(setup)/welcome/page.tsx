@@ -4,6 +4,8 @@ import Link from "next/link";
 import { buttonClassName } from "@/components/ui/button";
 import { verifySession } from "@/lib/auth/session";
 import { isAiConfigured, isAiUsable, loadAiConfig, loadAiSettingsView } from "@/lib/ai/config";
+import { connectedAppNames, mcpUrl } from "@/lib/connector/oauth";
+import { isDesktopApp } from "@/lib/desktop";
 import { enabledPortals, jobSearchView, loadJobSearchConfig } from "@/lib/job-search/config";
 import { COUNTRIES, countryCodeFor } from "@/lib/job-search/countries";
 import { SOURCE_INFO } from "@/lib/job-search/sources";
@@ -32,6 +34,12 @@ import { ScoringStep } from "./scoring-step";
 import { SetupFrame } from "./setup-frame";
 
 export const metadata: Metadata = { title: "Set up Casefile Jobs" };
+
+/** The names of the apps connected over MCP, in the desktop app only. */
+async function aiToolApps(): Promise<string[]> {
+  if (!isDesktopApp()) return [];
+  return connectedAppNames();
+}
 
 /** The setup guide (E21); the step is in `?step=`, else where it was left. */
 export default async function WelcomePage({ searchParams }: PageProps<"/welcome">) {
@@ -77,8 +85,12 @@ export default async function WelcomePage({ searchParams }: PageProps<"/welcome"
       loadProfileName(),
     ]);
     const choice = choiceOf(view.provider, view.baseUrl);
+    // In the desktop app, a connected AI tool counts as an AI too.
+    const apps = await aiToolApps();
     const rows = [
-      { label: "AI", value: usable ? (choice ? aiChoice(choice).name : providerOption(view.provider).name) : null, href: "/settings?section=ai" },
+      usable || !apps.length
+        ? { label: "AI", value: usable ? (choice ? aiChoice(choice).name : providerOption(view.provider).name) : null, href: "/settings?section=ai" }
+        : { label: "AI", value: `${apps.join(", ")}, your AI tool`, href: "/settings?section=connector" },
       { label: "Job search", value: enabledPortals(jobs).map((id) => SOURCE_INFO[id].name).join(", ") || null, href: "/settings?section=jobs" },
       { label: "Scoring", value: SCORER_INFO[scoring.scorer].name, href: "/settings?section=scoring" },
       { label: "Gmail and Calendar", value: connection.status === "connected" ? connection.email : null, href: "/settings?section=google" },
@@ -120,11 +132,12 @@ export default async function WelcomePage({ searchParams }: PageProps<"/welcome"
   if (step === "ai") {
     const [usable, view] = await Promise.all([isAiUsable(), loadAiSettingsView()]);
     const choice = choiceOf(view.provider, view.baseUrl);
+    const tool = isDesktopApp() ? { address: mcpUrl(env.DOSSIER_PUBLIC_URL ?? (await requestOrigin())), apps: await aiToolApps() } : null;
     return (
       <SetupFrame
         step="ai"
         title="Choose an AI"
-        complete={usable}
+        complete={usable || Boolean(tool?.apps.length)}
         lead="It reads job postings and writes your resumes and cover letters. Pick what matters most to you, and the guide shows you where to go, what to click and what to copy back here."
       >
         <AiStep
@@ -135,6 +148,7 @@ export default async function WelcomePage({ searchParams }: PageProps<"/welcome"
             choice,
             fromEnv: !settings.provider && Boolean(env.DOSSIER_AI_PROVIDER),
           }}
+          tool={tool}
         />
       </SetupFrame>
     );

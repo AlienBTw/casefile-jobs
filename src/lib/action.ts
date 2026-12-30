@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 
 import { getSession, type Session } from "@/lib/auth/session";
+import { isDesktopApp } from "@/lib/desktop";
 import { logServerError } from "@/lib/log";
 import { messages } from "@/lib/messages";
 
@@ -91,6 +92,6 @@ async function run<S extends z.ZodType, T>(
     unstable_rethrow(error);
     if (error instanceof ActionError) return { ok: false, error: error.message };
     logServerError("action", error);
-    return { ok: false, error: messages.unexpected };
+    return { ok: false, error: isDesktopApp() ? messages.unexpectedHere : messages.unexpected };
   }
 }

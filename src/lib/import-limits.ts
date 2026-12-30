@@ -5,3 +5,5 @@
  */
 export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 export const IMPORT_TOO_BIG = "That file is over 10 MB, more than this server accepts. See “Troubleshooting” in the wiki.";
+/** The same in the desktop app. */
+export const IMPORT_TOO_BIG_HERE = "That file is over 10 MB, more than can be imported. See “Troubleshooting” in the wiki.";

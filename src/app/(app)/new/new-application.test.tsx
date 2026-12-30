@@ -2,6 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DesktopProvider } from "@/components/desktop-context";
 import { toast } from "@/components/toast";
 import type { JobView } from "@/lib/jobs/runner";
 
@@ -194,6 +195,28 @@ describe("the paste step (E7-1)", () => {
     expect(tab.opener).toBeNull();
     expect(startReadingPosting).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith("Writing it in Claude. It shows up under Applications as a Draft once Claude has saved it.");
+    open.mockRestore();
+  });
+
+  it("gives the desktop app the prompt to paste into the user's own AI tool, not a claude.ai chat", async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, "open");
+    vi.mocked(handOffToClaude).mockResolvedValue({ ok: true, data: { prompt: "Using my Casefile Jobs connector: write it.", kind: "write", connected: false } });
+    render(
+      <DesktopProvider desktop>
+        <NewApplication {...props} aiReady={false} writeInClaude />
+      </DesktopProvider>,
+    );
+    await user.type(screen.getByLabelText("Job posting"), "Ledgerly is hiring.");
+    await user.click(screen.getByRole("button", { name: "Write it with your AI tool" }));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Ask your AI tool" }));
+    expect(dialog.getByText("Using my Casefile Jobs connector: write it.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Copy prompt" })).toBeInTheDocument();
+    expect(dialog.getByText("Then paste this into it.")).toBeInTheDocument();
+    expect(dialog.getByText("When it's done, it appears under Applications as a Draft.")).toBeInTheDocument();
+    expect(dialog.getByRole("link", { name: "Settings → MCP connector" })).toHaveAttribute("href", "/settings?section=connector");
+    expect(open).not.toHaveBeenCalled();
     open.mockRestore();
   });
 

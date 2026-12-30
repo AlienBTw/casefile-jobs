@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { PageHeader } from "@/components/page-header";
 import { SavedIndicator } from "@/components/saved-indicator";
 import { TrackSaveContext, useSaveTracker } from "@/components/save-tracker";
@@ -71,13 +72,14 @@ function SettingsNav({ section, status }: { section: SettingsPage; status: Setti
  */
 export function SettingsScreen({ section, status, aside, children }: { section: SettingsPage; status: SettingsStatus; aside?: ReactNode; children: ReactNode }) {
   const saves = useSaveTracker();
+  const desktop = useInDesktopApp();
 
   return (
     <TrackSaveContext value={saves.track}>
       <PageHeader
         breadcrumb={section === "overview" ? undefined : [{ label: "Settings", href: "/settings" }, { label: settingsLabel(section) }]}
         title="Settings"
-        description="It's your server, so it's your call. Every change saves on its own."
+        description={`It's ${desktop ? "on your own computer" : "your server"}, so it's your call. Every change saves on its own.`}
         actions={<SavedIndicator status={saves.status} savedAt={saves.savedAt} />}
       />
       {section === "overview" ? (

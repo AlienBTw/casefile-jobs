@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 
+import { useInDesktopApp } from "@/components/desktop-context";
 import { toast } from "@/components/toast";
 import { cn } from "@/lib/cn";
 import { buttonClassName, type ButtonSize, type ButtonVariant } from "@/components/ui/button";
@@ -32,7 +33,7 @@ export function DownloadPdfButton({
   held = true,
   variant = "primary",
   size = "md",
-  progress = "Rendering your PDF on the server. It'll download in a moment.",
+  progress,
   onDownloaded,
   className,
   children,
@@ -54,15 +55,16 @@ export function DownloadPdfButton({
   children: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
+  const desktop = useInDesktopApp();
 
   const download = async () => {
     setBusy(true);
-    toast(progress);
+    toast(progress ?? `Rendering your PDF${desktop ? "" : " on the server"}. It'll download in a moment.`);
     try {
       const response = await fetch(href, held ? { method: "POST" } : undefined);
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        const message = body?.error ?? messages.unexpected;
+        const message = body?.error ?? (desktop ? messages.unexpectedHere : messages.unexpected);
         if (response.status === 503 && body?.error) toast(message, { persist: true });
         else toast(message);
         return;

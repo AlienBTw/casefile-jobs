@@ -12,7 +12,8 @@ import { saveFile } from "@/lib/save-file";
 export async function fetchAndSaveProfileDocument(
   id: string,
   fallbackFileName: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  desktop: boolean,
+):Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const response = await fetch(`/api/profile/documents/${id}`);
     if (!response.ok) {
@@ -21,7 +22,7 @@ export async function fetchAndSaveProfileDocument(
         body?.error ??
         (response.status === 401
           ? "Your session expired. Sign in again, then try downloading."
-          : messages.unexpected);
+          : desktop ? messages.unexpectedHere : messages.unexpected);
       return { ok: false, error };
     }
     const blob = await response.blob();
