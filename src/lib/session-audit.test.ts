@@ -33,6 +33,14 @@ const OPEN_ROUTES = new Set([
   // What the daily update check found, for the desktop app's updater: it asks with
   // its launch token before it has a session, and only reads. 404 without the token.
   "src/app/api/desktop/update/route.ts",
+  // Allowing an MCP app in the desktop window, on a server it started. The app
+  // asks what to show with its launch token, and may only deny; 404 without it.
+  "src/app/api/desktop/approval/pending/route.ts",
+  // The signed-out browser that waits for that answer: both answer 404 unless the
+  // desktop app started the server and the host is loopback. Collecting the
+  // answer also takes the one-time secret that start gave this browser.
+  "src/app/api/desktop/approval/start/route.ts",
+  "src/app/api/desktop/approval/result/route.ts",
 ]);
 
 /** `globSync` uses backslashes on Windows; the allowlists are written with `/`. */
@@ -76,6 +84,9 @@ describe("session checks (E11-5)", () => {
       (file) =>
         !file.startsWith("src/app/(app)/") &&
         !file.startsWith("src/app/login/") &&
+        // A signed-out browser waits here for the desktop window's answer. It shows
+        // nothing private, and is a 404 on a server the desktop app didn't start.
+        file !== "src/app/oauth/waiting/page.tsx" &&
         !/await (verifySession|verifyPrintAccess)\(/.test(read(file)),
     );
     expect(unchecked).toEqual([]);
@@ -93,6 +104,32 @@ describe("session checks (E11-5)", () => {
     for (const file of [...OPEN_ROUTES].filter((entry) => /\/api\/(mcp|oauth)\//.test(entry))) {
       expect(read(file), file).toContain("if (!(await connectorSince())) return new Response(null, { status: 404 });");
     }
+  });
+
+  it("checks the desktop app's approval routes and pages themselves", () => {
+    // Each exported handler's name and first line, so a check can't be dropped or run late.
+    const expectFirst = (file: string, names: string[], check: string) => {
+      const source = read(file);
+      const handlers = [...source.matchAll(/^export async function (\w+)\(.*\{\r?\n[ \t]*(.*?)\r?$/gm)];
+      expect(exportsOf(source), file).toHaveLength(names.length);
+      expect(handlers.map(([, name, first]) => [name, first]), file).toEqual(names.map((name) => [name, check]));
+    };
+    const notFound = "return new Response(null, { status: 404 });";
+
+    const pending = "src/app/api/desktop/approval/pending/route.ts";
+    expect(read(pending)).toContain("const fromApp = (request: Request) => isDesktopToken(request.headers.get(DESKTOP_TOKEN_HEADER));");
+    expectFirst(pending, ["GET", "DELETE"], `if (!fromApp(request)) ${notFound}`);
+
+    const local = `if (!isDesktopApp() || !isLoopbackHost(request)) ${notFound}`;
+    expectFirst("src/app/api/desktop/approval/start/route.ts", ["GET"], local);
+    expectFirst("src/app/api/desktop/approval/result/route.ts", ["POST"], local);
+    expect(read("src/app/api/desktop/approval/result/route.ts")).toContain(
+      "collectApproval(id, request.cookies.get(`casefile_approval_${id}`)?.value)",
+    );
+
+    expect(read("src/app/oauth/waiting/page.tsx")).toContain("if (!isDesktopApp()) notFound();");
+    expect(read("src/app/oauth/approve/page.tsx")).toContain("if (!isDesktopApp() || !(await isDesktopWindow())) notFound();");
+    expect(read("src/app/oauth/approve/actions.ts")).toContain("if (!isDesktopApp() || !(await isDesktopWindow())) throw new ActionError(");
   });
 
   it("defines every route handler with route()", () => {
