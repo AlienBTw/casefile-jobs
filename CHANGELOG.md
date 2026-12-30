@@ -9,6 +9,12 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Added
+
+- In the desktop app on this computer, several people can use it, each with their own applications, profiles, settings, AI keys and connected MCP apps. There are no accounts or passwords: you pick a name, from the top bar or File, and with more than one person the app asks who's using it when it opens. All data stays on this computer, and anyone using this computer account can open any name. Scheduled work and MCP apps only work for the person who is open.
+
 ## [1.17.0-beta.8] - 2026-12-30
 
 ### Changed
