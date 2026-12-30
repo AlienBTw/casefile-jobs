@@ -11,17 +11,26 @@ const roles = (page: Page) =>
   // Not the profile switcher, whose menu button is expanded too (E24-2), nor the sidebar's toggles (E27).
   page.locator("main button[aria-expanded]:not([aria-haspopup])").evaluateAll((buttons) => buttons.map((button) => button.querySelector("span span")?.textContent));
 
+/**
+ * Waits until the list of roles has hydrated: the cards are in the server's
+ * HTML, but a key or click before then is lost. dnd-kit renders its live region
+ * only once mounted. The list of profile sections has one too, so this looks
+ * for the one beside "Add a role".
+ */
+const hydrated = (page: Page) => expect(page.getByRole("button", { name: "Add a role" }).locator("..").locator(':scope > [id^="DndLiveRegion"]')).toBeAttached();
+
 test("moves roles by keyboard and by dragging, and the resume follows", async ({ page }) => {
   await page.goto("/profile?section=experience");
-  expect(await roles(page)).toEqual(["Senior Product Designer", "Product Designer", "UX Designer"]);
+  await expect.poll(() => roles(page)).toEqual(["Senior Product Designer", "Product Designer", "UX Designer"]);
   await expect(page.getByText(/^Newest first/)).toBeVisible();
 
   // Keyboard: the arrows.
+  await hydrated(page);
   await page.getByRole("button", { name: "Move “UX Designer” up" }).focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await expect(page.getByText("“UX Designer” moved to position 1 of 3.")).toBeAttached();
-  expect(await roles(page)).toEqual(["UX Designer", "Senior Product Designer", "Product Designer"]);
+  await expect.poll(() => roles(page)).toEqual(["UX Designer", "Senior Product Designer", "Product Designer"]);
   await expect(page.getByText("In your own order.")).toBeVisible();
 
   // Pointer: drag Product Designer by its handle to the top.
@@ -39,7 +48,8 @@ test("moves roles by keyboard and by dragging, and the resume follows", async ({
   // The new order shows at once; reload only once it's saved.
   await page.waitForLoadState("networkidle");
   await page.reload();
-  // The cards are empty until the page hydrates, so a one-shot read can see no roles.
+  // The cards are in the server's HTML, but streamed in after the loading
+  // skeleton, so a one-shot read can see no roles.
   await expect.poll(() => roles(page)).toEqual(["Product Designer", "UX Designer", "Senior Product Designer"]);
 
   await page.goto("/resume");
@@ -49,7 +59,8 @@ test("moves roles by keyboard and by dragging, and the resume follows", async ({
   expect(at("Studio Brik")).toBeLessThan(at("Northwind Logistics"));
 
   await page.goto("/profile?section=experience");
+  await hydrated(page);
   await page.getByRole("button", { name: "Sort by date" }).click();
   await expect(page.getByText(/^Newest first/)).toBeVisible();
-  expect(await roles(page)).toEqual(["Senior Product Designer", "Product Designer", "UX Designer"]);
+  await expect.poll(() => roles(page)).toEqual(["Senior Product Designer", "Product Designer", "UX Designer"]);
 });
