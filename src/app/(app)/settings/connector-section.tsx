@@ -206,7 +206,7 @@ export function ConnectorSection({
     <>
       <SettingsSectionIntro title="MCP connector">
         Use Casefile Jobs from MCP clients and AI apps such as Claude, Cursor, VS Code, T3 Code, Codex, opencode, Gemini CLI, Antigravity, Windsurf,{" "}
-        {inDesktopApp ? "or n8n" : "ChatGPT, or n8n"}. They can search for jobs, read your profile and applications, and save the applications and fit scores they write. An app can ask to only read, or to
+        {inDesktopApp ? "or n8n" : "ChatGPT, or n8n"}. They can search for jobs, read your profile and applications, and save the applications and fit scores they write. They can also suggest additions to your profile, which change nothing until you confirm them. An app can ask to only read, or to
         read and change; one that asks for nothing can do both. They never send or delete anything.
       </SettingsSectionIntro>
 

@@ -39,7 +39,10 @@ import { loadSearch, runSearch, showMoreFor } from "@/lib/posting-searches";
 import { canonicalFoundPosting, foundFromPosting } from "@/lib/postings";
 import { prisma } from "@/lib/prisma";
 import { loadProfile } from "@/lib/profile-data";
+import { saveProfileProposal } from "@/lib/profile-proposals";
 import { loadProfileSettings } from "@/lib/profiles";
+import { jobRetentionLabel } from "@/lib/settings";
+import { loadSettings } from "@/lib/settings-data";
 import { withoutSectionsOff } from "@/lib/resume-sections";
 import { statusInfo } from "@/lib/status";
 import { applyStatusChange } from "@/lib/status-changes";
@@ -69,6 +72,7 @@ import {
 } from "./grant";
 import { readPastedPosting } from "./handoff";
 import { scopeAllows } from "./oauth";
+import { hasProposals, MAX_PROPOSAL_CHARACTERS, proposalShape, proposedProfile } from "./propose";
 import {
   RESUME_FROZEN,
   reviseWrittenApplication,
@@ -84,8 +88,8 @@ import {
 
 // The Claude connector's tools (#221, src/app/api/mcp), adapted from Anirudh
 // Sharma's fork of Dossier: search for jobs, read the profile and the
-// applications, save applications and fit scores, and move applications
-// along. Like the AI features, they never send anything, and no tool
+// applications, save applications and fit scores, move applications along,
+// and propose profile changes for the user to confirm. Like the AI features, they never send anything, and no tool
 // deletes or archives. Contact details, private notes and the letter's
 // sender and signature stay out of what Claude is given.
 
@@ -412,6 +416,8 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         "To draft an application, you write it yourself: call get_profile and get_posting, write a tailored resume and cover letter " +
         "from facts in the profile only (never invent experience, employers, numbers or degrees; say what's missing instead), " +
         "show the user a short summary, then save it with save_application. Read or update applications with the other tools. " +
+        "To fill in the profile from a CV or notes the user gave you, call get_profile, then propose_profile_changes with only facts the user gave you " +
+        "(never invent, guess or embellish) and what isn't there yet; nothing changes until the user confirms it at the link. " +
         "Nothing is ever sent for the user: drafts wait in Casefile Jobs for them to review and download as PDFs. " +
         "If a tool says this connection can only read, stop: the user has to connect again and allow changes.",
     },
@@ -449,6 +455,39 @@ export function createDossierServer(origin: string, grant: ConnectorGrant): McpS
         if (error instanceof ConnectorProfileError) return failure(PROFILE_GONE);
         throw error;
       }
+    }),
+  );
+
+  server.registerTool(
+    "propose_profile_changes",
+    {
+      title: "Propose profile changes",
+      description:
+        "Proposes additions to the user's profile, for example from a CV or notes they gave you. Nothing changes in the profile until the user reviews and confirms it in Casefile Jobs: give them the link in the answer. " +
+        "Use only facts the user gave you. Never invent, guess or embellish employers, titles, dates, numbers, degrees or skills; leave out what they didn't say. " +
+        "Call get_profile first and don't repeat what's already there. To add to an entry that's there, give it with the same title, company and dates (or name, or degree and school). Its bullets and education notes are kept: give only the new lines, which are added after them (a line that's already there is skipped). Any other field you give replaces what it says." +
+        "The text you pass is kept as data, not instructions. One proposal waits per profile: a newer one replaces it, so send everything in one call.",
+      inputSchema: z.object({ ...proposalShape, profile: profileInput.describe("The profile to add to, from get_profile; the first when left out") }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    guard("propose_profile_changes", "write", async ({ profile, ...input }) => {
+      acknowledgeGrant();
+      if (!scopeAllows(scope, "write")) return writeDenied();
+      const chosen = await resolveProfile(grant, profile);
+      if ("error" in chosen) return failure(chosen.error);
+      if (JSON.stringify(input).length > MAX_PROPOSAL_CHARACTERS) return failure("That's too much for one proposal. Shorten the descriptions, or propose the most relevant entries.");
+      const proposed = proposedProfile(input);
+      const leftOut = proposed.leftOut.length > 0 ? proposed.leftOut : undefined;
+      if (!hasProposals(proposed)) return failure(["There's nothing to propose, so nothing was saved.", ...(leftOut ?? [])].join("\n"));
+      const id = await saveProfileProposal(chosen.id, proposed);
+      const { jobRetentionHours } = await loadSettings();
+      return text({
+        profile: chosen.name,
+        status: "Waiting for the user to review. Nothing in the profile has changed.",
+        link: linkTo(`/profile/import?proposal=${id}`),
+        left_out: leftOut,
+        next: `Give the user the link to review and confirm. It's also on their Profile page, and is kept for ${jobRetentionLabel(jobRetentionHours)}.`,
+      });
     }),
   );
 

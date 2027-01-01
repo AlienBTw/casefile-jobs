@@ -140,6 +140,7 @@ describe("the Claude connector at /api/mcp (#221)", () => {
       "list_agent_candidates",
       "list_applications",
       "more_jobs",
+      "propose_profile_changes",
       "save_application",
       "save_job_scores",
       "search_jobs",

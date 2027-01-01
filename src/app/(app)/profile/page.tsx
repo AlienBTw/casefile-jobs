@@ -6,6 +6,7 @@ import { loadDemand } from "@/lib/demand";
 import { loadRoleUsage } from "@/lib/role-usage";
 import { listProfiles, loadProfileLevels, loadProfileSettings, loadProfileWorkplace, openProfileId } from "@/lib/profiles";
 import { getProfileDocumentQuota, listProfileDocuments } from "@/lib/profile-documents/data";
+import { listProfileProposals } from "@/lib/profile-proposals";
 
 import { ProfileEditor } from "./profile-editor";
 import { sectionFromParam } from "./sections";
@@ -19,7 +20,7 @@ export const metadata: Metadata = { title: "Profile" };
 export default async function ProfilePage({ searchParams }: PageProps<"/profile">) {
   const { section, profile: asked } = await searchParams;
   const profileId = await openProfileId(typeof asked === "string" ? asked : null);
-  const [profile, settings, profiles, levels, workplace, roleUsage, demand, documents, documentQuota] = await Promise.all([
+  const [profile, settings, profiles, levels, workplace, roleUsage, demand, documents, documentQuota, proposals] = await Promise.all([
     loadProfile(profileId),
     loadProfileSettings(profileId),
     listProfiles(),
@@ -29,6 +30,7 @@ export default async function ProfilePage({ searchParams }: PageProps<"/profile"
     loadDemand(profileId),
     listProfileDocuments(),
     getProfileDocumentQuota(),
+    listProfileProposals(),
   ]);
   return (
     <ProfileEditor
@@ -46,6 +48,7 @@ export default async function ProfilePage({ searchParams }: PageProps<"/profile"
       demand={demand}
       documents={documents}
       documentQuota={documentQuota}
+      proposals={proposals.map((proposal) => ({ id: proposal.id, profileName: proposal.profileName }))}
     />
   );
 }

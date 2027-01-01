@@ -25,6 +25,7 @@ export type ConnectorGrant = {
 /** Tools whose handlers call a grant helper. A narrowed grant never runs any other tool. */
 export const GRANT_ENFORCED_TOOLS = new Set([
   "get_profile",
+  "propose_profile_changes",
   "search_jobs",
   "more_jobs",
   "list_agent_candidates",
@@ -209,6 +210,9 @@ export async function profilesInGrant(grant: Pick<ConnectorGrant, "profileIds">)
   return profiles.filter((profile) => allowed.has(profile.id));
 }
 
+/** Said to a narrowed connection whether or not the profile exists, so it tells nothing about the others. */
+const MAY_BE_HIDDEN = " This connection may not be allowed to see it: the person can reconnect this app with all profiles.";
+
 function missingProfile(wanted: string, allowed: { name: string }[]): string {
   if (allowed.length === 0) return `There's no profile called "${wanted}".`;
   return `There's no profile called "${wanted}". The profiles are: ${allowed.map((profile) => `"${profile.name}"`).join(", ")}.`;
@@ -231,7 +235,7 @@ export async function resolveProfile(
     return first;
   }
   const found = allowed.find((profile) => profile.id === wanted) ?? allowed.find((profile) => profile.name.trim().toLowerCase() === wanted.toLowerCase());
-  return found ?? { error: missingProfile(wanted, allowed) };
+  return found ?? { error: missingProfile(wanted, allowed) + (grant.profileIds === "all" ? "" : MAY_BE_HIDDEN) };
 }
 
 /** One posting's scores, without the profile's name. */

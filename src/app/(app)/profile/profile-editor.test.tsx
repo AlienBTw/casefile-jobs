@@ -69,6 +69,17 @@ const baseProps = {
   demand: { postings: 0, items: [], hidden: [], notHere: [] },
 };
 
+describe("ProfileEditor proposed changes", () => {
+  it("points to a waiting proposal, and shows nothing without one", () => {
+    const { unmount } = render(<ProfileEditor {...baseProps} initial={demoProfile()} section="basics" proposals={[{ id: "prop-1", profileName: "Product Designer" }]} />);
+    expect(screen.getByRole("list", { name: "Proposed changes" })).toHaveTextContent("proposed changes to your profile. Nothing has changed yet.");
+    expect(screen.getByRole("link", { name: "Review changes" })).toHaveAttribute("href", "/profile/import?proposal=prop-1");
+    unmount();
+    render(<ProfileEditor {...baseProps} initial={demoProfile()} section="basics" />);
+    expect(screen.queryByRole("link", { name: "Review changes" })).not.toBeInTheDocument();
+  });
+});
+
 describe("ProfileEditor section counts", () => {
   it("doesn't count entries added and left empty", () => {
     const profile = demoProfile();

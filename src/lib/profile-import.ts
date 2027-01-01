@@ -34,7 +34,8 @@ export const BASICS_LABELS: Record<BasicsField, string> = {
 export const importedProfileSchema = z.object({
   basics: z.partialRecord(z.enum(BASICS_FIELDS), z.string()),
   /** Personal links extracted from the resume (#87, #140). Absent in earlier readings. */
-  links: z.array(z.object({ label: z.string(), url: z.string() })).default([]),
+  // labelGiven is false when the label was made up from the address.
+  links: z.array(z.object({ label: z.string(), url: z.string(), labelGiven: z.boolean().optional() })).default([]),
   skills: z.array(z.object({ name: z.string(), found: z.boolean() })),
   languages: z.array(z.object({ name: z.string(), level: z.enum(LanguageLevel), levelGiven: z.boolean() })),
   experience: z.array(
@@ -44,7 +45,8 @@ export const importedProfileSchema = z.object({
       company: z.string(),
       location: z.string(),
       descriptor: z.string().default(""),
-      volunteering: z.boolean().default(false),
+      // Absent when it wasn't said, so merging keeps what's there.
+      volunteering: z.boolean().optional(),
       bullets: z.string(),
       skills: z.array(z.string()),
       ...span,

@@ -9,6 +9,16 @@ Casefile Jobs was forked from **Dossier `v1.15.0`** ([AienTech/dossier](https://
 - Upstream tag: `v1.15.0` (`6c6c4c469bb23305654550ed15deb16087564973`)
 - Branch base commit before rebrand: `3ac2314546377ab6da9b26833b5e45b1cbe5d84d`
 
+## [Unreleased]
+
+### Added
+
+- A connected AI tool can fill in your profile: give it your CV or notes and ask it to fill in your Casefile Jobs profile (`propose_profile_changes`). Nothing changes until you review what's new and what's already there, then add or discard it; a waiting proposal is also shown on the Profile page. No AI provider is needed in Casefile Jobs. Apps already connected with permission to change things can use it without connecting again.
+
+### Fixed
+
+- Importing a resume no longer adds an entry twice when the file lists it twice or spaces its name differently, and no longer overwrites a role with a separate, earlier or later spell at the same company under the same title.
+
 ## [1.17.0] - 2026-12-30
 
 The stable release of 1.17.0, with everything in the betas below and these fixes.

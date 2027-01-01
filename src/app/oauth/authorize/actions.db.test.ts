@@ -98,7 +98,7 @@ describe("answerConnector and consent grant wiring", () => {
     const profileData = await mcpCall(tokens.access_token, "get_profile");
     expect(profileData).toMatchObject({ profile: "My profile" });
     const hiddenProfile = await mcpText(tokens.access_token, "get_profile", { profile: "Product Manager" });
-    expect(hiddenProfile).toBe('There\'s no profile called "Product Manager". The profiles are: "My profile".');
+    expect(hiddenProfile).toBe('There\'s no profile called "Product Manager". The profiles are: "My profile". This connection may not be allowed to see it: the person can reconnect this app with all profiles.');
 
     const apps = (await mcpCall(tokens.access_token, "list_applications")) as unknown as Record<string, unknown>[];
     expect(apps).toHaveLength(1);
