@@ -209,7 +209,7 @@ test("chooses profile grants on the consent page, ignores authorize query tamper
   const hiddenProfile = await rpc(
     await callMcp(tokens1.access_token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_profile", arguments: { profile: "Product Manager" } } }),
   );
-  expect(hiddenProfile.result.content![0].text).toBe('There\'s no profile called "Product Manager". The profiles are: "Senior Product Designer".');
+  expect(hiddenProfile.result.content![0].text).toBe('There\'s no profile called "Product Manager". The profiles are: "Senior Product Designer". This connection may not be allowed to see it: the person can reconnect this app with all profiles.');
 
   // 2. Mutual exclusion, keyboard-only selection of All profiles, and verification that all profiles are accessible.
   const verifier2 = await openAuthorize();
@@ -374,7 +374,7 @@ test("manages connected apps in Settings, edits grants, disconnects immediately,
   const designerBlocked = await rpc(
     await callMcp(claudeTokens.access_token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_profile", arguments: { profile: "Senior Product Designer" } } }),
   );
-  expect(designerBlocked.result.content![0].text).toBe('There\'s no profile called "Senior Product Designer". The profiles are: "Product Manager".');
+  expect(designerBlocked.result.content![0].text).toBe('There\'s no profile called "Senior Product Designer". The profiles are: "Product Manager". This connection may not be allowed to see it: the person can reconnect this app with all profiles.');
 
   // Disconnect Cursor and verify its access token stops working immediately.
   const cursorRow = appsList.getByRole("listitem").filter({ hasText: "Cursor" });

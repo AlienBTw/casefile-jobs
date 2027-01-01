@@ -170,7 +170,7 @@ describe("extractProfile (E4-10)", () => {
       country: "Netherlands",
     });
     expect(data.links).toEqual([
-      { label: "GitHub", url: "https://github.com/johndoe" },
+      { label: "GitHub", url: "https://github.com/johndoe", labelGiven: false },
       { label: "LinkedIn", url: "https://linkedin.com/in/johndoe" },
       { label: "Portfolio", url: "https://johndoe.example" },
     ]);

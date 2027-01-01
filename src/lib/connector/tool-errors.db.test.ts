@@ -71,6 +71,7 @@ const written = {
 /** Arguments each tool accepts, so the call reaches its handler. */
 const ARGUMENTS: Record<string, Record<string, unknown>> = {
   get_profile: {},
+  propose_profile_changes: { skills: ["Figma"] },
   search_jobs: { keywords: "designer" },
   more_jobs: { search_id: "s" },
   list_agent_candidates: {},

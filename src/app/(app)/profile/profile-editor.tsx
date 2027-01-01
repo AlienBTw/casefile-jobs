@@ -74,6 +74,7 @@ export function ProfileEditor({
     maxFiles: PROFILE_DOCUMENT_MAX_FILES,
     maxTotalBytes: PROFILE_DOCUMENT_QUOTA_BYTES,
   },
+  proposals = [],
 }: {
   profileId: string;
   /** Every profile, for the switcher (E24-2). */
@@ -93,6 +94,8 @@ export function ProfileEditor({
   demand: Demand & { hidden: string[]; notHere: string[] };
   documents?: ProfileDocumentView[];
   documentQuota?: ProfileDocumentQuota;
+  /** Changes a connected app proposed, waiting to be reviewed. */
+  proposals?: { id: string; profileName: string }[];
 }) {
   const desktop = useInDesktopApp();
   const [profile, setProfile] = useState(initial);
@@ -207,6 +210,19 @@ export function ProfileEditor({
           </>
         }
       />
+
+      {proposals.length > 0 && (
+        <ul aria-label="Proposed changes" className="flex flex-col gap-2 px-10 pb-4">
+          {proposals.map((proposal) => (
+            <li key={proposal.id} className="flex flex-wrap items-center gap-3 rounded-card border border-warning-line bg-warning-surface px-4 py-3 text-sm text-ink">
+              <span>A connected app proposed changes{profiles.length > 1 ? ` to “${proposal.profileName}”` : " to your profile"}. Nothing has changed yet.</span>
+              <Link href={`/profile/import?proposal=${proposal.id}`} className="font-medium text-ink underline underline-offset-2">
+                Review changes
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="flex flex-wrap items-start gap-x-12 gap-y-10 px-10 pt-2 pb-20">
         <div className="flex w-full flex-col gap-6 lg:w-[340px] lg:flex-none">

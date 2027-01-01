@@ -15,6 +15,7 @@ import { isPhotoDataUrl, PHOTO_KEY, PHOTO_MAX_LENGTH, PHOTO_ON_RESUMES_KEY } fro
 import { loadProfileName } from "@/lib/profile-data";
 import { importCounts } from "@/lib/profile-import";
 import { applyImportedProfile } from "@/lib/profile-import-apply";
+import { deleteProfileProposal, loadProfileProposal } from "@/lib/profile-proposals";
 import { levelRangeSchema } from "@/lib/profile-levels";
 import { loadProfileLevels, loadProfileSettings, profileIdOr, saveProfileLevels, saveProfileSettings } from "@/lib/profiles";
 import {
@@ -857,6 +858,30 @@ export const applyProfileImport = action(
 /** "Choose another file": the reading is deleted, with the resume's text, and stopped if it's under way. */
 export const discardProfileImport = action(z.object({ jobId: id }), async ({ jobId }) => {
   await discardProfileImports(jobId);
+  return null;
+});
+
+// ─── Changes a connected app proposed ───────────────────────────────────────
+
+/**
+ * Merges a waiting proposal into the profile it was made for, as a resume
+ * reading merges; never replaces. The proposal comes from its job, so what's
+ * confirmed is what was shown: a newer one has another id.
+ */
+export const applyProposal = action(z.object({ proposalId: id, levels: levelRangeSchema.optional() }), async ({ proposalId, levels }, { toast }) => {
+  const proposal = await loadProfileProposal(proposalId);
+  if (!proposal) throw new ActionError("That proposal is no longer waiting. Reload the page.");
+  await applyImportedProfile(prisma, proposal.profileId, proposal.profile, "merge", { addLines: true });
+  if (levels && !(await loadProfileLevels(proposal.profileId))) await saveProfileLevels(proposal.profileId, levels);
+  await deleteProfileProposal(proposalId);
+  revalidatePath("/", "layout");
+  toast("Added to your profile.");
+  return null;
+});
+
+export const discardProposal = action(z.object({ proposalId: id }), async ({ proposalId }) => {
+  await deleteProfileProposal(proposalId);
+  revalidatePath("/profile");
   return null;
 });
 

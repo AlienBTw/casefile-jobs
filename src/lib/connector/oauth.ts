@@ -100,6 +100,7 @@ export function connectionSummary(scope: string): { lead: string; can: string[];
         "search for jobs on the portals you've switched on, and score postings against your profile",
         "read your profile and your applications, with their resumes and cover letters, but not your contact details or notes",
         "save applications it writes for you as drafts, and change their status",
+        "suggest additions to your profile, which change nothing until you confirm them in Casefile Jobs",
       ],
       limit: null,
     };

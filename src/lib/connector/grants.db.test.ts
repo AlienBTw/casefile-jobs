@@ -35,6 +35,7 @@ const MISSING = "That application no longer exists.";
 
 const TOOLS: { name: string; need: "read" | "write"; args: Record<string, unknown> }[] = [
   { name: "get_profile", need: "read", args: {} },
+  { name: "propose_profile_changes", need: "write", args: { skills: ["Figma"] } },
   { name: "search_jobs", need: "write", args: { keywords: "designer", country: "Germany" } },
   { name: "more_jobs", need: "write", args: { search_id: "missing-search" } },
   { name: "list_agent_candidates", need: "read", args: {} },
@@ -174,8 +175,9 @@ describe("connector profile grants", () => {
     expect((await tool("get_profile", {}, onlyA)).json).toMatchObject({ profile: "My profile" });
     expect((await tool("get_profile", {}, onlyB)).json).toMatchObject({ profile: "Backend", headline: "Backend engineer" });
     expect((await tool("get_profile", {}, everyone)).json).toMatchObject({ profile: "My profile", profiles: ["My profile", "Backend"] });
-    expect((await tool("get_profile", { profile: "Backend" }, onlyA)).text).toBe(`There's no profile called "Backend". The profiles are: "My profile".`);
-    expect((await tool("get_profile", { profile: backend.id }, onlyA)).text).toBe(`There's no profile called "${backend.id}". The profiles are: "My profile".`);
+    const hint = "This connection may not be allowed to see it: the person can reconnect this app with all profiles.";
+    expect((await tool("get_profile", { profile: "Backend" }, onlyA)).text).toBe(`There's no profile called "Backend". The profiles are: "My profile". ${hint}`);
+    expect((await tool("get_profile", { profile: backend.id }, onlyA)).text).toBe(`There's no profile called "${backend.id}". The profiles are: "My profile". ${hint}`);
   });
 
   it("returns fit as an integer from granted profiles only", async () => {

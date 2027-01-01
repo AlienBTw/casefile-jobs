@@ -15,6 +15,7 @@ import { useJob } from "@/hooks/use-job";
 import { providerOption } from "@/lib/ai/provider-options";
 import { retry } from "@/lib/jobs/actions";
 import type { ImportProfileResult } from "@/lib/jobs/import-profile";
+import type { ImportMark, ImportMarks } from "@/lib/profile-import-apply";
 import { messages } from "@/lib/messages";
 import { citationText } from "@/lib/citation";
 import { BASICS_FIELDS, formatDateRange, formatMonthYear, languageLevelLabel, type BasicsField } from "@/lib/profile";
@@ -23,6 +24,7 @@ import { BASICS_LABELS, IMPORT_PROFILE_STEPS, importCounts, type ImportedProfile
 import { JobProgress, jobStep } from "../../new/job-progress";
 import { applyProfileImport, discardProfileImport } from "../actions";
 import { levelRange } from "@/lib/profile-levels";
+import { MAX_PROFILE_LINKS } from "@/lib/web-link";
 import { LevelsPicker, type LevelChoice } from "../levels-field";
 
 
@@ -229,23 +231,31 @@ export function ProfileImport({
   );
 }
 
-/** Everything read from the resume, with what couldn't be found in it marked. */
-function Preview({ profile }: { profile: ImportedProfile }) {
+/**
+ * Everything read from the resume, with what couldn't be found in it marked.
+ * With `marks`, it's a connected app's proposal instead: each part says
+ * whether it's new, already there, or changes what's there.
+ */
+export function Preview({ profile, marks }: { profile: ImportedProfile; marks?: ImportMarks }) {
   // In the order of the Basics form, whatever order the model answered in.
   const basics = BASICS_FIELDS.flatMap((field): [BasicsField, string][] => (profile.basics[field] ? [[field, profile.basics[field]]] : []));
+  // A proposal's entries are shown as the profile will have them.
+  const shown = marks?.shown ?? profile;
   return (
-    <Card className="flex flex-col gap-7">
+    <Card className="flex flex-col gap-7 [overflow-wrap:anywhere]">
       <div className="flex flex-col gap-1">
         {/* Takes focus when the preview appears (E11-3). */}
         <h2 tabIndex={-1} className="font-serif text-section">
-          Here&apos;s what your resume says
+          {marks ? "What was proposed" : "Here's what your resume says"}
         </h2>
-        <p className="text-meta text-muted">{importCounts(profile)}. Anything marked “check” isn&apos;t in the file word for word.</p>
+        <p className="text-meta text-muted">
+          {importCounts(profile)}. {marks ? "Check that it's all true before you add it." : "Anything marked “check” isn't in the file word for word."}
+        </p>
       </div>
 
       {profile.leftOut.length > 0 && (
         <Section title="Left out">
-          <p className="text-meta text-muted">The AI gave these, but the file doesn&apos;t say them, so they aren&apos;t kept:</p>
+          <p className="text-meta text-muted">{marks ? "These couldn't be used, so they aren't kept:" : "The AI gave these, but the file doesn't say them, so they aren't kept:"}</p>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
             {profile.leftOut.map((note) => (
               <li key={note}>{note}</li>
@@ -256,17 +266,23 @@ function Preview({ profile }: { profile: ImportedProfile }) {
 
       {(basics.length > 0 || profile.links.length > 0) && (
         <Section title="Basics">
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
+          <dl className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
             {basics.map(([field, value]) => (
               <div key={field} className="contents">
                 <dt className="text-muted">{BASICS_LABELS[field]}</dt>
-                <dd className="whitespace-pre-line">{value}</dd>
+                <dd className="whitespace-pre-line">
+                  {value}
+                  <Mark mark={marks?.basics[field]} />
+                </dd>
               </div>
             ))}
-            {profile.links.map((link) => (
-              <div key={`${link.label}:${link.url}`} className="contents">
+            {shown.links.map((link, index) => (
+              <div key={index} className="contents">
                 <dt className="text-muted">{link.label}</dt>
-                <dd className="break-all">{link.url}</dd>
+                <dd className="break-all">
+                  {link.url}
+                  <Mark mark={marks?.links[index]} />
+                </dd>
               </div>
             ))}
           </dl>
@@ -276,9 +292,10 @@ function Preview({ profile }: { profile: ImportedProfile }) {
       {profile.skills.length > 0 && (
         <Section title="Skills">
           <ul className="flex flex-wrap gap-2 text-sm">
-            {profile.skills.map((skill) => (
-              <li key={skill.name} className="rounded-full border border-line-field bg-input px-3 py-1">
+            {shown.skills.map((skill, index) => (
+              <li key={index} className="rounded-full border border-line-field bg-input px-3 py-1">
                 {skill.name}
+                <Mark mark={marks?.skills[index]} />
                 {!skill.found && (
                   <>
                     {" "}
@@ -294,10 +311,11 @@ function Preview({ profile }: { profile: ImportedProfile }) {
       {profile.languages.length > 0 && (
         <Section title="Languages">
           <ul className="flex flex-col gap-1 text-sm">
-            {profile.languages.map((language) => (
-              <li key={language.name}>
+            {shown.languages.map((language, index) => (
+              <li key={index}>
                 {language.name}: {languageLevelLabel(language.level)}
                 {!language.levelGiven && <span className="text-muted"> (no level given; change it any time)</span>}
+                <Mark mark={marks?.languages[index]} />
               </li>
             ))}
           </ul>
@@ -306,21 +324,16 @@ function Preview({ profile }: { profile: ImportedProfile }) {
 
       {profile.experience.length > 0 && (
         <Section title="Experience">
-          {profile.experience.map((entry, index) => (
+          {shown.experience.map((entry, index) => (
             <Entry
               key={index}
               title={[entry.role, entry.company].filter(Boolean).join(" · ")}
               meta={[entry.volunteering ? "Volunteering" : "", entry.location, formatDateRange(entry)].filter(Boolean).join(" · ")}
               unverified={entry.unverified}
+              mark={marks?.experience[index]}
             >
               {entry.descriptor && <p className="text-muted italic">{entry.descriptor}</p>}
-              {entry.bullets && (
-                <ul className="list-disc pl-5">
-                  {entry.bullets.split("\n").map((line, lineIndex) => (
-                    <li key={lineIndex}>{line}</li>
-                  ))}
-                </ul>
-              )}
+              <Lines text={entry.bullets} added={marks?.experience[index]?.added} />
               {entry.skills.length > 0 && <p className="text-muted">Skills: {entry.skills.join(" · ")}</p>}
             </Entry>
           ))}
@@ -329,20 +342,15 @@ function Preview({ profile }: { profile: ImportedProfile }) {
 
       {profile.projects.length > 0 && (
         <Section title="Projects">
-          {profile.projects.map((entry, index) => (
+          {shown.projects.map((entry, index) => (
             <Entry
               key={index}
               title={entry.name}
               meta={[entry.link, formatDateRange(entry)].filter(Boolean).join(" · ")}
               unverified={entry.unverified}
+              mark={marks?.projects[index]}
             >
-              {entry.bullets && (
-                <ul className="list-disc pl-5">
-                  {entry.bullets.split("\n").map((line, lineIndex) => (
-                    <li key={lineIndex}>{line}</li>
-                  ))}
-                </ul>
-              )}
+              <Lines text={entry.bullets} added={marks?.projects[index]?.added} />
               {entry.skills.length > 0 && <p className="text-muted">Skills: {entry.skills.join(" · ")}</p>}
             </Entry>
           ))}
@@ -351,14 +359,15 @@ function Preview({ profile }: { profile: ImportedProfile }) {
 
       {profile.education.length > 0 && (
         <Section title="Education">
-          {profile.education.map((entry, index) => (
+          {shown.education.map((entry, index) => (
             <Entry
               key={index}
               title={[entry.degree, entry.school].filter(Boolean).join(" · ")}
               meta={formatDateRange(entry)}
               unverified={entry.unverified}
+              mark={marks?.education[index]}
             >
-              {entry.notes && <p>{entry.notes}</p>}
+              {marks ? <Lines text={entry.notes} added={marks.education[index]?.added} /> : entry.notes && <p>{entry.notes}</p>}
             </Entry>
           ))}
         </Section>
@@ -366,12 +375,13 @@ function Preview({ profile }: { profile: ImportedProfile }) {
 
       {profile.certifications.length > 0 && (
         <Section title="Certifications">
-          {profile.certifications.map((entry, index) => (
+          {shown.certifications.map((entry, index) => (
             <Entry
               key={index}
               title={[entry.name, entry.issuer].filter(Boolean).join(" · ")}
               meta={formatMonthYear(entry.year, entry.month)}
               unverified={entry.unverified}
+              mark={marks?.certifications[index]}
             >
               {(entry.credentialId || entry.link) && <p>{[entry.credentialId, entry.link].filter(Boolean).join(" · ")}</p>}
             </Entry>
@@ -381,20 +391,21 @@ function Preview({ profile }: { profile: ImportedProfile }) {
 
       {profile.publications.length > 0 && (
         <Section title="Publications">
-          {profile.publications.map((entry, index) => (
-            <Entry key={index} title={citationText(entry.citation)} meta={entry.link} unverified={entry.unverified} />
+          {shown.publications.map((entry, index) => (
+            <Entry key={index} title={citationText(entry.citation)} meta={entry.link} unverified={entry.unverified} mark={marks?.publications[index]} />
           ))}
         </Section>
       )}
 
       {profile.references.length > 0 && (
         <Section title="References">
-          {profile.references.map((entry, index) => (
+          {shown.references.map((entry, index) => (
             <Entry
               key={index}
               title={entry.name}
               meta={[entry.relation, entry.company, entry.email, entry.phone].filter(Boolean).join(" · ")}
               unverified={entry.unverified}
+              mark={marks?.references[index]}
             />
           ))}
         </Section>
@@ -412,11 +423,12 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Entry({ title, meta, unverified, children }: { title: string; meta: string; unverified: string[]; children?: ReactNode }) {
+function Entry({ title, meta, unverified, mark, children }: { title: string; meta: string; unverified: string[]; mark?: ImportMark; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 text-sm">
       <p className="font-medium">
         {title}
+        <Mark mark={mark} />
         {unverified.length > 0 && (
           <>
             {" "}
@@ -428,6 +440,36 @@ function Entry({ title, meta, unverified, children }: { title: string; meta: str
       {children}
     </div>
   );
+}
+
+/** The lines under an entry, the ones being added to it marked. */
+function Lines({ text, added }: { text: string; added?: string[] }) {
+  if (!text) return null;
+  return (
+    <ul className="list-disc pl-5">
+      {text.split("\n").map((line, index) => (
+        <li key={index}>
+          {line}
+          {added?.includes(line) && <Mark mark={{ status: "new" }} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Whether a proposed part is new, already in the profile, or changes it. */
+function Mark({ mark }: { mark?: ImportMark }) {
+  if (!mark) return null;
+  const label =
+    mark.status === "new"
+      ? "New"
+      : mark.status === "same"
+        ? "Already there"
+        : mark.status === "full"
+          ? `Won't be added: a profile holds ${MAX_PROFILE_LINKS} links`
+          : `Changes ${mark.what.join(", ")}`;
+  const tone = mark.status === "changes" || mark.status === "full" ? "bg-warning-surface text-warning" : "bg-track text-muted";
+  return <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-normal ${tone}`}>{label}</span>;
 }
 
 /** "check": something the model returned that the file's text doesn't contain. */
